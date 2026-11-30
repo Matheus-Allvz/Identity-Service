@@ -535,6 +535,18 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA usuarios
     GRANT USAGE, SELECT ON SEQUENCES TO svc_usuarios;
 ```
 
+#### F. Adaptação para o Ambiente AWS de Integração (`portal-b2b-kit-infra`)
+Para compatibilidade integral com o pipeline de integração AWS da Equipe 9 mantendo 100% de retrocompatibilidade com a VPS Blue/Green (`docker-compose.yml` / `.github/workflows/deploy-vps.yml`):
+
+1. **Workflow CI/CD AWS:** Adicionado `.github/workflows/deploy.yml` baseado em `docs/templates/deploy-microservico.yml` com `SERVICE_NAME: usuarios-service` (build ECR + deploy via AWS SSM em `app1`/`app2`).
+2. **Porta Dinâmica (`PORT`):** O Kestrel escuta automaticamente em `0.0.0.0:{PORT}` (ex.: `8101` na AWS) quando `PORT` é um inteiro válido e `ASPNETCORE_URLS`/`ASPNETCORE_HTTP_PORTS` não foram explicitamente definidos, preservando `8080` como padrão.
+3. **Health Check `GET /health`:** Adicionado endpoint `GET /health` retornando `200 OK` (`{"status":"UP"}`), mantendo `/health/live` e `/health/ready` intactos.
+4. **Resolução Flexível de Conexões (`EnvironmentConfigResolver`):**
+   - **PostgreSQL:** Prioridade `DB_CONNECTION_STRING` > `DB_HOST` (`DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SCHEMA` via `Search Path={DB_SCHEMA},public`) > `DATABASE_URL` (`postgres://` / `postgresql://`, também com suporte a `DB_SCHEMA`).
+   - **Redis:** Prioridade `REDIS_CONNECTION_STRING` > `REDIS_HOST` (`REDIS_PORT`, `REDIS_PASSWORD`) > `REDIS_URL` (`redis://` / `rediss://` com `ssl=true`).
+5. **Chave RSA PEM:** `SigningKeyProvider` normaliza quebras de linha escapadas (`\\n` / `\\r\\n`) em `JWT_RSA_PRIVATE_KEY_PEM` antes de `RSA.ImportFromPem`.
+6. **Ressalva RDS (`identity_app` / RLS):** A migration `20261103011650_InitialCreate.cs` (já aplicada em produção na VPS e preservada sem alteração de hash) executa `CREATE ROLE identity_app NOLOGIN; GRANT identity_app TO CURRENT_USER;` e o `RlsConnectionInterceptor` executa `SET ROLE identity_app;` em cada conexão. Em ambientes Amazon RDS onde o usuário da aplicação não possua privilégio `CREATEROLE`, a role `identity_app` deve ser pré-provisionada (e concedida ao usuário da aplicação) antes da execução das migrações.
+
 ---
 
 ### 3.3 Grupo 8 (`AmandaBfa/AED---Processo-e-Artefato-SD-` — QA e Testes de Aceitação)

@@ -1,5 +1,6 @@
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M00Transversal.Middleware;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M00Transversal.Telemetry;
@@ -18,7 +19,7 @@ public static class ModuleRegistration
         services.AddScoped<IAuthContext, AuthContext>();
         services.AddScoped<IAuditLog, AuditLog>();
 
-        var redisCs = configuration["REDIS_CONNECTION_STRING"];
+        var redisCs = EnvironmentConfigResolver.ResolveRedisConnectionString(configuration);
         if (!string.IsNullOrWhiteSpace(redisCs))
         {
             var mux = ConnectionMultiplexer.Connect(redisCs + ",abortConnect=false");

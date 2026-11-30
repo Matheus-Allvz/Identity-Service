@@ -22,6 +22,7 @@ public class SigningKeyProvider : ISigningKey
 
         if (!string.IsNullOrWhiteSpace(pem))
         {
+            pem = pem.Replace("\\r\\n", "\n").Replace("\\n", "\n");
             _rsa = RSA.Create();
             _rsa.ImportFromPem(pem);
         }

@@ -24,6 +24,7 @@ public class TransportValidationMiddleware
     {
         var path = context.Request.Path.Value ?? string.Empty;
         if (path.Equals("/.well-known/jwks.json", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/health/live", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase))
         {

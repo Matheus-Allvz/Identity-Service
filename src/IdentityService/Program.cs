@@ -1,5 +1,6 @@
 using System.Text;
 using IdentityService.Modules.M00Transversal;
+using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
@@ -24,11 +25,15 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.RequestHeaderEncodingSelector = _ => Encoding.Latin1;
+    if (EnvironmentConfigResolver.TryGetListenPort(builder.Configuration, out var port))
+    {
+        options.ListenAnyIP(port);
+    }
 });
 
 var isTesting = builder.Environment.IsEnvironment("Testing") || args.Contains("--testing");
-var dbConnectionString = builder.Configuration["DB_CONNECTION_STRING"];
-var redisConnectionString = builder.Configuration["REDIS_CONNECTION_STRING"];
+var dbConnectionString = EnvironmentConfigResolver.ResolvePostgresConnectionString(builder.Configuration);
+var redisConnectionString = EnvironmentConfigResolver.ResolveRedisConnectionString(builder.Configuration);
 var kafkaBootstrapServers = builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"];
 
 // D-25: Validação das variáveis de ambiente obrigatórias
@@ -38,7 +43,7 @@ if (!isTesting)
         string.IsNullOrWhiteSpace(redisConnectionString) ||
         string.IsNullOrWhiteSpace(kafkaBootstrapServers))
     {
-        Console.Error.WriteLine("Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING, REDIS_CONNECTION_STRING, KAFKA_BOOTSTRAP_SERVERS).");
+        Console.Error.WriteLine("Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
         Environment.Exit(1);
         return;
     }
@@ -99,6 +104,7 @@ app.MapM15Docs(app.Configuration);
 app.MapM16ContasServico();
 
 // Probes de Saúde
+app.MapGet("/health", () => Results.Ok(new { status = "UP" }));
 app.MapGet("/health/live", () => Results.Ok(new { status = "UP" }));
 
 app.MapGet("/health/ready", async (IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext dbContext, IServiceProvider sp, CancellationToken ct) =>

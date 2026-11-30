@@ -323,6 +323,14 @@
         }
       }
     },
+    "/health": {
+      "get": {
+        "tags": ["Infraestrutura"],
+        "operationId": "health",
+        "summary": "Health Check (AWS ALB / ECS / Docker)",
+        "responses": { "200": { "description": "Serviço ativo", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } } } }
+      }
+    },
     "/health/live": {
       "get": {
         "tags": ["Infraestrutura"],

@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M13Isolamento.Interface;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,7 @@ public static class ModuleRegistration
         services.AddDbContext<IdentityDbContext>((sp, options) =>
         {
             var isolation = sp.GetRequiredService<ITenantIsolation>();
-            var connStr = configuration["DB_CONNECTION_STRING"];
+            var connStr = EnvironmentConfigResolver.ResolvePostgresConnectionString(configuration);
             options.UseNpgsql(connStr)
                 .UseSnakeCaseNamingConvention()
                 .AddInterceptors(isolation.CreateInterceptors(sp));
