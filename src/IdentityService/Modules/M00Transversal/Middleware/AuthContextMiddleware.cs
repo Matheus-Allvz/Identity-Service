@@ -15,11 +15,16 @@ public partial class AuthContextMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly IConfiguration _configuration;
+    private readonly ILogger<AuthContextMiddleware> _logger;
 
-    public AuthContextMiddleware(RequestDelegate next, IConfiguration configuration)
+    public AuthContextMiddleware(
+        RequestDelegate next,
+        IConfiguration configuration,
+        ILogger<AuthContextMiddleware> logger)
     {
         _next = next;
         _configuration = configuration;
+        _logger = logger;
     }
 
     public async Task InvokeAsync(
@@ -86,8 +91,11 @@ public partial class AuthContextMiddleware
             var validationResult = await handler.ValidateTokenAsync(jwtString, validationParameters);
             if (!validationResult.IsValid || validationResult.SecurityToken is not JsonWebToken jwt)
             {
-                var detail = validationResult.Exception?.ToString() ?? "Token de acesso ausente, inválido, expirado ou revogado";
-                throw new ApiErrorException("ERR-AUTH-002", detail);
+                _logger.LogWarning(
+                    validationResult.Exception,
+                    "JWT validation failed for correlation_id {CorrelationId}",
+                    authContext.CorrelationId.ToString("D"));
+                throw new ApiErrorException("ERR-AUTH-002", "Token de acesso ausente, inválido, expirado ou revogado");
             }
 
             if (jwt.Alg != "RS256" || jwt.Kid != signingKey.KeyId || jwt.Typ != "JWT")

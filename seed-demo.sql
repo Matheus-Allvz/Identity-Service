@@ -93,16 +93,15 @@ VALUES
     ('01900000-0000-7000-8000-000000000031', '01900000-0000-7000-8000-000000000030', 'CARRIER', true, '2026-01-01T00:00:00Z')
 ON CONFLICT (tenant_id, scope) DO NOTHING;
 
--- 4. Usuários (Senha Padrão: SenhaForte@2026!)
--- Argon2id Hash validado com Konscious.Security.Cryptography:
--- $argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=
+-- 4. Usuários (Senha Padrão de Demo Local: SenhaForte@2026!)
+-- Cada persona utiliza um salt aleatório único de 16 bytes em Argon2id (m=19456, t=2, p=1).
 INSERT INTO user_account (id, email, password_hash, name, status, platform_role, failed_login_attempts, created_at, updated_at)
 VALUES
-    ('01900000-0000-7000-8000-000000000101', 'admin@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', 'Administrador AgroBrasil', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-    ('01900000-0000-7000-8000-000000000102', 'fornecedor@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', 'Vendedor AgroBrasil Matriz', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-    ('01900000-0000-7000-8000-000000000103', 'comprador@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', 'Comprador AgroBrasil Grupo', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-    ('01900000-0000-7000-8000-000000000104', 'transportador@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', 'Despachante AgroLog', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-    ('01900000-0000-7000-8000-000000000105', 'platform-admin@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', 'Administrador Global da Plataforma', 'ACTIVE', 'PLATFORM_ADMIN', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    ('01900000-0000-7000-8000-000000000101', 'admin@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$NYmw/37pMyiMkIX2xl5DzQ==$nZ/SorNSPgpt5tFgOBgXj4E/GCJ7SpMSI3HnfLiKW7I=', 'Administrador AgroBrasil', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('01900000-0000-7000-8000-000000000102', 'fornecedor@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$kzbsTXc9PZq+pTgIJHrzXw==$SAKKR/BixqkZpxWVKqc6BdPXjiiMyvXszpy94CYEGY0=', 'Vendedor AgroBrasil Matriz', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('01900000-0000-7000-8000-000000000103', 'comprador@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$XpzVvK1HGga6FWAsXw4tDg==$mlWrfn94ZqTcVFkZkTWC/eoKyKNiJIqXF4DZcHCL0O4=', 'Comprador AgroBrasil Grupo', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('01900000-0000-7000-8000-000000000104', 'transportador@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$U9TzFCjC3s4nM0asQ0AL4Q==$g4azBiaOSDjYNTRs5/Q69b9fYB5jUIYrez/tgJdSuag=', 'Despachante AgroLog', 'ACTIVE', 'NONE', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('01900000-0000-7000-8000-000000000105', 'platform-admin@agrobrasil.com.br', '$argon2id$v=19$m=19456,t=2,p=1$w7TgAoP+vD+IIxTRql5qXw==$njluHTAHZpKfa3yPsnahQ4OpluDr5sjt/I4fDOP3or0=', 'Administrador Global da Plataforma', 'ACTIVE', 'PLATFORM_ADMIN', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
 ON CONFLICT (email) DO UPDATE SET
     password_hash = EXCLUDED.password_hash,
     name = EXCLUDED.name,
@@ -156,14 +155,14 @@ VALUES
 ON CONFLICT (tenant_member_id, role_id) DO NOTHING;
 
 -- 7. Contas de Serviço de Demonstração (NEW-06, Client Credentials)
--- client_secret de demonstração = mesma senha padrão das personas (hash Argon2id acima).
+-- Cada conta de serviço utiliza um salt aleatório único de 16 bytes e hash Argon2id distinto.
 -- Em ambientes reais, gere um segredo aleatório de 32 bytes por conta e guarde apenas o hash.
 INSERT INTO service_account (id, client_id, client_secret_hash, tenant_id, role_id, status, created_at, updated_at)
 VALUES
     -- order-service atua como comprador da Matriz
-    ('01900000-0000-7000-8000-000000000401', 'order-service', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000001', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('01900000-0000-7000-8000-000000000401', 'order-service', '$argon2id$v=19$m=19456,t=2,p=1$pDBj2ctvHVn914wCNzkNOA==$zg8Oo6vuhd5qHlC0xuqmtlvjl++ARG0LEyW8V2nzvNE=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000001', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
     -- catalog-service atua como fornecedor da Matriz
-    ('01900000-0000-7000-8000-000000000402', 'catalog-service', '$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000002', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    ('01900000-0000-7000-8000-000000000402', 'catalog-service', '$argon2id$v=19$m=19456,t=2,p=1$FQsHMcXo64gqp/er+Vfb6Q==$BxcMXY5TlrzO5GGTeN8WB30vukNFKEaqCSdrBOXdC+0=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000002', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
 ON CONFLICT (client_id) DO UPDATE SET
     client_secret_hash = EXCLUDED.client_secret_hash,
     tenant_id = EXCLUDED.tenant_id,

@@ -599,3 +599,11 @@ Em resposta formal à consulta técnica de Daniel Junio (@dev-danielJunio) sobre
    - **Auto-Contexto no Login (`auto_context=true` / QW-01):** Permite obter o token contextualizado definitivo (`SINGLE`) e `refresh_token` em 1 única requisição HTTP para testes automatizados.
    - **Inspeção de Identidade (`GET /api/v1/auth/me` / QW-02):** Rota autenticada que retorna o contexto ativo decodificado.
    - **SDK Python para FastAPI:** Disponível em [`Docs/sdks/b2b_auth_fastapi.py`](file:///c:/Users/ACT/Documents/Personal/Identity-Service/Docs/sdks/b2b_auth_fastapi.py).
+
+---
+
+### 3.3 Observação de Execução da Suíte de Testes (QA §4.2)
+
+- **Requisitos para `dotnet test --configuration Release`:** A suíte de testes de integração e aceitação utiliza **Testcontainers** (PostgreSQL e Redis), exigindo o CLI `docker` acessível no `PATH` e o daemon Docker ativo.
+- **Execução limpa de portas:** Caso a variável `ASPNETCORE_HTTP_PORTS` esteja exportada no shell (por exemplo em sessões compartilhadas), limpe-a antes de rodar os testes (`unset ASPNETCORE_HTTP_PORTS` no Linux/macOS ou `Remove-Item Env:ASPNETCORE_HTTP_PORTS -ErrorAction SilentlyContinue` no PowerShell) para evitar conflito de porta no `WebApplication` embutido dos testes.
+

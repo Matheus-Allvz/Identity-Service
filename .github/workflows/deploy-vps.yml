@@ -54,6 +54,7 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || '443' }}
           SSH_USER: ${{ secrets.SSH_USER || 'deploy' }}
           SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           if [ -z "$SSH_KEY" ]; then
             echo "Aviso: SSH_PRIVATE_KEY não configurado nos secrets do GitHub."
@@ -63,7 +64,13 @@ jobs:
           mkdir -p ~/.ssh
           echo "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
+          else
+            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
+          fi
 
       - name: Verificar Saúde Pública da Aplicação (Health Check)
         run: |

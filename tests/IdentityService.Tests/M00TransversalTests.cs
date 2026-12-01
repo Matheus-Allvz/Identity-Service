@@ -342,4 +342,55 @@ public class M00TransversalTests
         Assert.Equal(authContext.CorrelationId, savedLog.CorrelationId);
         Assert.Contains("Teste de auditoria estruturada", savedLog.Metadata);
     }
+
+    [Fact(Timeout = 60000)]
+    public async Task TokenAdulterado_NaoVazaExcecaoNoDetailERetorna401ErrAuth002()
+    {
+        var builder = WebApplication.CreateBuilder();
+        SetupServices(builder);
+        builder.Services.AddM07Chaves();
+
+        await using var app = builder.Build();
+        app.UseM00Transversal();
+        app.MapGet("/api/v1/auth/protected-endpoint", () => Results.Ok(new { protectedData = true }));
+        await app.StartAsync();
+
+        var issuer = new TokenIssuer(_signingKey, _timeProvider, builder.Configuration);
+        var tenantId = Guid.NewGuid();
+        var claims = new AccessTokenClaims(
+            Sub: Guid.NewGuid(),
+            FamilyId: Guid.NewGuid(),
+            PlatformRole: PlatformRole.NONE,
+            ViewMode: ViewMode.SINGLE,
+            GroupId: Guid.NewGuid(),
+            TenantId: tenantId,
+            AllowedTenants: new[] { tenantId },
+            ActiveScope: OperationalScope.BUYER,
+            Roles: new[] { "BUYER_OPERATOR" },
+            Permissions: new[] { "orders:read" }
+        );
+
+        var token = issuer.Issue(claims);
+        var parts = token.AccessToken.Split('.');
+        Assert.Equal(3, parts.Length);
+        var lastChar = parts[1][^1];
+        var tamperedPayload = parts[1][..^1] + (lastChar == 'A' ? 'B' : 'A');
+        var tamperedJwt = $"{parts[0]}.{tamperedPayload}.{parts[2]}";
+
+        var client = app.GetTestClient();
+        var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/protected-endpoint");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tamperedJwt);
+        var res = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        var body = await res.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
+        Assert.Equal("Token de acesso ausente, inválido, expirado ou revogado", doc.RootElement.GetProperty("detail").GetString());
+
+        Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IDX10511", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("StackTrace", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("InternalId", body, StringComparison.OrdinalIgnoreCase);
+    }
 }

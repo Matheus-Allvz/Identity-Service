@@ -90,10 +90,11 @@ if docker ps -a --format '{{.Names}}' | grep -q "^identity-service-identity-serv
     docker rm identity-service-identity-service-1 || true
 fi
 
-# Seed e migrações se aplicável
-if [ -f seed-demo.sql ]; then
-    echo "Aplicando seed-demo.sql na infraestrutura persistente..."
-    docker exec identity-postgres psql -U identity -d identity < seed-demo.sql >/dev/null 2>&1 || true
+# Seed de demonstração: NUNCA aplicado por padrão em produção.
+# Somente aplicado se APPLY_DEMO_SEED=true for informado explicitamente (uso exclusivo em ambiente local/homologação isolada).
+if [ "${APPLY_DEMO_SEED:-false}" = "true" ] && [ -f seed-demo.sql ]; then
+    echo "Aplicando seed-demo.sql (APPLY_DEMO_SEED=true)..."
+    docker exec -i identity-postgres psql -U "${POSTGRES_USER:-identity}" -d "${POSTGRES_DB:-identity}" < seed-demo.sql >/dev/null 2>&1 || true
 fi
 
 echo "=================================================="
