@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Bloqueia arquivos sensíveis em stage
+FORBIDDEN_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^\.env($|\.)|\.(pem|key|pfx|p12)$)' | grep -vE '^\.env\.example$' || true)
+if [ -n "$FORBIDDEN_FILES" ]; then
+  echo "❌ BLOQUEADO: tentativa de commitar arquivo sensível:"
+  echo "$FORBIDDEN_FILES"
+  exit 1
+fi
+
+# Bloqueia chaves privadas PEM literais no conteúdo em stage (exceto em tests/ ou Etapa2/)
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -vE '^(tests/|Etapa2/|\.githooks/)' || true)
+if [ -n "$STAGED_FILES" ]; then
+  if git diff --cached -- $STAGED_FILES | grep -E '^\+' | grep -qE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'; then
+    echo "❌ BLOQUEADO: chave privada literal detectada no diff em stage!"
+    echo "Use variáveis de ambiente (.env ignorado pelo Git) ou Secrets Manager."
+    exit 1
+  fi
+fi
+
+exit 0

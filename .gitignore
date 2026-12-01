@@ -11,3 +11,10 @@ obj/
 **/obj/
 *.trx
 TestResults/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
