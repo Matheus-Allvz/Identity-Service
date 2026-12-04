@@ -24,6 +24,28 @@ public static class MemberLinkValidation
     public static async Task<(Guid UserId, bool IsOwner, bool CanViewGroup, List<Guid> RoleIds)>
         ReadAndValidateRequestAsync(HttpRequest request)
     {
+        var root = await ReadStrictObjectAsync(request, AllowedKeys);
+
+        // Layer 3 (b): Structural format checks
+        var userIdProp = root.GetProperty("user_id");
+        if (userIdProp.ValueKind != JsonValueKind.String || !Guid.TryParseExact(userIdProp.GetString()!, "D", out var userId))
+        {
+            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+        }
+
+        var isOwner = ReadBoolean(root, "is_owner");
+        var canViewGroup = ReadBoolean(root, "can_view_group");
+        var roleIds = ReadRoleIds(root);
+
+        return (userId, isOwner, canViewGroup, roleIds);
+    }
+
+    /// <summary>
+    /// Lê o corpo como objeto JSON estrito: não vazio, objeto, sem chave duplicada, desconhecida ou nula,
+    /// sem NUL em textos, e com exatamente todas as chaves permitidas (todas obrigatórias).
+    /// </summary>
+    public static async Task<JsonElement> ReadStrictObjectAsync(HttpRequest request, HashSet<string> allowedKeys)
+    {
         request.EnableBuffering();
         using var reader = new StreamReader(request.Body, leaveOpen: true);
         var jsonText = await reader.ReadToEndAsync();
@@ -58,7 +80,7 @@ public static class MemberLinkValidation
                 throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
             }
 
-            if (!AllowedKeys.Contains(prop.Name))
+            if (!allowedKeys.Contains(prop.Name))
             {
                 throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
             }
@@ -74,32 +96,28 @@ public static class MemberLinkValidation
             }
         }
 
-        if (seenKeys.Count != 4)
+        if (seenKeys.Count != allowedKeys.Count)
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // Layer 3 (b): Structural format checks
-        var userIdProp = root.GetProperty("user_id");
-        if (userIdProp.ValueKind != JsonValueKind.String || !Guid.TryParseExact(userIdProp.GetString()!, "D", out var userId))
+        return root;
+    }
+
+    public static bool ReadBoolean(JsonElement root, string name)
+    {
+        var prop = root.GetProperty(name);
+        if (prop.ValueKind != JsonValueKind.True && prop.ValueKind != JsonValueKind.False)
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var isOwnerProp = root.GetProperty("is_owner");
-        if (isOwnerProp.ValueKind != JsonValueKind.True && isOwnerProp.ValueKind != JsonValueKind.False)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-        var isOwner = isOwnerProp.GetBoolean();
+        return prop.GetBoolean();
+    }
 
-        var canViewGroupProp = root.GetProperty("can_view_group");
-        if (canViewGroupProp.ValueKind != JsonValueKind.True && canViewGroupProp.ValueKind != JsonValueKind.False)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-        var canViewGroup = canViewGroupProp.GetBoolean();
-
+    /// <summary>role_ids: 1 a 10 UUIDs distintos (RN-70).</summary>
+    public static List<Guid> ReadRoleIds(JsonElement root)
+    {
         var roleIdsProp = root.GetProperty("role_ids");
         if (roleIdsProp.ValueKind != JsonValueKind.Array)
         {
@@ -132,7 +150,7 @@ public static class MemberLinkValidation
             roleIds.Add(rId);
         }
 
-        return (userId, isOwner, canViewGroup, roleIds);
+        return roleIds;
     }
 
     // RN-72: todos os papéis informados existem

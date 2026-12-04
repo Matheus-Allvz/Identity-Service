@@ -1,8 +1,35 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
+using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M03Contexto;
+using IdentityService.Modules.M04Tenants;
+using IdentityService.Modules.M05Membros;
+using IdentityService.Modules.M06Impersonation;
+using IdentityService.Modules.M07Chaves;
+using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M08Acessos;
+using IdentityService.Modules.M09Logout;
+using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
+using IdentityService.Modules.M11Esquema.Persistence.Entities;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Modules.M13Isolamento;
+using IdentityService.Modules.M13Isolamento.Interface;
+using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 using M11Module = IdentityService.Modules.M11Esquema.ModuleRegistration;
@@ -105,6 +132,332 @@ public class M05CadastroUsuarioTests
         Assert.Equal(realId, await ScalarAsync(viaScript,
             "SELECT migration_id FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserProvisioning'"));
         Assert.Contains(realId, script);
+    }
+
+    // ---- EP-15 (T-007) ----
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+    private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 11, 2, 22, 0, 0, TimeSpan.Zero));
+
+    private static readonly Guid BuyerRoleId = Guid.Parse("01900000-0000-7000-8000-000000000001");
+    private static readonly Guid CarrierRoleId = Guid.Parse("01900000-0000-7000-8000-000000000003");
+    private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
+
+    private sealed record Seed(Guid GroupId, Guid TenantId, Guid AdminUserId, Guid PlatformAdminId);
+
+    private WebApplication CreateTestApp(Action<IServiceCollection>? configureServices = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRouting();
+
+        builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
+        builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
+        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
+
+        builder.Services.AddSingleton<ISigningKey>(_signingKey);
+        builder.Services.AddSingleton<TimeProvider>(_timeProvider);
+
+        builder.Services.AddM00Transversal(builder.Configuration);
+        builder.Services.AddM01Login();
+        builder.Services.AddM02Refresh();
+        builder.Services.AddM03Contexto();
+        builder.Services.AddM04Tenants();
+        builder.Services.AddM05Membros();
+        builder.Services.AddM06Impersonation();
+        builder.Services.AddM07Chaves();
+        builder.Services.AddM08Acessos();
+        builder.Services.AddM09Logout();
+        builder.Services.AddDbContext<IdentityDbContext>((sp, options) =>
+        {
+            var isolation = sp.GetRequiredService<ITenantIsolation>();
+            options.UseNpgsql(builder.Configuration["DB_CONNECTION_STRING"])
+                .UseSnakeCaseNamingConvention()
+                .AddInterceptors(isolation.CreateInterceptors(sp));
+            foreach (var interceptor in sp.GetServices<IInterceptor>())
+            {
+                options.AddInterceptors(interceptor);
+            }
+        });
+        builder.Services.AddM13Isolamento();
+        builder.Services.AddM14Eventos(builder.Configuration);
+
+        configureServices?.Invoke(builder.Services);
+
+        var app = builder.Build();
+        app.UseM00Transversal();
+        app.MapM01Login();
+        app.MapM02Refresh();
+        app.MapM03Contexto();
+        app.MapM04Tenants();
+        app.MapM05Membros();
+        app.MapM06Impersonation();
+        app.MapM07Chaves();
+        app.MapM09Logout();
+        return app;
+    }
+
+    private async Task<Seed> SeedAsync(bool carrierScopeActive = false)
+    {
+        await _fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        await using var db = _fixture.CreateDbContext();
+        db.EconomicGroups.Add(new EconomicGroup { Id = seed.GroupId, Name = "GRP-N8", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.Tenants.Add(new Tenant { Id = seed.TenantId, GroupId = seed.GroupId, Cnpj = "99000001000199", LegalName = "Tenant NEW08", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = seed.TenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now });
+        db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = seed.TenantId, Scope = OperationalScope.TENANT_ADMIN, IsActive = true, CreatedAt = now });
+        if (carrierScopeActive)
+        {
+            db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = seed.TenantId, Scope = OperationalScope.CARRIER, IsActive = true, CreatedAt = now });
+        }
+
+        db.UserAccounts.Add(new UserAccount { Id = seed.AdminUserId, Email = "admin-n8@example.test", PasswordHash = FakeHash, Name = "Admin NEW08", CreatedAt = now, UpdatedAt = now });
+        db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-n8@example.test", PasswordHash = FakeHash, Name = "Platform NEW08", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
+        await db.SaveChangesAsync();
+        return seed;
+    }
+
+    private string TenantAdminToken(Seed seed, string[]? permissions = null, OperationalScope scope = OperationalScope.TENANT_ADMIN,
+        Guid? tenantId = null, ActorClaim? act = null) =>
+        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: seed.AdminUserId, FamilyId: act == null ? Guid.NewGuid() : null, PlatformRole: PlatformRole.NONE, ViewMode: ViewMode.SINGLE,
+            GroupId: seed.GroupId, TenantId: tenantId ?? seed.TenantId, AllowedTenants: [tenantId ?? seed.TenantId],
+            ActiveScope: scope, Roles: ["GROUP_MANAGER"], Permissions: permissions ?? ["usuario:criar"], Act: act)).AccessToken;
+
+    private string PlatformAdminToken(Seed seed) =>
+        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+
+    private static StringContent Body(object? email = null, string? name = null, string mode = "TEMPORARY_PASSWORD", Guid[]? roles = null,
+        bool isOwner = false, bool canViewGroup = false) =>
+        new(JsonSerializer.Serialize(new
+        {
+            email = email ?? "nova.pessoa@example.test",
+            name = name ?? "Nova Pessoa",
+            credential_mode = mode,
+            role_ids = (roles ?? [BuyerRoleId]).Select(r => r.ToString("D")).ToArray(),
+            is_owner = isOwner,
+            can_view_group = canViewGroup
+        }), Encoding.UTF8, "application/json");
+
+    private static HttpClient ClientWith(WebApplication app, string? token)
+    {
+        var client = app.GetTestClient();
+        if (token != null)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return client;
+    }
+
+    private async Task<long> CountUsersAsync(string email = "nova.pessoa@example.test")
+    {
+        await using var db = _fixture.CreateDbContext();
+        return await db.UserAccounts.LongCountAsync(u => u.Email == email);
+    }
+
+    private static async Task<string> ErrorCodeAsync(HttpResponseMessage r)
+    {
+        using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("code").GetString()!;
+    }
+
+    private sealed class FailOnMemberRoleInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<MemberRole>().Any() == true)
+            {
+                throw new InvalidOperationException("Simulated persistence failure in member_role");
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_1_TenantAdminComPermissao_Cadastra201ComSenhaTemporaria()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users",
+            Body(email: "  Nova.Pessoa@Example.Test ", name: "  Nova Pessoa  ", isOwner: false, canViewGroup: true));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Contains("no-cache", response.Headers.Pragma.ToString());
+
+        var text = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(text);
+        var root = doc.RootElement;
+        Assert.Equal(new[]
+        {
+            "can_view_group", "created_at", "email", "is_owner", "member_id", "must_change_password", "name", "platform_role",
+            "roles", "status", "temporary_password", "temporary_password_expires_at", "tenant_id", "user_id"
+        }, root.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        Assert.DoesNotContain("argon2", text);
+        Assert.DoesNotContain("password_hash", text);
+
+        Assert.Equal("nova.pessoa@example.test", root.GetProperty("email").GetString());
+        Assert.Equal("Nova Pessoa", root.GetProperty("name").GetString());
+        Assert.Equal("ACTIVE", root.GetProperty("status").GetString());
+        Assert.Equal("NONE", root.GetProperty("platform_role").GetString());
+        Assert.True(root.GetProperty("must_change_password").GetBoolean());
+        Assert.Equal(20, root.GetProperty("temporary_password").GetString()!.Length);
+        Assert.Equal(_timeProvider.GetUtcNow().AddHours(72).ToString("yyyy-MM-ddTHH:mm:ssZ"),
+            root.GetProperty("temporary_password_expires_at").GetString());
+        Assert.True(root.GetProperty("can_view_group").GetBoolean());
+        Assert.False(root.GetProperty("is_owner").GetBoolean());
+        var memberId = root.GetProperty("member_id").GetString();
+        Assert.Equal($"/api/v1/tenants/{seed.TenantId:D}/members/{memberId}", response.Headers.Location?.OriginalString);
+
+        await using var db = _fixture.CreateDbContext();
+        var user = await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Email == "nova.pessoa@example.test");
+        Assert.True(user.MustChangePassword);
+        Assert.NotNull(user.TemporaryPasswordExpiresAt);
+        Assert.Equal(UserStatus.ACTIVE, user.Status);
+        Assert.Equal(PlatformRole.NONE, user.PlatformRole);
+        Assert.StartsWith("$argon2id$", user.PasswordHash);
+
+        // A senha devolvida é a da conta: o login responde 403 ERR-AUTH-011 (troca pendente), não 401.
+        var login = await app.GetTestClient().PostAsync("/api/v1/auth/login", new StringContent(
+            JsonSerializer.Serialize(new { email = "nova.pessoa@example.test", password = root.GetProperty("temporary_password").GetString() }),
+            Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Forbidden, login.StatusCode);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(login));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_2_UsuarioCriado_EhMembroComPapeisPedidos()
+    {
+        var seed = await SeedAsync(carrierScopeActive: true);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users",
+            Body(roles: [CarrierRoleId, BuyerRoleId], isOwner: true, canViewGroup: true));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "BUYER_OPERATOR", "CARRIER_DISPATCHER" },
+            doc.RootElement.GetProperty("roles").EnumerateArray().Select(r => r.GetString()).ToArray());
+        var userId = Guid.Parse(doc.RootElement.GetProperty("user_id").GetString()!);
+
+        await using var db = _fixture.CreateDbContext();
+        var member = await db.TenantMembers.Include(m => m.MemberRoles).SingleAsync(m => m.UserId == userId);
+        Assert.Equal(seed.TenantId, member.TenantId);
+        Assert.True(member.IsOwner);
+        Assert.True(member.CanViewGroup);
+        Assert.Equal(EntityStatus.ACTIVE, member.Status);
+        Assert.Equal(new[] { BuyerRoleId, CarrierRoleId }.OrderBy(x => x), member.MemberRoles.Select(r => r.RoleId).OrderBy(x => x));
+
+        Assert.True(await db.AuthAuditLogs.AnyAsync(a => a.UserId == userId && a.EventType == AuditEventType.USER_CREATED && a.ActorUserId == seed.AdminUserId));
+        Assert.True(await db.AuthAuditLogs.AnyAsync(a => a.UserId == userId && a.EventType == AuditEventType.MEMBER_ADDED && a.ActorUserId == seed.AdminUserId));
+        // EV-05 gravado na mesma transação (o conteúdo é verificado na T-008).
+        Assert.True(await db.OutboxMessages.AnyAsync(o => o.Topic == "usuario_cadastrado" && o.PartitionKey == userId.ToString("D")));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_3_PapelInexistente_404ENenhumUsuarioCriado()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(roles: [Guid.NewGuid()]));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(response));
+        Assert.Equal(0, await CountUsersAsync());
+
+        // Falha ao vincular (simulada) também não deixa user_account nem evento.
+        await using var failing = CreateTestApp(s => s.AddSingleton<IInterceptor>(new FailOnMemberRoleInterceptor()));
+        await failing.StartAsync();
+        var failed = await ClientWith(failing, TenantAdminToken(seed)).PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body());
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Equal(0, await CountUsersAsync());
+        await using var db = _fixture.CreateDbContext();
+        Assert.False(await db.OutboxMessages.AnyAsync(o => o.Topic == "usuario_cadastrado"));
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.USER_CREATED));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_3b_EscopoInativo_422ENenhumUsuarioCriado()
+    {
+        var seed = await SeedAsync(); // sem escopo CARRIER ativo
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(roles: [CarrierRoleId]));
+        Assert.Equal((HttpStatusCode)422, response.StatusCode);
+        Assert.Equal("ERR-CTX-006", await ErrorCodeAsync(response));
+        Assert.Equal(0, await CountUsersAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_4_PlatformAdmin_CadastraEmQualquerTenant_E404TenantInexistente()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, PlatformAdminToken(seed));
+
+        var ok = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body());
+        Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
+        Assert.Equal(1, await CountUsersAsync());
+
+        var missing = await client.PostAsync($"/api/v1/tenants/{Guid.NewGuid():D}/users", Body(email: "outra@example.test"));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(missing));
+        Assert.Equal(0, await CountUsersAsync("outra@example.test"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_5_SemPermissaoOutroTenantBuyerOuAct_403()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var url = $"/api/v1/tenants/{seed.TenantId:D}/users";
+
+        // Sem a permissão usuario:criar.
+        var noPermission = await ClientWith(app, TenantAdminToken(seed, permissions: ["membro:vincular"])).PostAsync(url, Body());
+        // Outro tenant: TENANT_ADMIN ativo em outro tenant tentando cadastrar neste.
+        var otherTenant = await ClientWith(app, TenantAdminToken(seed, tenantId: Guid.NewGuid())).PostAsync(url, Body());
+        // Escopo BUYER, mesmo com a permissão no token.
+        var buyer = await ClientWith(app, TenantAdminToken(seed, scope: OperationalScope.BUYER)).PostAsync(url, Body());
+        // Token de impersonation (act), mesmo com permissão e tenant corretos.
+        var act = await ClientWith(app, TenantAdminToken(seed, act: new ActorClaim(seed.PlatformAdminId, "TCK-123"))).PostAsync(url, Body());
+
+        foreach (var r in new[] { noPermission, otherTenant, buyer, act })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(r));
+        }
+
+        Assert.Equal(0, await CountUsersAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_6_SemToken_401()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var response = await ClientWith(app, null).PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body());
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("ERR-AUTH-002", await ErrorCodeAsync(response));
+        Assert.Equal(0, await CountUsersAsync());
     }
 
     private async Task<string> CreateDatabaseAsync()
