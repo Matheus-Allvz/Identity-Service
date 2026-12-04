@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -72,35 +71,8 @@ public static class LoginEndpoint
 
         if (!isPasswordValid)
         {
-            if (user.Status == UserStatus.SUSPENDED)
-            {
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            if (user.FailedLoginAttempts + 1 < 5)
-            {
-                user.FailedLoginAttempts += 1;
-                user.UpdatedAt = now;
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            // 5th failure -> Lock account
-            user.Status = UserStatus.LOCKED;
-            user.FailedLoginAttempts = 5;
-            user.LockedUntil = now.AddSeconds(900);
-            user.UpdatedAt = now;
-
-            await denylist.BlockUserAsync(user.Id, cancellationToken);
-            await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
-            eventOutbox.EnqueueUserLocked(user.Id, user.LockedUntil.Value, now);
-            auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null, null, null);
-
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+            await CredentialFailureHandler.HandleAsync(
+                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
         }
 
         // Password is valid
@@ -108,6 +80,26 @@ public static class LoginEndpoint
         {
             // RN-33, RG-05: sem alterar BD
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
+        }
+
+        // NEW-08 (RN-NEW08.9): conta com troca de senha pendente não recebe sessão nem token.
+        if (user.MustChangePassword)
+        {
+            if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
+            {
+                // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
+                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+                await dbContext.SaveChangesAsync(cancellationToken);
+                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+            }
+
+            // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
+            user.FailedLoginAttempts = 0;
+            user.LockedUntil = null;
+            user.UpdatedAt = now;
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
         }
 
         // RN-34: Success
@@ -350,32 +342,8 @@ public static class LoginEndpoint
         var rawEmail = root.GetProperty("email").GetString()!;
         var rawPassword = root.GetProperty("password").GetString()!;
 
-        var trimmedEmail = rawEmail.Trim();
-        if (trimmedEmail.Length is < 5 or > 320)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        if (!MailAddress.TryCreate(trimmedEmail, out var parsedAddress) || parsedAddress.Address != trimmedEmail)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        // Password validation without trim: length 12..128, 4 classes: [A-Z], [a-z], [0-9], special
-        if (rawPassword.Length is < 12 or > 128)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        var hasUpper = rawPassword.Any(char.IsUpper);
-        var hasLower = rawPassword.Any(char.IsLower);
-        var hasDigit = rawPassword.Any(char.IsDigit);
-        var hasSpecial = rawPassword.Any(c => !char.IsLetterOrDigit(c));
-
-        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
+        var trimmedEmail = CredentialFormat.ValidateEmail(rawEmail);
+        CredentialFormat.ValidatePasswordPolicy(rawPassword);
 
         return (trimmedEmail, rawPassword);
     }

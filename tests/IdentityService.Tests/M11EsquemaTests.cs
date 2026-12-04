@@ -117,7 +117,7 @@ public class M11EsquemaTests
                     Assert.True(forceRowSecurity, $"Tabela {rlsTable} deve ter relforcerowsecurity = true.");
                 }
 
-                // Verificar tabela role contém os 4 papéis com 17 permissões
+                // Verificar tabela role contém os 4 papéis com 18 permissões (17 + usuario:criar, NEW-08)
                 await using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "SELECT name, permissions FROM role ORDER BY name;";
@@ -140,7 +140,7 @@ public class M11EsquemaTests
                     Assert.Contains("SUPPLIER_SALES", roles.Keys);
                     Assert.Contains("CARRIER_DISPATCHER", roles.Keys);
                     Assert.Contains("GROUP_MANAGER", roles.Keys);
-                    Assert.Equal(17, allPermissions.Count);
+                    Assert.Equal(18, allPermissions.Count);
                 }
             }
 

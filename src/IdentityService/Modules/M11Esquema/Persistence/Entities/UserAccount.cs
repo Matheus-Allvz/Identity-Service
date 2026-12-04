@@ -12,6 +12,8 @@ public class UserAccount
     public PlatformRole PlatformRole { get; set; } = PlatformRole.NONE;
     public int FailedLoginAttempts { get; set; }
     public DateTimeOffset? LockedUntil { get; set; }
+    public bool MustChangePassword { get; set; }
+    public DateTimeOffset? TemporaryPasswordExpiresAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

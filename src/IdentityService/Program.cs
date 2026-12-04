@@ -51,7 +51,7 @@ if (!isTesting)
 
 // Registro dos módulos
 builder.Services.AddM00Transversal(builder.Configuration);
-builder.Services.AddM01Login();
+builder.Services.AddM01Login(builder.Configuration);
 builder.Services.AddM02Refresh();
 builder.Services.AddM03Contexto();
 builder.Services.AddM04Tenants();

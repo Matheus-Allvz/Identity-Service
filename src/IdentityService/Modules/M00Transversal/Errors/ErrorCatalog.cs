@@ -18,6 +18,7 @@ public static class ErrorCatalog
         ["ERR-AUTH-005"] = (401, "Refresh token inválido, revogado ou expirado"),
         ["ERR-AUTH-006"] = (401, "Reuso de refresh token detetado e sessão revogada"),
         ["ERR-AUTH-010"] = (403, "Operação de impersonation não autorizada"),
+        ["ERR-AUTH-011"] = (403, "Troca de palavra-passe obrigatória"),
         ["ERR-CTX-001"] = (403, "Utilizador sem vínculo ativo no Tenant solicitado"),
         ["ERR-CTX-002"] = (403, "Tenant ou Grupo Económico suspenso"),
         ["ERR-CTX-003"] = (403, "Escopo operacional inativo ou papel não atribuído"),

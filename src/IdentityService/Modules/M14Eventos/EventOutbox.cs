@@ -93,6 +93,50 @@ public class EventOutbox : IEventOutbox
         );
     }
 
+    public Guid EnqueueUserCreated(Guid userId, Guid tenantId, Guid groupId, Guid createdByUserId, DateTimeOffset createdAt)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var eventId = Guid.CreateVersion7(now);
+
+        var payloadDict = new Dictionary<string, object?>
+        {
+            // camelCase (Padrão Kit de Infraestrutura)
+            ["userId"] = userId.ToString("D"),
+            ["tenantId"] = tenantId.ToString("D"),
+            ["groupId"] = groupId.ToString("D"),
+            ["createdByUserId"] = createdByUserId.ToString("D"),
+            ["createdAt"] = createdAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+
+            // snake_case (Compatibilidade e interoperabilidade transparente)
+            ["event_id"] = eventId.ToString("D"),
+            ["user_id"] = userId.ToString("D"),
+            ["tenant_id"] = tenantId.ToString("D"),
+            ["group_id"] = groupId.ToString("D"),
+            ["created_by_user_id"] = createdByUserId.ToString("D"),
+            ["created_at"] = createdAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        };
+
+        var actingScope = _authContext.ActiveScope?.ToString() ?? "NONE";
+        var sortedAllowedTenants = _authContext.AllowedTenants.OrderBy(g => g).ToList();
+
+        return CreateAndAddMessage(
+            eventId: eventId,
+            topic: "usuario_cadastrado",
+            partitionKey: userId.ToString("D"),
+            payloadDict: payloadDict,
+            headerTenantId: tenantId,
+            headerGroupId: groupId,
+            initiatorUserId: _authContext.UserId ?? createdByUserId,
+            headerActorUserId: _authContext.ActorUserId,
+            actingScope: actingScope,
+            jwsTenantId: tenantId,
+            jwsGroupId: groupId,
+            viewMode: _authContext.ViewMode?.ToString() ?? "NONE",
+            sortedAllowedTenants: sortedAllowedTenants,
+            now: now
+        );
+    }
+
     public Guid EnqueueTenantBlocked(TenantBlockedPayload payload)
     {
         var now = _timeProvider.GetUtcNow();

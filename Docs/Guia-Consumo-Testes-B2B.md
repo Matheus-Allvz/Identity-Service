@@ -165,6 +165,55 @@ curl -s -X POST https://identity.matheus-alves.dev/api/v1/auth/token \
 ```
 > Devolve `access_token` (900 s), sem refresh token. O JWT traz `token_use: "service"` e `client_id`, além de `tenant_id`, `active_scope`, `roles` e `permissions` do papel da conta. Contas de demonstração: `order-service` (comprador da Matriz) e `catalog-service` (fornecedor da Matriz).
 
+### Passo 8: Cadastrar um Usuário, Trocar a Senha Temporária e Reemitir (NEW-08)
+Use a URL do ambiente (a mesma dos passos anteriores) em `IDENTITY_URL` e o token do **Passo 3** (admin da Matriz, `TENANT_ADMIN` com `usuario:criar`) em `ADMIN_TOKEN`.
+
+**8.1 Cadastrar (EP-15):**
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/tenants/01900000-0000-7000-8000-000000000010/users" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "email": "novo.usuario@agrobrasil.com.br",
+    "name": "Novo Usuário AgroBrasil",
+    "credential_mode": "TEMPORARY_PASSWORD",
+    "role_ids": ["01900000-0000-7000-8000-000000000001"],
+    "is_owner": false,
+    "can_view_group": false
+  }' | jq .
+```
+> `201` com `temporary_password` (**só aparece nesta resposta**; guarde-a e entregue à pessoa por um canal seguro), `temporary_password_expires_at` (72 h) e `must_change_password: true`. O e-mail só pode ser cadastrado uma vez (`409 ERR-CTX-005` na repetição). Nada de `password`, `status` ou `platform_role` no corpo (`400 ERR-VAL-001`).
+
+**8.2 Login com a senha temporária: `403 ERR-AUTH-011`:**
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/auth/login" -H "Content-Type: application/json" \
+  -d '{"email":"novo.usuario@agrobrasil.com.br","password":"<senha-temporaria>"}' | jq .
+```
+> Esperado: `403` com `code: "ERR-AUTH-011"` e **nenhum token**. Com a senha temporária vencida (72 h) o login devolve `401 ERR-AUTH-001`.
+
+**8.3 Trocar a senha (EP-16, sem token):**
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -X POST "$IDENTITY_URL/api/v1/auth/change-password" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"novo.usuario@agrobrasil.com.br","current_password":"<senha-temporaria>","new_password":"<nova-senha-forte>"}'
+```
+> `204` sem corpo. A nova senha precisa ter 12 a 128 caracteres com maiúscula, minúscula, dígito e especial, e ser diferente da atual (`422 ERR-VAL-003`). Senha atual errada → `401 ERR-AUTH-001` e conta no bloqueio de 5 tentativas.
+
+**8.4 Login com a senha nova:** o mesmo `POST /api/v1/auth/login` do Passo 2 agora devolve `200` com os tokens.
+
+**8.5 Reemitir a senha temporária (EP-17)**, para quem **ainda não trocou** a senha (esqueceu a temporária ou ela venceu):
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/tenants/01900000-0000-7000-8000-000000000010/users/<user_id>/temporary-password" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}' | jq .
+```
+> `200` com nova `temporary_password` (72 h a partir de agora; a anterior deixa de valer). Os três casos de `403 ERR-CTX-007`:
+> 1. **Sem permissão:** token sem `usuario:criar`, de outro tenant, escopo `BUYER` ou token de impersonation;
+> 2. **Alvo fora do escopo:** a pessoa não tem vínculo ativo nesse tenant, ou tem vínculo em tenant de **outro grupo** (só o `PLATFORM_ADMIN` reemite nesse caso);
+> 3. **Estado da conta:** já trocou a senha (nada a reemitir) ou está suspensa.
+>
+> O `PLATFORM_ADMIN` recebe `404 ERR-CTX-008` quando o tenant ou o vínculo não existem. Conta bloqueada por tentativas que cumpre as regras volta a `ACTIVE`.
+
+> Cada cadastro publica o evento `usuario_cadastrado` no Kafka (sem e-mail, nome nem senha). Detalhes em `Alinhamento-Ecossistema-B2B.md` §3.15.
+
 ---
 ## 4-B. Validar o Token no Seu Microsserviço (SDKs)
 

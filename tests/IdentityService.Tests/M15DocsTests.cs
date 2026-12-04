@@ -80,6 +80,19 @@ public class M15DocsTests
 
         Assert.NotEmpty(mapped);
         Assert.Equal(mapped, documented);
+
+        // NEW-08: as três rotas novas têm de estar no código e no documento, explicitamente.
+        string[] newRoutes =
+        [
+            "POST /api/v1/tenants/{tenant_id}/users",
+            "POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password",
+            "POST /api/v1/auth/change-password"
+        ];
+        foreach (var route in newRoutes)
+        {
+            Assert.Contains(route, mapped);
+            Assert.Contains(route, documented);
+        }
     }
 
     [Fact(Timeout = 60000)]
