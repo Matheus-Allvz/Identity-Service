@@ -514,6 +514,96 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "reissueTemporaryPassword",
+        "summary": "Reemitir a senha temporária de uma conta com troca pendente",
+        "description": "Exige `PLATFORM_ADMIN` ou `usuario:criar` no tenant, com o alvo vinculado só a tenants do mesmo grupo. Token com `act` é recusado. A senha anterior deixa de valer.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Senha reemitida",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "must_change_password": {
+                      "const": true
+                    },
+                    "temporary_password": {
+                      "type": "string"
+                    },
+                    "temporary_password_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo, sem troca pendente ou conta suspensa"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-008` (só `PLATFORM_ADMIN`)"
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/status": {
       "patch": {
         "tags": ["Governança"],
