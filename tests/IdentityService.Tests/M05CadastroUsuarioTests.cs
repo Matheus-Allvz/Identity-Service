@@ -422,6 +422,244 @@ public class M05CadastroUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_7_EmailRepetidoComMaiusculas_409()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+        var url = $"/api/v1/tenants/{seed.TenantId:D}/users";
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsync(url, Body(email: "repetido@example.test"))).StatusCode);
+
+        // Mesmo e-mail com maiúsculas e espaços, e também o e-mail de uma conta já existente (seed).
+        foreach (var email in new[] { "  REPETIDO@Example.Test ", "Admin-N8@example.test" })
+        {
+            var response = await client.PostAsync(url, Body(email: email));
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("ERR-CTX-005", await ErrorCodeAsync(response));
+        }
+
+        Assert.Equal(1, await CountUsersAsync("repetido@example.test"));
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(1, await db.OutboxMessages.CountAsync(o => o.Topic == "usuario_cadastrado"));
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.USER_CREATED));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_7b_CorridaDeEmail_ApenasUmCadastra_OutroRecebe409()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var url = $"/api/v1/tenants/{seed.TenantId:D}/users";
+        var token = TenantAdminToken(seed);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            ClientWith(app, token).PostAsync(url, Body(email: "corrida@example.test"))));
+
+        Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(3, results.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(1, await CountUsersAsync("corrida@example.test"));
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(1, await db.TenantMembers.CountAsync(m => m.TenantId == seed.TenantId && m.User.Email == "corrida@example.test"));
+        Assert.Equal(1, await db.OutboxMessages.CountAsync(o => o.Topic == "usuario_cadastrado"));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData("nao-e-email")]
+    [InlineData("a@b")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("Nome <pessoa@example.test>")]
+    [InlineData("pessoa@@example.test")]
+    public async Task CA_NEW08_8_EmailMalformado_422(string email)
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(email: email));
+
+        Assert.Equal((HttpStatusCode)422, response.StatusCode);
+        Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(response));
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(2, await db.UserAccounts.CountAsync()); // só as do seed
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_9_CamposProibidosModoConviteNomeForaDosLimites_400()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+        var url = $"/api/v1/tenants/{seed.TenantId:D}/users";
+        var role = BuyerRoleId.ToString("D");
+
+        string Json(string extra = "", string email = "\"e@example.test\"", string name = "\"Pessoa Nova\"",
+            string mode = "\"TEMPORARY_PASSWORD\"", string roles = null!, string isOwner = "false", string canView = "false") =>
+            "{" + $"\"email\":{email},\"name\":{name},\"credential_mode\":{mode},\"role_ids\":{roles ?? $"[\"{role}\"]"}," +
+            $"\"is_owner\":{isOwner},\"can_view_group\":{canView}" + extra + "}";
+
+        var cases = new Dictionary<string, string>
+        {
+            ["platform_role proibido"] = Json(extra: ",\"platform_role\":\"PLATFORM_ADMIN\""),
+            ["status proibido"] = Json(extra: ",\"status\":\"ACTIVE\""),
+            ["password proibido"] = Json(extra: ",\"password\":\"SenhaEscolhida123!\""),
+            ["EMAIL_INVITE"] = Json(mode: "\"EMAIL_INVITE\""),
+            ["modo desconhecido"] = Json(mode: "\"OUTRO\""),
+            ["modo minúsculo"] = Json(mode: "\"temporary_password\""),
+            ["modo nulo"] = Json(mode: "null"),
+            ["nome com 1 caractere"] = Json(name: "\"A\""),
+            ["nome só espaços"] = Json(name: "\"     \""),
+            ["nome com 161"] = Json(name: "\"" + new string('x', 161) + "\""),
+            ["nome numérico"] = Json(name: "123"),
+            ["nome com NUL"] = Json(name: "\"Pessoa\\u0000Nova\""),
+            ["role_ids vazio"] = Json(roles: "[]"),
+            ["role_ids repetido"] = Json(roles: $"[\"{role}\",\"{role}\"]"),
+            ["role_ids com 11"] = Json(roles: "[" + string.Join(",", Enumerable.Range(0, 11).Select(_ => $"\"{Guid.NewGuid():D}\"")) + "]"),
+            ["role_ids não UUID"] = Json(roles: "[\"abc\"]"),
+            ["is_owner string"] = Json(isOwner: "\"false\""),
+            ["can_view_group nulo"] = Json(canView: "null"),
+            ["chave duplicada"] = Json(extra: ",\"name\":\"Outro Nome\""),
+            ["chave ausente"] = "{\"email\":\"e@example.test\",\"name\":\"Pessoa Nova\",\"credential_mode\":\"TEMPORARY_PASSWORD\",\"role_ids\":[\"" + role + "\"],\"is_owner\":false}",
+            ["corpo vazio"] = "",
+            ["não é objeto"] = "[]",
+            ["JSON inválido"] = "{",
+        };
+
+        foreach (var (label, body) in cases)
+        {
+            var response = await client.PostAsync(url, new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{label}: esperado 400, veio {(int)response.StatusCode}");
+            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(response));
+        }
+
+        // tenant_id do path que não é UUID.
+        var badPath = await client.PostAsync("/api/v1/tenants/nao-uuid/users", Body());
+        Assert.Equal(HttpStatusCode.BadRequest, badPath.StatusCode);
+
+        await using var db = _fixture.CreateDbContext();
+        Assert.Equal(2, await db.UserAccounts.CountAsync()); // nenhum cadastro inválido cria user_account
+        Assert.False(await db.OutboxMessages.AnyAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_13_Cadastro_GravaEv05ComContextJwsSemDadosPessoais()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        const string email = "ev05.pessoa@example.test";
+        const string name = "Nome Sigiloso Silva";
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(email: email, name: name));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var created = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var userId = created.RootElement.GetProperty("user_id").GetString()!;
+        var password = created.RootElement.GetProperty("temporary_password").GetString()!;
+
+        await using var db = _fixture.CreateDbContext();
+        var message = await db.OutboxMessages.AsNoTracking().SingleAsync(o => o.Topic == "usuario_cadastrado");
+        Assert.Equal(userId, message.PartitionKey);
+        Assert.Equal(OutboxStatus.PENDING, message.Status);
+
+        // Sem e-mail, nome, senha nem papéis em nenhum lugar da mensagem.
+        var everything = message.Payload + message.Headers;
+        Assert.DoesNotContain(email, everything);
+        Assert.DoesNotContain("Sigiloso", everything);
+        Assert.DoesNotContain(password, everything);
+        Assert.DoesNotContain("BUYER_OPERATOR", everything);
+        Assert.DoesNotContain("role", message.Payload, StringComparison.OrdinalIgnoreCase);
+
+        // Payload: seis chaves em snake_case e as mesmas em camelCase, tanto no envelope quanto na raiz.
+        using var payload = JsonDocument.Parse(message.Payload);
+        var inner = payload.RootElement.GetProperty("payload");
+        foreach (var obj in new[] { inner, payload.RootElement })
+        {
+            Assert.Equal(userId, obj.GetProperty("user_id").GetString());
+            Assert.Equal(userId, obj.GetProperty("userId").GetString());
+            Assert.Equal(seed.TenantId.ToString("D"), obj.GetProperty("tenant_id").GetString());
+            Assert.Equal(seed.TenantId.ToString("D"), obj.GetProperty("tenantId").GetString());
+            Assert.Equal(seed.GroupId.ToString("D"), obj.GetProperty("group_id").GetString());
+            Assert.Equal(seed.GroupId.ToString("D"), obj.GetProperty("groupId").GetString());
+            Assert.Equal(seed.AdminUserId.ToString("D"), obj.GetProperty("created_by_user_id").GetString());
+            Assert.Equal(seed.AdminUserId.ToString("D"), obj.GetProperty("createdByUserId").GetString());
+            Assert.Equal(message.Id.ToString("D"), obj.GetProperty("event_id").GetString());
+            var expectedAt = _timeProvider.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            Assert.Equal(expectedAt, obj.GetProperty("created_at").GetString());
+            Assert.Equal(expectedAt, obj.GetProperty("createdAt").GetString());
+        }
+
+        Assert.Equal("usuario_cadastrado", payload.RootElement.GetProperty("eventType").GetString());
+        Assert.Equal(message.Id.ToString("D"), payload.RootElement.GetProperty("eventId").GetString());
+
+        // Headers comuns e context_jws válido (RS256) do chamador.
+        using var headers = JsonDocument.Parse(message.Headers);
+        var h = headers.RootElement;
+        Assert.Equal(message.Id.ToString("D"), h.GetProperty("event_id").GetString());
+        Assert.Equal(seed.TenantId.ToString("D"), h.GetProperty("tenant_id").GetString());
+        Assert.Equal(seed.GroupId.ToString("D"), h.GetProperty("group_id").GetString());
+        Assert.Equal(seed.AdminUserId.ToString("D"), h.GetProperty("initiator_user_id").GetString());
+        Assert.False(h.TryGetProperty("actor_user_id", out _));
+        Assert.Equal("TENANT_ADMIN", h.GetProperty("acting_scope").GetString());
+
+        var validation = await new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().ValidateTokenAsync(
+            h.GetProperty("context_jws").GetString()!, new Microsoft.IdentityModel.Tokens.TokenValidationParameters
+            {
+                ValidateIssuer = false,
+                ValidateAudience = false,
+                ValidateLifetime = false,
+                IssuerSigningKey = _signingKey.SigningKey
+            });
+        Assert.True(validation.IsValid);
+        var jws = (Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)validation.SecurityToken;
+        using var jwsPayload = JsonDocument.Parse(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(jws.EncodedPayload));
+        Assert.Equal(seed.TenantId.ToString("D"), jwsPayload.RootElement.GetProperty("tenant_id").GetString());
+        Assert.Equal(seed.AdminUserId.ToString("D"), jwsPayload.RootElement.GetProperty("initiator_user_id").GetString());
+        Assert.Equal(long.Parse(jws.GetClaim("iat").Value) + 300, long.Parse(jws.GetClaim("exp").Value));
+        Assert.DoesNotContain(email, jwsPayload.RootElement.GetRawText());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task CA_NEW08_14a_Cadastro_GravaUserCreatedEMemberAddedSemDadosPessoais()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientWith(app, TenantAdminToken(seed));
+
+        const string email = "audit.pessoa@example.test";
+        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(email: email, name: "Pessoa Auditada"));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var created = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var userId = Guid.Parse(created.RootElement.GetProperty("user_id").GetString()!);
+        var password = created.RootElement.GetProperty("temporary_password").GetString()!;
+
+        await using var db = _fixture.CreateDbContext();
+        var logs = await db.AuthAuditLogs.AsNoTracking()
+            .Where(a => a.UserId == userId).ToListAsync();
+        Assert.Equal(2, logs.Count);
+
+        foreach (var type in new[] { AuditEventType.USER_CREATED, AuditEventType.MEMBER_ADDED })
+        {
+            var log = Assert.Single(logs, l => l.EventType == type);
+            Assert.Equal(seed.AdminUserId, log.ActorUserId);
+            Assert.Equal(seed.TenantId, log.TenantId);
+            Assert.Equal(seed.GroupId, log.GroupId);
+            Assert.Null(log.TicketId);
+            Assert.Equal("{}", log.Metadata);
+            var all = log.Metadata + log.TicketId + log.IpAddress;
+            Assert.DoesNotContain(email, all);
+            Assert.DoesNotContain("Pessoa Auditada", all);
+            Assert.DoesNotContain(password, all);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
     public async Task CA_NEW08_5_SemPermissaoOutroTenantBuyerOuAct_403()
     {
         var seed = await SeedAsync();
