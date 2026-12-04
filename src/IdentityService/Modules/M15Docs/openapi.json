@@ -118,6 +118,78 @@
         }
       }
     },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "tags": [
+          "Autenticação"
+        ],
+        "operationId": "changePassword",
+        "summary": "Trocar a senha temporária (troca obrigatória)",
+        "description": "Anónimo: o cabeçalho `Authorization` é ignorado. Só vale para conta com troca pendente e senha temporária dentro da validade. Revoga todas as famílias de refresh do utilizador.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "current_password",
+                  "new_password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 320
+                  },
+                  "current_password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128
+                  },
+                  "new_password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Senha trocada",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-001` credenciais inválidas, sem troca pendente ou senha temporária vencida"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-004` conta suspensa"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` e-mail ou política de senha violada, ou nova senha igual à atual"
+          }
+        }
+      }
+    },
     "/api/v1/auth/impersonate": {
       "post": {
         "tags": ["Autenticação"],

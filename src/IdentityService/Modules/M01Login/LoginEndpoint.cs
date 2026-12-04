@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -343,32 +342,8 @@ public static class LoginEndpoint
         var rawEmail = root.GetProperty("email").GetString()!;
         var rawPassword = root.GetProperty("password").GetString()!;
 
-        var trimmedEmail = rawEmail.Trim();
-        if (trimmedEmail.Length is < 5 or > 320)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        if (!MailAddress.TryCreate(trimmedEmail, out var parsedAddress) || parsedAddress.Address != trimmedEmail)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        // Password validation without trim: length 12..128, 4 classes: [A-Z], [a-z], [0-9], special
-        if (rawPassword.Length is < 12 or > 128)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
-
-        var hasUpper = rawPassword.Any(char.IsUpper);
-        var hasLower = rawPassword.Any(char.IsLower);
-        var hasDigit = rawPassword.Any(char.IsDigit);
-        var hasSpecial = rawPassword.Any(c => !char.IsLetterOrDigit(c));
-
-        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial)
-        {
-            throw new ApiErrorException("ERR-VAL-003", "Formato de e-mail ou política de palavra-passe violada");
-        }
+        var trimmedEmail = CredentialFormat.ValidateEmail(rawEmail);
+        CredentialFormat.ValidatePasswordPolicy(rawPassword);
 
         return (trimmedEmail, rawPassword);
     }
