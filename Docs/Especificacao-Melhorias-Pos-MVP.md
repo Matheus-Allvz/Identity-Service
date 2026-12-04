@@ -14,7 +14,7 @@ Ordem de construção: **da menor para a maior complexidade**. Cada melhoria é 
 | 4 | QW-01 | Auto-contexto no login | Baixa | 3–4 h | Extensão opt-in do EP-01 | Não |
 | 5 | NEW-06 | Client Credentials (M2M) | Média | 1–2 d | EP-12, ENT-11 | **Sim** |
 | 6 | NEW-07 | Métricas e tracing OpenTelemetry | Média | 1–2 d | Nenhum contrato HTTP | Não |
-| 7 | NEW-08 | Cadastro de usuário (`user_account`) — **requisitos aprovados, RFC-001 aprovado; construção pendente** | Média | 1–2 d | EP-15, EP-16, EP-17, EV-05 | **Sim** (`AddUserProvisioning`) |
+| 7 | NEW-08 | Cadastro de usuário (`user_account`) — **construída na branch `feat/ma/cadastro-usuario` (PR pendente)** | Média | 1–2 d | EP-15, EP-16, EP-17, EV-05 | **Sim** (`AddUserProvisioning`) |
 
 Fora de âmbito (postergado para depois do MVP, sem alteração): EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico).
 
@@ -374,7 +374,7 @@ Taxa de 401/403 = `identity.problems` filtrado por `status`. Cardinalidade limit
 
 ## 6A. NEW-08 — Cadastro de usuário (`user_account`)
 
-> **Estado: requisitos aprovados pelo PO em 2026-12-03 (D-29, `90` §3) e desenho decidido no RFC-001 (`.aracne/spec/001-cadastro-usuario/rfc-001.md`, aprovado na mesma data, incluindo a §11), registado no ADR-12 (`.aracne/spec/001-cadastro-usuario/adr-012.md`) e detalhado no TDD (`.aracne/spec/001-cadastro-usuario/tdd.md`); construção pendente.** Revoga em parte PRS-13/D-03: só a **criação** de `user_account` e a **troca de senha obrigatória** de quem acabou de ser cadastrado; `economic_group` continua criado fora. Pendências que restam: 6A.5.
+> **Estado: requisitos aprovados pelo PO em 2026-12-03 (D-29, `90` §3) e desenho decidido no RFC-001 (`.aracne/spec/001-cadastro-usuario/rfc-001.md`, aprovado na mesma data, incluindo a §11), registado no ADR-12 (`.aracne/spec/001-cadastro-usuario/adr-012.md`) e detalhado no TDD (`.aracne/spec/001-cadastro-usuario/tdd.md`); construída na branch `feat/ma/cadastro-usuario` (T-001 a T-012; suíte 520/520 verde em 2026-12-03), PR pendente.** Revoga em parte PRS-13/D-03: só a **criação** de `user_account` e a **troca de senha obrigatória** de quem acabou de ser cadastrado; `economic_group` continua criado fora. Pendências que restam: 6A.5.
 
 **Problema.** Não existe forma de cadastrar uma pessoa no Identity-Service: os usuários só nascem por seed ou SQL administrativo, e o EP-07 exige um `user_id` que já exista. Outra equipe do ecossistema apontou a lacuna ao integrar (`Docs/Alinhamento-Respostas-Equipes.md` §3.5). Efeito esperado `[PREMISSA]`, sem medição: integrar e homologar sem acesso direto ao banco.
 
@@ -466,7 +466,7 @@ Taxa de 401/403 = `identity.problems` filtrado por `status`. Cardinalidade limit
 
 ### 6A.6 Tarefas
 
-Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `AddUserProvisioning`; IF-02.2 e IF-02.3 no M-01; EP-15 e EP-17 no M-05; EP-16 e ajuste do login (`ERR-AUTH-011`) no M-01; EV-05 (IF-07.6); testes CA-NEW08.1 a .21; script para os DBAs; docs G2.
+Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `AddUserProvisioning`; IF-02.2 e IF-02.3 no M-01; EP-15 e EP-17 no M-05; EP-16 e ajuste do login (`ERR-AUTH-011`) no M-01; EV-05 (IF-07.6); testes CA-NEW08.1 a .21; script para os DBAs; docs G2. **Concluídas** (T-001 a T-012): 43 testes novos, suíte em 520.
 
 ---
 
@@ -480,10 +480,10 @@ Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `A
 | EP-13 | `GET /openapi.json` | M-15 | QW-04 |
 | EP-14 | `GET /swagger` | M-15 | QW-04 |
 | ENT-11 | `service_account` | M-16 | NEW-06 |
-| EP-15 (proposto) | `POST /api/v1/tenants/{tenant_id}/users` | M-05 (conta criada pelo M-01 via IF-02.2) | NEW-08 |
-| EP-16 (proposto) | `POST /api/v1/auth/change-password` (anônimo) | M-01 | NEW-08 |
-| EP-17 (proposto) | `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` | M-05 (reemissão pelo M-01 via IF-02.3; ADR-12) | NEW-08 |
-| EV-05 (proposto) | evento `usuario_cadastrado` | M-14 | NEW-08 |
+| EP-15 | `POST /api/v1/tenants/{tenant_id}/users` | M-05 (conta criada pelo M-01 via IF-02.2) | NEW-08 |
+| EP-16 | `POST /api/v1/auth/change-password` (anônimo) | M-01 | NEW-08 |
+| EP-17 | `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` | M-05 (reemissão pelo M-01 via IF-02.3; ADR-12) | NEW-08 |
+| EV-05 | evento `usuario_cadastrado` | M-14 | NEW-08 |
 
 O EP-15 e o EP-17 estão sob `/api/v1/tenants/` e o EP-16 sob `/api/v1/auth/`, ambos já encaminhados pelo Nginx. Pendência externa: a regra do ALB da AWS para `/api/v1/tenants/*` não está no repositório e deve ser confirmada.
 
@@ -514,4 +514,4 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | QW-01 | `feat/ma/login-auto-contexto` | Concluída | #20 | 13 (`AuthLoginAutoContextTests`) → total 441 |
 | NEW-06 | `feat/ma/client-credentials` | Concluída | #21 | 17 (`M16ContasServicoTests`) → total 458 |
 | NEW-07 | `feat/ma/opentelemetry` | Concluída | #22 | 4 (`TelemetryTests`) → total 462 |
-| NEW-08 | `feat/ma/cadastro-usuario` | Requisitos aprovados (D-29); RFC-001 aprovado; construção pendente | — | 21 previstos (CA-NEW08.1 a .21); o TDD estima cerca de 36 testes novos |
+| NEW-08 | `feat/ma/cadastro-usuario` | Concluída na branch (pendente de PR e de merge) | — | 43 (`M05CadastroUsuarioTests` 29, `M01TrocaSenhaTests` 14; cobrem CA-NEW08.1 a .21) → total 520 (309 + 211); o TDD previa cerca de 36 |

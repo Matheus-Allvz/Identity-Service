@@ -380,7 +380,7 @@ flowchart TD
   dotnet test --configuration Release
   ```
 - A compilação do CI usa `dotnet build --warnaserror`: avisos quebram o pipeline.
-- **Contagem Canônica Atual:** **462 testes aprovados** (251 unitários em `IdentityService.Tests` + 211 de integração em `IdentityService.Acceptance`), após a `NEW-07`. Linha de base antes do ciclo pós-MVP: 419. Cada unidade de trabalho atualiza este número.
+- **Contagem Canônica Atual:** **520 testes aprovados** (309 em `IdentityService.Tests` + 211 de integração em `IdentityService.Acceptance`), após a `NEW-08`. A contagem real no commit base da `NEW-08` era 477 (266 + 211): o valor de 462 registrado após a `NEW-07` estava 15 testes abaixo do real na parte de `IdentityService.Tests`; a `NEW-08` acrescentou 43 (477 → 520). Linha de base antes do ciclo pós-MVP: 419. Cada unidade de trabalho atualiza este número.
 - Os testes usam Testcontainers (PostgreSQL, Redis e Kafka): o Docker precisa de estar em execução.
 
 #### Gate 2: Obrigatoriedade de Documentação Sincronizada
