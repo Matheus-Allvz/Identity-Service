@@ -83,6 +83,26 @@ public static class LoginEndpoint
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
         }
 
+        // NEW-08 (RN-NEW08.9): conta com troca de senha pendente não recebe sessão nem token.
+        if (user.MustChangePassword)
+        {
+            if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
+            {
+                // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
+                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+                await dbContext.SaveChangesAsync(cancellationToken);
+                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+            }
+
+            // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
+            user.FailedLoginAttempts = 0;
+            user.LockedUntil = null;
+            user.UpdatedAt = now;
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
+        }
+
         // RN-34: Success
         user.FailedLoginAttempts = 0;
         user.LockedUntil = null;
