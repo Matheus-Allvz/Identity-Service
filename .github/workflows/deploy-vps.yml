@@ -50,27 +50,28 @@ jobs:
     steps:
       - name: Executar Deploy Remoto via SSH
         env:
-          SSH_HOST: ${{ secrets.SSH_HOST || '15.204.243.66' }}
-          SSH_PORT: ${{ secrets.SSH_PORT || '443' }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
           SSH_USER: ${{ secrets.SSH_USER || 'deploy' }}
           SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "Aviso: SSH_PRIVATE_KEY não configurado nos secrets do GitHub."
-            echo "Para habilitar deploy automático contínuo, configure o secret SSH_PRIVATE_KEY."
-            exit 0
+          missing=""
+          [ -z "$SSH_KEY" ] && missing="$missing SSH_PRIVATE_KEY"
+          [ -z "$SSH_HOST" ] && missing="$missing SSH_HOST"
+          [ -z "$SSH_PORT" ] && missing="$missing SSH_PORT"
+          [ -z "$SSH_KNOWN_HOSTS" ] && missing="$missing SSH_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            echo "::error::Deploy abortado: secrets ausentes no repositório:$missing"
+            echo "Configure esses secrets para habilitar o deploy na VPS. Nenhum deploy foi executado."
+            exit 1
           fi
           mkdir -p ~/.ssh
           echo "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          if [ -n "$SSH_KNOWN_HOSTS" ]; then
-            echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-            chmod 644 ~/.ssh/known_hosts
-            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
-          else
-            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
-          fi
+          echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$SSH_USER@$SSH_HOST" "cd /home/deploy/identity-service && bash deploy.sh"
 
       - name: Verificar Saúde Pública da Aplicação (Health Check)
         run: |
@@ -94,11 +95,11 @@ jobs:
           | **Domínio Público** | `https://identity.matheus-alves.dev` |
           | **JWKS Endpoint** | `https://identity.matheus-alves.dev/.well-known/jwks.json` |
           | **Health Live** | `https://identity.matheus-alves.dev/health/live` |
-          | **Ambiente** | VPS Privada (`15.204.243.66`) |
+          | **Ambiente** | VPS Privada |
           | **Estratégia de Deploy** | Blue/Green Zero Downtime (Caddy Active Health Check 1s) |
           | **Commit SHA** | `${{ github.sha }}` |
           | **Disparado por** | `${{ github.actor }}` |
-          | **Status dos Testes** | ✅ Aprovado (195 Unitários + 209 Aceitação) |
+          | **Status dos Testes** | ✅ Aprovado (suítes unitária e de aceitação do job anterior) |
           | **Infraestrutura** | Persistente (`docker-compose.infra.yml`) + App Blue/Green (`docker-compose.yml`) |
           | **Status da Aplicação** | 🟢 Healthy (Zero Downtime) |
           EOF
