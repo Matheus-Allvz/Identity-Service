@@ -1,0 +1,31 @@
+namespace IdentityService.Modules.M01Login.Interface;
+
+/// <summary>Resultado da criação de conta (IF-02.2). A senha em claro existe só em memória.</summary>
+public sealed record CreatedUserAccount(Guid UserId, string TemporaryPassword, DateTimeOffset TemporaryPasswordExpiresAt);
+
+public enum ReissueOutcome
+{
+    Ok,
+    NotPending,
+    Suspended,
+    NotFound
+}
+
+/// <summary>Resultado da reemissão (IF-02.3). Senha e validade só vêm preenchidas em <see cref="ReissueOutcome.Ok"/>.</summary>
+public sealed record ReissueResult(ReissueOutcome Outcome, string? TemporaryPassword, DateTimeOffset? TemporaryPasswordExpiresAt);
+
+/// <summary>M-01 é o único escritor de user_account (ADR-10); o M-05 chama estas operações pela interface.</summary>
+public interface IUserAccountProvisioner
+{
+    /// <summary>
+    /// IF-02.2: adiciona um user_account ao contexto da transação do chamador, sem gravar nem fazer commit.
+    /// E-mail já normalizado e nome já aparado. <paramref name="credentialMode"/> desconhecido lança <see cref="ArgumentException"/>.
+    /// </summary>
+    CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode);
+
+    /// <summary>
+    /// IF-02.3: reemite a senha temporária por atualização condicional (compare-and-set), na transação do chamador.
+    /// Fora de <see cref="ReissueOutcome.Ok"/> nada muda.
+    /// </summary>
+    Task<ReissueResult> ReissueTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken = default);
+}
