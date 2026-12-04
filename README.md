@@ -127,6 +127,16 @@ Identity-Service/
 
 ---
 
+## ⚙️ Configuração opcional do serviço
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `TEMP_PASSWORD_TTL_HOURS` | `72` | Validade, em horas, da senha temporária gerada no cadastro de usuário (`POST /api/v1/tenants/{tenant_id}/users`) e na reemissão. Inteiro de **1 a 168**. Valor presente e inválido (`0`, `169`, texto, vazio) **impede a aplicação de subir**. Já vem no `docker-compose.yml` com o padrão de 72 h. |
+
+O script de banco da migração `AddUserProvisioning` para ambientes onde os DBAs aplicam DDL está em [`Docs/DDL-AWS-AddUserProvisioning.sql`](Docs/DDL-AWS-AddUserProvisioning.sql) (idempotente, numa transação; instruções em `Docs/Alinhamento-Respostas-Equipes.md` §3.5).
+
+---
+
 ## 🚀 Como Apresentar o Projeto
 
 Para apresentar a metodologia, a arquitetura do processo e o template modular a equipas técnicas e executivas, utilize o documento mestre:

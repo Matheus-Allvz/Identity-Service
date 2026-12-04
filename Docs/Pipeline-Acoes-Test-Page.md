@@ -86,15 +86,17 @@ classDiagram
         +POST /api/v1/auth/refresh
         +POST /api/v1/auth/logout
         +POST /api/v1/auth/impersonate
+        +POST /api/v1/auth/change-password
     }
     class TenantApi {
         +POST /api/v1/tenants
         +PATCH /api/v1/tenants/{id}/status
         +GET /api/v1/tenants/{id}
         +POST /api/v1/tenants/{id}/members
+        +POST /api/v1/tenants/{id}/users
+        +POST /api/v1/tenants/{id}/users/{user_id}/temporary-password
     }
     class UserApi {
-        +POST /api/v1/users
         +PATCH /api/v1/users/{id}/status
         +GET /api/v1/users/{id}
     }

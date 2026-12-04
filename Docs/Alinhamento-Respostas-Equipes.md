@@ -609,12 +609,21 @@ Em resposta formal à consulta técnica de Daniel Junio (@dev-danielJunio) sobre
 
 **Resposta:**
 1. **Procede.** A criação de `user_account` fora da API foi uma exclusão deliberada do MVP (PRS-13 / D-03); a decisão do PO de 2026-12-03 (D-29) revoga essa exclusão só quanto à **criação**.
-2. **Proposta registada, ainda não construída:** UT NEW-08 em `Docs/Especificacao-Melhorias-Pos-MVP.md` §6A. Contrato proposto: `POST /api/v1/tenants/{tenant_id}/users` (EP-15), que cria o usuário **e** o vincula ao tenant na mesma operação, e `POST /api/v1/auth/change-password` (EP-16).
-3. **Quem cadastra:** `TENANT_ADMIN` com a permissão de criar usuário (nome proposto `usuario:criar`); `PLATFORM_ADMIN` também.
+2. **Implementado:** UT NEW-08 em `Docs/Especificacao-Melhorias-Pos-MVP.md` §6A. Contrato (também em `/openapi.json` e em `Alinhamento-Ecossistema-B2B.md` §3.15): `POST /api/v1/tenants/{tenant_id}/users` (EP-15), que cria o usuário **e** o vincula ao tenant na mesma operação, `POST /api/v1/auth/change-password` (EP-16) e `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` (EP-17, reemissão).
+3. **Quem cadastra:** `TENANT_ADMIN` com a permissão de criar usuário (`usuario:criar`, concedida ao papel `GROUP_MANAGER`); `PLATFORM_ADMIN` também.
 4. **Credencial inicial:** senha temporária com troca obrigatória no primeiro acesso. O convite por e-mail virá depois, quando houver meio de envio; o desenho prevê outros modos.
-5. **Evento:** `usuario_cadastrado` (EV-05) pela Outbox, com `context_jws` e sem dados pessoais no payload.
-6. **Até a NEW-08 ser construída**, o provisionamento segue por seed ou SQL administrativo. Não dependam do EP-15 antes de ele constar no `openapi.json`.
-7. **Fora desta proposta:** edição, remoção, recuperação de senha esquecida, registo público e criação de grupos econômicos.
+5. **Evento:** `usuario_cadastrado` (EV-05) pela Outbox, com `context_jws` e sem dados pessoais no payload; a Equipe 9 cria o tópico (`Alinhamento-Ecossistema-B2B.md` §3.5 e §3.15).
+6. **Mudança no login:** conta cadastrada com senha temporária recebe `403 ERR-AUTH-011` (sem token) até trocar a senha pelo EP-16; com a senha temporária vencida, `401 ERR-AUTH-001`. É o único código novo do catálogo.
+7. **Configuração:** `TEMP_PASSWORD_TTL_HOURS` (1 a 168 horas; padrão 72; valor inválido impede a subida).
+8. **Instruções ao script dos DBAs (ambiente AWS):** a migração `AddUserProvisioning` não é aplicada pela aplicação lá. Aplicar `Docs/DDL-AWS-AddUserProvisioning.sql` **antes** de subir a versão nova:
+   - roda no schema do serviço (o `search_path` do `DB_SCHEMA`), numa transação; nomes sem qualificar;
+   - é idempotente: rodar duas vezes termina sem erro e sem diferença de esquema (`IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` e `ON CONFLICT DO NOTHING` no `__EFMigrationsHistory`);
+   - não cria `identity_app` nem faz `GRANT`: os privilégios atuais já cobrem as tabelas alteradas;
+   - o que faz: duas colunas em `user_account` com o CHECK de coerência, três tipos novos em `auth_audit_log.event_type`, o tópico `usuario_cadastrado` em `outbox_message.topic` e a permissão `usuario:criar` no papel `GROUP_MANAGER`;
+   - o `DROP`/`ADD` dos CHECKs pede uma trava breve nas tabelas; em tabela de auditoria muito grande, usar `NOT VALID` e depois `VALIDATE CONSTRAINT`;
+   - conferência: `SELECT permissions FROM role WHERE name = 'GROUP_MANAGER'` deve conter `usuario:criar`, e `__EFMigrationsHistory` deve ter a linha `..._AddUserProvisioning`.
+9. **Pendência de infraestrutura:** confirmar que a regra do ALB da AWS encaminha `/api/v1/tenants/*` (o novo EP-15 está sob esse prefixo). Efeito de reverter o código depois do esquema novo: conta com troca pendente entra sem troca forçada.
+10. **Fora do escopo:** edição, remoção, recuperação de senha esquecida, registo público e criação de grupos econômicos.
 
 ### 3.3 Observação de Execução da Suíte de Testes (QA §4.2)
 

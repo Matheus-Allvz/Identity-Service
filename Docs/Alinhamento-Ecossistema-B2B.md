@@ -346,7 +346,7 @@ Clientes automatizados (suítes de QA, scripts de integração, frontends de ten
 ### 3.5. D-ECO-05: Contrato de Eventos Kafka e Assinatura `context_jws` (Resolução P-12)
 
 #### A. Provisionamento de Tópicos em `scripts/init_topics.sh` (`portal-b2b-kit-infra`)
-A Equipe 9 deve adicionar a criação dos 4 tópicos de governança emitidos pelo `Identity-Service`:
+A Equipe 9 deve adicionar a criação dos 5 tópicos de governança emitidos pelo `Identity-Service` (o 5.º, `usuario_cadastrado`, vem da NEW-08, §3.15):
 
 ```bash
 # ==============================================================================
@@ -356,6 +356,7 @@ rpk topic create empresa_cadastrada -p 3 -r 3
 rpk topic create tenant_bloqueado -p 3 -r 3
 rpk topic create usuario_bloqueado -p 3 -r 3
 rpk topic create sessao_comprometida -p 3 -r 3
+rpk topic create usuario_cadastrado -p 3 -r 3
 ```
 
 #### B. Contrato Canônico Híbrido de `EV-01: empresa_cadastrada` (Resolução das Issues #28 e #29 do Grupo 2)
@@ -584,24 +585,95 @@ curl -s -X POST https://identity.matheus-alves.dev/api/v1/auth/token \
 - **Revogação:** suspender a conta impede novas emissões e os tokens já emitidos expiram em até 15 minutos; suspender o tenant bloqueia de imediato pela denylist.
 - **Provisionamento:** as contas são criadas administrativamente. No ambiente de demonstração existem `order-service` (papel `BUYER_OPERATOR` na Matriz) e `catalog-service` (papel `SUPPLIER_SALES` na Matriz), com o segredo igual à senha padrão das personas. Para uma conta do seu serviço, peça à equipa de identidade informando tenant e papel.
 
+### 3.15. D-ECO-15: Cadastro de Usuário, Troca de Senha Obrigatória e Evento `usuario_cadastrado` (NEW-08)
+
+Até aqui não havia forma de cadastrar uma pessoa pela API (usuários nasciam por seed ou SQL). A NEW-08 acrescenta três endpoints, um evento e **uma resposta nova no login**. Contratos completos em `GET /openapi.json`.
+
+#### A. Endpoints novos
+
+| Endpoint | Quem chama | Resumo |
+|---|---|---|
+| `POST /api/v1/tenants/{tenant_id}/users` (EP-15) | `PLATFORM_ADMIN`, ou `TENANT_ADMIN` com a permissão `usuario:criar` no tenant do path | Cria a conta **e** o vínculo ao tenant na mesma transação. `201` com `Location`, `Cache-Control: no-store` e a **senha temporária devolvida uma única vez** |
+| `POST /api/v1/auth/change-password` (EP-16) | Anônimo (o `Authorization` é ignorado) | Troca a senha temporária por uma definitiva (`204`). Revoga todas as sessões da pessoa |
+| `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` (EP-17) | `PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `usuario:criar` | Reemite a senha temporária de quem ainda não trocou (`200`, `no-store`). A anterior deixa de valer |
+
+```bash
+# EP-15: cadastrar (token TENANT_ADMIN do tenant)
+curl -s -X POST "$IDENTITY_URL/api/v1/tenants/01900000-0000-7000-8000-000000000010/users" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"novo.usuario@agrobrasil.com.br","name":"Novo Usuário AgroBrasil","credential_mode":"TEMPORARY_PASSWORD","role_ids":["01900000-0000-7000-8000-000000000001"],"is_owner":false,"can_view_group":false}'
+```
+
+```json
+{ "user_id": "<uuid>", "email": "novo.usuario@agrobrasil.com.br", "name": "Novo Usuário AgroBrasil", "status": "ACTIVE",
+  "platform_role": "NONE", "must_change_password": true, "temporary_password": "<senha-temporaria>",
+  "temporary_password_expires_at": "<ISO 8601 UTC, 72 h>", "member_id": "<uuid>", "tenant_id": "<uuid>",
+  "is_owner": false, "can_view_group": false, "roles": ["BUYER_OPERATOR"], "created_at": "<ISO 8601 UTC>" }
+```
+
+- **Corpo do EP-15:** exatamente `email`, `name`, `credential_mode` (só `TEMPORARY_PASSWORD`; `EMAIL_INVITE` é reservado e recusado), `role_ids`, `is_owner`, `can_view_group`. Qualquer outra chave (inclusive `password`, `status`, `platform_role`) → `400 ERR-VAL-001`. O e-mail é aparado e normalizado para minúsculas.
+- **A senha temporária** tem 20 caracteres, vale **72 horas** (configurável, ver §3.15.D) e é entregue à pessoa por quem cadastrou, por um canal seguro. O serviço não envia e-mail. A senha não aparece em log, auditoria nem evento.
+- **Erros do EP-15:** `400 ERR-VAL-001`, `401 ERR-AUTH-002`, `403 ERR-CTX-007` (sem `usuario:criar`, outro tenant, escopo `BUYER` ou token de impersonation), `404 ERR-CTX-008` (tenant ou papel), `409 ERR-CTX-005` (e-mail já cadastrado), `422 ERR-VAL-003` (e-mail inválido) e `422 ERR-CTX-006` (papel incompatível com os escopos ativos do tenant). Nada é criado se qualquer passo falhar.
+- **EP-16:** corpo exato `email`, `current_password`, `new_password` (política: 12 a 128 caracteres, com maiúscula, minúscula, dígito e especial; diferente da atual → senão `422 ERR-VAL-003`). Senha atual errada → `401 ERR-AUTH-001` e **conta no bloqueio de 5 tentativas**. Conta sem troca pendente ou com senha temporária vencida → `401 ERR-AUTH-001`, sem incrementar o contador. Conta suspensa com a senha certa → `403 ERR-AUTH-004`.
+- **EP-17, os três casos de `403 ERR-CTX-007`:** (1) sem `usuario:criar`, de outro tenant, `BUYER` ou token de impersonation; (2) o alvo não tem vínculo ativo no tenant do path **ou tem vínculo em tenant de outro grupo** (o `TENANT_ADMIN` só reemite para quem pertence apenas ao seu grupo; o `PLATFORM_ADMIN` não tem essa restrição); (3) conta que já trocou a senha, ou suspensa. O `PLATFORM_ADMIN` recebe `404 ERR-CTX-008` quando tenant ou vínculo não existem. Conta `LOCKED` que cumpre as regras volta a `ACTIVE`.
+
+#### B. Mudança no login (`POST /api/v1/auth/login`): `403 ERR-AUTH-011`
+
+Quem foi cadastrado com senha temporária **não recebe token** até trocar a senha. Com a senha temporária **dentro da validade**, o login responde:
+
+```json
+{ "type": "https://identity.b2b.local/errors/ERR-AUTH-011", "title": "Troca de palavra-passe obrigatória",
+  "status": 403, "code": "ERR-AUTH-011", "detail": "Troca de palavra-passe obrigatória", "correlation_id": "<uuid>" }
+```
+
+O cliente deve levar a pessoa ao `POST /api/v1/auth/change-password` e repetir o login. Com a senha temporária **vencida** a resposta é `401 ERR-AUTH-001` (peça a reemissão ao administrador). `ERR-AUTH-011` é o único código novo do catálogo. As demais respostas do login não mudam e contas já existentes não são afetadas.
+
+Fluxo completo: **cadastrar (EP-15) → login `403 ERR-AUTH-011` → trocar a senha (EP-16, `204`) → login `200`**. Reemissão: EP-17 → a senha nova substitui a anterior.
+
+#### C. Evento `usuario_cadastrado` (EV-05)
+
+Publicado pela Outbox, na mesma transação do cadastro, no tópico **`usuario_cadastrado`** (3 partições, como os demais). Chave da mensagem: `user_id`. Mesmo envelope híbrido do EV-01 (§3.5): cada campo em `snake_case` na raiz e em `camelCase` (na raiz e dentro de `payload`), headers `event_id`, `tenant_id`, `group_id`, `initiator_user_id`, `acting_scope`, `correlation_id` e `context_jws` (RS256, verificável pelo JWKS).
+
+| Campo (`snake_case` / `camelCase`) | Valor |
+|---|---|
+| `event_id` / `eventId` | UUIDv7 do evento |
+| `user_id` / `userId` | Conta criada (também a chave da mensagem) |
+| `tenant_id` / `tenantId` | Tenant do vínculo |
+| `group_id` / `groupId` | Grupo do tenant |
+| `created_by_user_id` / `createdByUserId` | Quem cadastrou |
+| `created_at` / `createdAt` | ISO 8601 UTC |
+
+**Sem e-mail, nome, senha nem papéis**: o consumidor que precisar de dados da pessoa consulta o `Identity-Service`. A entrega é *at-least-once*: deduplique por `event_id`. Consumir o evento é opcional.
+
+#### D. Configuração e operação
+
+- **`TEMP_PASSWORD_TTL_HOURS`** (variável de ambiente do `Identity-Service`): validade da senha temporária em horas, inteiro de **1 a 168**; ausente = **72**. Valor presente e inválido (`0`, `169`, texto, vazio) **impede a aplicação de subir**.
+- **Permissão `usuario:criar`:** passa a existir no papel `GROUP_MANAGER` (catálogo de 18 permissões). Um token emitido antes da migração só ganha a permissão após novo login, troca de contexto ou refresh (no máximo 15 minutos).
+- **Migração do banco:** na VPS (blue/green) a migração `AddUserProvisioning` é aplicada na subida do serviço e é só aditiva: a versão anterior continua funcionando com o esquema novo, então a migração pode ser aplicada antes de trocar o tráfego. **No ambiente AWS os DBAs aplicam o DDL**: entregar o script [`Docs/DDL-AWS-AddUserProvisioning.sql`](DDL-AWS-AddUserProvisioning.sql) (idempotente, em transação, no schema do serviço, sem `GRANT` nem criação de papel; rodar duas vezes é seguro). Aplicar **antes** de subir a versão nova.
+- **Efeito do rollback de código:** se a versão anterior voltar com o esquema novo, a versão antiga ignora a troca pendente: uma conta cadastrada com senha temporária **entra normalmente, sem troca forçada**. Evite reverter o código depois de cadastrar pessoas, ou reemita as senhas depois.
+- **Pendência de infraestrutura:** o Nginx já encaminha `/api/v1/auth`, `/api/v1/tenants` e `/api/v1/users` (§3.1). A regra do ALB da AWS para `/api/v1/tenants/*` **não está neste repositório** e precisa ser confirmada pela infraestrutura, porque o `POST /api/v1/tenants/{tenant_id}/users` está sob esse prefixo.
+
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras
 
 ### 4.1. Equipe 9 (`portal-b2b-kit-infra`)
 - [ ] Aplicar no `gateway/common_routes.conf` e `nginx.conf` os roteamentos para `/api/v1/auth`, `/api/v1/tenants`, `/api/v1/users` e `/.well-known/jwks.json` (§3.1).
 - [ ] Acrescentar o container `redis:7.4.6-alpine` no `docker-compose.yml` (§3.2).
-- [ ] Adicionar os 4 tópicos do `Identity-Service` em `scripts/init_topics.sh` (§3.5).
+- [ ] Adicionar os 5 tópicos do `Identity-Service` (inclui `usuario_cadastrado`) em `scripts/init_topics.sh` (§3.5, §3.15).
+- [ ] Confirmar que a regra de roteamento do ALB da AWS encaminha `/api/v1/tenants/*` (inclui o novo `/api/v1/tenants/{tenant_id}/users`); a regra não está neste repositório (§3.15).
 - [ ] Aplicar `ALTER DEFAULT PRIVILEGES` no `database/01-init.sql` para corrigir o bug K1 (§3.6).
 
 ### 4.2. Grupo 2 (`Sistema-MicServ-SD` — Produtos e Fornecimentos)
 - [ ] Atualizar `services/common/auth.py` para validar tokens via RS256 consultando `http://gateway:8080/.well-known/jwks.json` com o snippet disponibilizado (§3.3).
 - [ ] Ajustar o deserializador do consumidor Kafka de `empresa_cadastrada` para processar o payload oficial contendo `tenant_id`, `cnpj`, `legal_name`, `status` e a lista `scopes` (§3.5).
 - [ ] Mapear as chamadas autorizadas utilizando a claim `active_scope` para distinguir se o solicitante opera como `SUPPLIER` ou `BUYER` (§3.4).
+- [ ] Se o seu serviço chama `POST /api/v1/auth/login`, tratar o novo `403 ERR-AUTH-011` (troca de senha obrigatória, §3.15); se consome eventos de identidade, o `usuario_cadastrado` (EV-05) é novo e opcional (§3.15).
 
 ### 4.3. Grupo 8 (`AED---Processo-e-Artefato-SD-` — QA e Testes)
 - [ ] Atualizar as suites de teste de integração (pytest / Playwright / Postman) para contemplar o fluxo de autenticação em 2 passos: `POST /api/v1/auth/login` seguido de `POST /api/v1/auth/switch-context` (§3.4).
 - [ ] Validar a presença e integridade do cabeçalho `X-Correlation-Id` em formato UUID nos testes ponta a ponta (§3.8).
 - [ ] Executar asserções de erro baseadas na RFC 9457 com campo `code` e content-type `application/problem+json` (§3.7).
+- [ ] Cobrir o fluxo de cadastro: cadastrar → login `403 ERR-AUTH-011` → trocar a senha → login `200` (§3.15; coleção Postman, pasta 3.3).
 
 ---
 *Documento elaborado e chancelado pela Equipe de Arquitetura do Identity-Service. Dúvidas de integração podem ser endereçadas diretamente ao repositório ou via canal técnico de arquitetura da disciplina.*

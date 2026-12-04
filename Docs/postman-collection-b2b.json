@@ -614,6 +614,335 @@
       ]
     },
     {
+      "name": "3.3 Cadastro de Usuário e Troca de Senha (NEW-08)",
+      "description": "Fluxo completo: cadastrar (EP-15), login 403 ERR-AUTH-011, reemitir (EP-17), trocar a senha (EP-16), login 200. Rode em ordem, depois da pasta 3 (usa adminBearerToken). Exige o banco com a migração AddUserProvisioning aplicada.",
+      "item": [
+        {
+          "name": "1. Cadastrar Usuário (EP-15)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminBearerToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{matrizTenantId}}",
+                "users"
+              ]
+            },
+            "description": "Cadastra a pessoa e a vincula à Matriz com o papel BUYER_OPERATOR. Usa o token TENANT_ADMIN da Matriz (adminBearerToken). A senha temporária só vem nesta resposta e é guardada na variável tempPassword.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newUserEmail}}\",\n  \"name\": \"Novo Usuário AgroBrasil\",\n  \"credential_mode\": \"TEMPORARY_PASSWORD\",\n  \"role_ids\": [\"01900000-0000-7000-8000-000000000001\"],\n  \"is_owner\": false,\n  \"can_view_group\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('newUserEmail', 'novo.' + Date.now() + '@agrobrasil.com.br');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 201 Created\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test(\"Contrato do cadastro\", function () {",
+                  "    pm.expect(json.status).to.eql('ACTIVE');",
+                  "    pm.expect(json.platform_role).to.eql('NONE');",
+                  "    pm.expect(json.must_change_password).to.eql(true);",
+                  "    pm.expect(json.temporary_password).to.be.a('string');",
+                  "    pm.expect(json).to.not.have.property('password_hash');",
+                  "    pm.expect(json.roles).to.eql(['BUYER_OPERATOR']);",
+                  "});",
+                  "pm.test(\"Resposta com senha não é guardada em cache\", function () {",
+                  "    pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});",
+                  "pm.collectionVariables.set('newUserId', json.user_id);",
+                  "pm.collectionVariables.set('tempPassword', json.temporary_password);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Login com a Senha Temporária (403 ERR-AUTH-011)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Quem foi cadastrado com senha temporária não recebe token: o login responde 403 ERR-AUTH-011 até a troca da senha.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"{{tempPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 403 Forbidden\", function () {",
+                  "    pm.response.to.have.status(403);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test(\"Código ERR-AUTH-011 e nenhum token\", function () {",
+                  "    pm.expect(json.code).to.eql('ERR-AUTH-011');",
+                  "    pm.expect(json).to.not.have.property('access_token');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Reemitir a Senha Temporária (EP-17)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminBearerToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users/{{newUserId}}/temporary-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{matrizTenantId}}",
+                "users",
+                "{{newUserId}}",
+                "temporary-password"
+              ]
+            },
+            "description": "Reemite a senha temporária de quem ainda não trocou a senha. A anterior deixa de valer; a nova é guardada em tempPassword.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 200 OK\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test(\"Nova senha temporária devolvida\", function () {",
+                  "    pm.expect(json.must_change_password).to.eql(true);",
+                  "    pm.expect(json.temporary_password).to.be.a('string');",
+                  "    pm.expect(json.temporary_password).to.not.eql(pm.collectionVariables.get('tempPassword'));",
+                  "});",
+                  "pm.collectionVariables.set('tempPassword', json.temporary_password);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Trocar a Senha (EP-16)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/change-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "change-password"
+              ]
+            },
+            "description": "Troca a senha temporária por uma definitiva. Rota anônima: não leva token. 204 sem corpo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newUserEmail}}\",\n  \"current_password\": \"{{tempPassword}}\",\n  \"new_password\": \"{{newUserPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('newUserPassword', 'Troca@2026-Segura1');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 204 No Content\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Login com a Senha Nova (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Depois da troca, o login autentica normalmente.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newUserEmail}}\",\n  \"password\": \"{{newUserPassword}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 200 OK\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var json = pm.response.json();",
+                  "pm.test(\"Devolve os tokens\", function () {",
+                  "    pm.expect(json.access_token).to.be.a('string');",
+                  "    pm.expect(json.refresh_token).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Reemitir Depois da Troca (403 ERR-CTX-007)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminBearerToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users/{{newUserId}}/temporary-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{matrizTenantId}}",
+                "users",
+                "{{newUserId}}",
+                "temporary-password"
+              ]
+            },
+            "description": "Conta que já trocou a senha não tem o que reemitir: 403 ERR-CTX-007 e nada muda.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code é 403 Forbidden\", function () {",
+                  "    pm.response.to.have.status(403);",
+                  "});",
+                  "pm.test(\"Código ERR-CTX-007\", function () {",
+                  "    pm.expect(pm.response.json().code).to.eql('ERR-CTX-007');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "4. Renovação de Sessão (Refresh)",
       "item": [
         {

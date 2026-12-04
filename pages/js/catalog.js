@@ -198,6 +198,61 @@ export const ENDPOINT_CATALOG = [
     },
     summary: 'Client Credentials (RFC 6749 §4.4): emite JWT RS256 para um serviço, com token_use=service e sem refresh token.'
   },
+  {
+    id: 'a18-create-user',
+    code: 'A18',
+    category: 'Governança de Organizações',
+    name: 'Cadastrar Usuário (/api/v1/tenants/{id}/users)',
+    method: 'POST',
+    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/users',
+    authRequired: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer {{token}}'
+    },
+    body: {
+      email: 'novo.usuario@agrobrasil.com.br',
+      name: 'Novo Usuário AgroBrasil',
+      credential_mode: 'TEMPORARY_PASSWORD',
+      role_ids: ['01900000-0000-7000-8000-000000000001'],
+      is_owner: false,
+      can_view_group: false
+    },
+    summary: 'Cria a conta e o vínculo ao tenant (exige usuario:criar ou PLATFORM_ADMIN). Devolve a senha temporária uma única vez; o primeiro login dá 403 ERR-AUTH-011 até a troca (A19).'
+  },
+  {
+    id: 'a19-change-password',
+    code: 'A19',
+    category: 'Autenticação & Sessão B2B',
+    name: 'Trocar Senha Temporária (/api/v1/auth/change-password)',
+    method: 'POST',
+    path: '/api/v1/auth/change-password',
+    authRequired: false,
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: {
+      email: 'novo.usuario@agrobrasil.com.br',
+      current_password: '<senha-temporaria>',
+      new_password: '<nova-senha-forte>'
+    },
+    summary: 'Rota anônima. Troca a senha temporária por uma definitiva (204 sem corpo) e revoga as sessões da pessoa. Senha atual errada conta no bloqueio de 5 tentativas.'
+  },
+  {
+    id: 'a20-reissue-temporary-password',
+    code: 'A20',
+    category: 'Governança de Organizações',
+    name: 'Reemitir Senha Temporária (/api/v1/tenants/{id}/users/{user_id}/temporary-password)',
+    method: 'POST',
+    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/users/01900000-0000-7000-8000-000000000401/temporary-password',
+    authRequired: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer {{token}}'
+    },
+    body: {},
+    summary: 'Troque o user_id do caminho pelo devolvido na A18. Reemite a senha de quem ainda não trocou (a anterior deixa de valer). 403 ERR-CTX-007 se o alvo já trocou a senha, está suspenso, ou tem vínculo em outro grupo.'
+  },
   // --- GOVERNANÇA DE TENANTS & MEMBROS ---
   {
     id: 'a09-create-tenant',
