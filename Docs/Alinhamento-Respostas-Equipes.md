@@ -602,6 +602,20 @@ Em resposta formal à consulta técnica de Daniel Junio (@dev-danielJunio) sobre
 
 ---
 
+### 3.5 Pedido de cadastro de usuário (`user_account`)
+**Origem:** consulta de outra equipe do ecossistema durante a integração.
+
+**Pedido:** não existe forma de cadastrar uma pessoa no Identity-Service. Hoje os usuários só nascem por seed ou SQL administrativo, e o `POST /api/v1/tenants/{tenant_id}/members` (EP-07) exige um `user_id` já existente.
+
+**Resposta:**
+1. **Procede.** A criação de `user_account` fora da API foi uma exclusão deliberada do MVP (PRS-13 / D-03); a decisão do PO de 2026-12-03 (D-29) revoga essa exclusão só quanto à **criação**.
+2. **Proposta registada, ainda não construída:** UT NEW-08 em `Docs/Especificacao-Melhorias-Pos-MVP.md` §6A. Contrato proposto: `POST /api/v1/tenants/{tenant_id}/users` (EP-15), que cria o usuário **e** o vincula ao tenant na mesma operação, e `POST /api/v1/auth/change-password` (EP-16).
+3. **Quem cadastra:** `TENANT_ADMIN` com a permissão de criar usuário (nome proposto `usuario:criar`); `PLATFORM_ADMIN` também.
+4. **Credencial inicial:** senha temporária com troca obrigatória no primeiro acesso. O convite por e-mail virá depois, quando houver meio de envio; o desenho prevê outros modos.
+5. **Evento:** `usuario_cadastrado` (EV-05) pela Outbox, com `context_jws` e sem dados pessoais no payload.
+6. **Até a NEW-08 ser construída**, o provisionamento segue por seed ou SQL administrativo. Não dependam do EP-15 antes de ele constar no `openapi.json`.
+7. **Fora desta proposta:** edição, remoção, recuperação de senha esquecida, registo público e criação de grupos econômicos.
+
 ### 3.3 Observação de Execução da Suíte de Testes (QA §4.2)
 
 - **Requisitos para `dotnet test --configuration Release`:** A suíte de testes de integração e aceitação utiliza **Testcontainers** (PostgreSQL e Redis), exigindo o CLI `docker` acessível no `PATH` e o daemon Docker ativo.

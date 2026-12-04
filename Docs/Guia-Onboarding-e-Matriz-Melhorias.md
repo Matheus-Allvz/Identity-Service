@@ -203,6 +203,7 @@ quadrantChart
    - **4º:** `QW-01` (Auto-contexto no login, opt-in) — elimina o encadeamento de duas chamadas para clientes automatizados; 3–4 h.
    - **5º:** `NEW-06` (Client Credentials, `POST /api/v1/auth/token`) — identidade para serviços, workers e rotinas batch; 1–2 d.
    - **6º:** `NEW-07` (Métricas e tracing OpenTelemetry, exportação OTLP) — visibilidade operacional; 1–2 d.
+   - **7º (requisitos aprovados; desenho pendente):** `NEW-08` (Cadastro de usuário já vinculado ao tenant, EP-15, com senha temporária e troca obrigatória, EP-16, e evento `usuario_cadastrado`) — hoje usuários só nascem por seed ou SQL; 1–2 d.
 2. **Fora do ciclo:**
    - `QW-05` (`REDIS_FAIL_MODE`): não construir agora. O comportamento fail-closed já está em vigor; uma flag de fail-open só acrescenta risco de configuração.
    - `EST-02` (MFA/Passkeys) e `EST-04` (auditoria com encadeamento criptográfico): **postergados para depois do MVP**. RLS, RBAC e a `auth_audit_log` atual cobrem a entrega.
@@ -212,6 +213,7 @@ quadrantChart
 | :--- | :--- | :--- | :--- | :--- |
 | **`NEW-06`** Client Credentials Flow (RFC 6749 §4.4) | Evolução de protocolo (curto-médio prazo) | 1–2 dias; tabela `service_account` e rota paralela | Baixo: não altera o ciclo de vida dos tokens de utilizadores | **Implementar agora (5º)** |
 | **`NEW-07`** Métricas e tracing OpenTelemetry | Observabilidade (médio prazo) | 1–2 dias; APIs nativas `System.Diagnostics` + OTLP | Desprezável com amostragem; inerte sem endpoint configurado | **Implementar agora (6º)** |
+| **`NEW-08`** Cadastro de usuário (`user_account`) | Lacuna funcional apontada por outra equipe (curto prazo) | 1–2 dias; EP-15, EP-16, EV-05, migração (permissão e `must_change_password`) | Médio: revoga em parte PRS-13/D-03 e cria fluxo de troca de senha | **Requisitos aprovados (D-29); desenho pendente (7º)** |
 
 ---
 

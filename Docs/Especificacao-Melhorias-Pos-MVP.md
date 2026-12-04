@@ -2,7 +2,7 @@
 
 > **Estado:** Aprovado para construção · **Data:** 2026-11-16
 > **Origem:** [Guia-Onboarding-e-Matriz-Melhorias.md](Guia-Onboarding-e-Matriz-Melhorias.md) (Parte 1) e [Relatorio-Analise-e-Melhorias-Identity.md](Relatorio-Analise-e-Melhorias-Identity.md)
-> **Relação com a spec v2:** a especificação congelada em `Etapa2/spec-v2/` (Gate 4, `spec.sha256`) **não é alterada**. Este documento é a adenda viva que estende os contratos `40` e os dados `30` para as seis melhorias abaixo; a rastreabilidade para o registo está em `Etapa2/spec-v2/90-registo.md` §12.
+> **Relação com a spec v2:** a especificação congelada em `Etapa2/spec-v2/` (Gate 4, `spec.sha256`) **não é alterada**. Este documento é a adenda viva que estende os contratos `40` e os dados `30` para as melhorias abaixo (seis construídas e a NEW-08, com requisitos aprovados e construção pendente); a rastreabilidade para o registo está em `Etapa2/spec-v2/90-registo.md` §12.
 
 Ordem de construção: **da menor para a maior complexidade**. Cada melhoria é uma unidade de trabalho (UT) com um PR próprio e só é aceite depois dos três gates do §8.
 
@@ -14,6 +14,7 @@ Ordem de construção: **da menor para a maior complexidade**. Cada melhoria é 
 | 4 | QW-01 | Auto-contexto no login | Baixa | 3–4 h | Extensão opt-in do EP-01 | Não |
 | 5 | NEW-06 | Client Credentials (M2M) | Média | 1–2 d | EP-12, ENT-11 | **Sim** |
 | 6 | NEW-07 | Métricas e tracing OpenTelemetry | Média | 1–2 d | Nenhum contrato HTTP | Não |
+| 7 | NEW-08 | Cadastro de usuário (`user_account`) — **requisitos aprovados, RFC-001 aprovado; construção pendente** | Média | 1–2 d | EP-15, EP-16, EP-17, EV-05 | **Sim** (`AddUserProvisioning`) |
 
 Fora de âmbito (postergado para depois do MVP, sem alteração): EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico).
 
@@ -371,6 +372,104 @@ Taxa de 401/403 = `identity.problems` filtrado por `status`. Cardinalidade limit
 
 ---
 
+## 6A. NEW-08 — Cadastro de usuário (`user_account`)
+
+> **Estado: requisitos aprovados pelo PO em 2026-12-03 (D-29, `90` §3) e desenho decidido no RFC-001 (`.aracne/spec/001-cadastro-usuario/rfc-001.md`, aprovado na mesma data, incluindo a §11), registado no ADR-12 (`.aracne/spec/001-cadastro-usuario/adr-012.md`) e detalhado no TDD (`.aracne/spec/001-cadastro-usuario/tdd.md`); construção pendente.** Revoga em parte PRS-13/D-03: só a **criação** de `user_account` e a **troca de senha obrigatória** de quem acabou de ser cadastrado; `economic_group` continua criado fora. Pendências que restam: 6A.5.
+
+**Problema.** Não existe forma de cadastrar uma pessoa no Identity-Service: os usuários só nascem por seed ou SQL administrativo, e o EP-07 exige um `user_id` que já exista. Outra equipe do ecossistema apontou a lacuna ao integrar (`Docs/Alinhamento-Respostas-Equipes.md` §3.5). Efeito esperado `[PREMISSA]`, sem medição: integrar e homologar sem acesso direto ao banco.
+
+**Objetivo.** Permitir que um administrador cadastre um usuário já vinculado ao tenant, com senha temporária gerada pelo serviço que a pessoa é obrigada a trocar no primeiro acesso.
+
+### 6A.1 Decisões do PO (D-29, 2026-12-03)
+
+| # | Tema | Decisão |
+|---|---|---|
+| 1 | Quem cadastra | `TENANT_ADMIN` com a permissão `usuario:criar` (concedida ao `GROUP_MANAGER`) e `PLATFORM_ADMIN`, como no EP-07 (confirmado na aprovação do RFC-001) |
+| 2 | Vínculo | O cadastro **sempre** vincula ao tenant do path, na mesma operação atômica (como o EP-07) |
+| 3 | Senha | Senha temporária com troca obrigatória entra primeiro; o convite por e-mail fica para depois; o desenho é extensível (`credential_mode`) |
+| 4 | Evento | Publicar EV-05 `usuario_cadastrado` pela Outbox, com `context_jws` |
+| 5 | Dados pessoais | Só nome e e-mail (decisão do PO em 2026-12-03, Q-173; LGPD: só o necessário). Separar usuário e pessoa (`user` e `person`) **não** entra nesta UT |
+
+**Dependências explícitas:** (a) a troca de senha obrigatória exige o EP-16 e a reemissão da senha temporária, o EP-17; ambos entram no escopo mínimo desta UT e só atendem contas com troca pendente (a D-29 amplia a exclusão de `10` §2.2 apenas nesse ponto); (b) o convite por e-mail exige um meio de envio que não existe na stack e fica para uma UT futura, com `EMAIL_INVITE` reservado; (c) a permissão `usuario:criar` passa o catálogo de 17 para 18 permissões por migração, sem editar `30` §6; (d) pendência externa: a regra do ALB da AWS para `/api/v1/tenants/*` não está no repositório (confirmar com a infraestrutura).
+
+### 6A.2 Contrato (EP-15, EP-16 e EP-17)
+
+**EP-15 — `POST /api/v1/tenants/{tenant_id}/users` (dono: M-05).** O M-05 aplica a autorização e a validação do EP-07 e cria a conta pelo M-01 via IF-02.2, na mesma transação do vínculo. Autorização: `PLATFORM_ADMIN` **ou** `active_scope = TENANT_ADMIN` com `usuario:criar` e `tenant_id` do path em `allowed_tenants`. Token de impersonation (com `act`) → `403 ERR-CTX-007`.
+
+| Campo | Valor |
+|---|---|
+| Corpo | `email` (5 a 320 caracteres, formato válido), `name` (2 a 160 após `trim()`), `credential_mode` (`TEMPORARY_PASSWORD`; `EMAIL_INVITE` reservado → `400 ERR-VAL-001`), `role_ids`, `is_owner`, `can_view_group` (como no EP-07). Sem campo de senha. Campo desconhecido → `400 ERR-VAL-001` |
+| Sucesso | `201`, `Cache-Control: no-store`: `user_id`, `email` (normalizado), `name`, `status = ACTIVE`, `platform_role = NONE`, `must_change_password = true`, `temporary_password` (gerada pelo serviço, devolvida **uma única vez**), `temporary_password_expires_at` (72 h), `member_id`, `tenant_id`, `roles`, `created_at` |
+| Erros | `400 ERR-VAL-001`, `401 ERR-AUTH-002`, `403 ERR-CTX-007`, `404 ERR-CTX-008` (tenant só para `PLATFORM_ADMIN`; papel), `409 ERR-CTX-005` (e-mail já cadastrado), `422 ERR-VAL-003` (formato de e-mail), `422 ERR-CTX-006` (regras de vínculo do EP-07) |
+
+**EP-16 — `POST /api/v1/auth/change-password` (dono: M-01).** Anônimo, sob `/api/v1/auth/`. Corpo: `email`, `current_password`, `new_password`. Só atende contas com `must_change_password = true`; para as demais responde `401 ERR-AUTH-001`. Sucesso `204`, `Cache-Control: no-store`. Mesma resposta indistinguível, mesmo hash fictício e mesmo contador de bloqueio de 5 tentativas do login. Ao trocar: limpa `must_change_password` e a validade e revoga todas as famílias de sessão do usuário. Erros: `400 ERR-VAL-001`, `401 ERR-AUTH-001` (senha atual errada, conta sem troca obrigatória ou senha temporária vencida), `422 ERR-VAL-003` (nova senha fora da política **ou igual à senha atual**; a comparação é feita antes de consultar o banco). Conta `SUSPENDED` com a senha atual certa → `403 ERR-AUTH-004`, como no login. Conta sem troca pendente ou com senha temporária vencida, mas com a senha atual certa → `401 ERR-AUTH-001` **sem incrementar o contador**. A troca só grava se o hash ainda for o lido (uma reemissão concorrente → `401 ERR-AUTH-001`, nada muda).
+
+**Efeito no login (EP-01).** As verificações atuais vêm primeiro e mantêm os seus erros: e-mail inexistente ou senha errada → `401 ERR-AUTH-001` (com contador e bloqueio); conta `LOCKED` dentro do prazo → `401 ERR-AUTH-001`; senha certa e conta `SUSPENDED` → `403 ERR-AUTH-004`. Só depois, para conta com troca obrigatória: senha temporária vencida → `401 ERR-AUTH-001`, sem incrementar o contador; dentro da validade → `403 ERR-AUTH-011` (troca de senha obrigatória), **sem emitir token**, com o contador zerado. Os dois casos gravam `LOGIN_FAILED` com `metadata = {}`, como hoje (ENT-09 inalterada). Para contas sem troca obrigatória o EP-01 não muda. A validade padrão de 72 h pode ser alterada por `TEMP_PASSWORD_TTL_HOURS` (inteiro de 1 a 168; valor inválido impede a subida do serviço), conforme a Q-177.
+
+**EP-17 — `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` (dono: M-05; ADR-12).** Decisão do PO de 2026-12-03, repassada pelo Maestro; desenho no ADR-12. O M-05 autoriza e chama o M-01 pela IF-02.3, que reemite com gravação condicional (só se a troca ainda estiver pendente).
+
+| Campo | Valor |
+|---|---|
+| Autorização (C17) | C15 do EP-15 (`PLATFORM_ADMIN` **ou** `TENANT_ADMIN` com `usuario:criar` e `tenant_id` do path em `allowed_tenants`; token com `act` → `403 ERR-CTX-007`) **e**, para `TENANT_ADMIN`: o alvo tem vínculo `ACTIVE` no tenant do path, `platform_role = NONE` e **todos** os seus vínculos (em qualquer estado) estão em tenants do mesmo `group_id` do token, lidos sem filtro de tenant (IF-11.3). Se não → `403 ERR-CTX-007`; só `PLATFORM_ADMIN` reemite para pessoa com vínculo noutro grupo |
+| Corpo | Objeto vazio `{}`; qualquer chave → `400 ERR-VAL-001` |
+| Sucesso | `200`, `Cache-Control: no-store`: `user_id`, `must_change_password = true`, `temporary_password` (gerada pelo serviço, devolvida **uma única vez**), `temporary_password_expires_at` (72 h a partir da reemissão). A senha anterior deixa de valer. Conta `LOCKED` com troca pendente volta a `ACTIVE`, com o contador zerado |
+| Erros | `400 ERR-VAL-001`; `401 ERR-AUTH-002`; `403 ERR-CTX-007` (C17 falsa; conta sem troca pendente; conta `SUSPENDED`, que se reativa antes pelo EP-09; alvo sem vínculo no tenant, para `TENANT_ADMIN`); `404 ERR-CTX-008` (tenant ou alvo inexistente, só para `PLATFORM_ADMIN`) |
+| Auditoria | `TEMP_PASSWORD_REISSUED` com `user_id` do alvo, `actor_user_id`, `tenant_id` e `group_id`; sem senha em `metadata`. Sem evento Kafka e sem limite novo |
+
+**Evento EV-05 `usuario_cadastrado` (M-14, chave `user_id`).** Payload: `event_id`, `user_id`, `tenant_id`, `group_id`, `created_by_user_id`, `created_at`. Sem e-mail, nome nem senha. Mesmo envelope e `context_jws` dos EV-01 a EV-04.
+
+### 6A.3 Regras
+
+- **RN-NEW08.1** Usuário, vínculo, auditoria e evento nascem na mesma transação; se o vínculo falhar, o usuário não é criado.
+- **RN-NEW08.2** `status = ACTIVE` e `platform_role = NONE` no cadastro; o corpo não escolhe nenhum dos dois (sem escalada de privilégio).
+- **RN-NEW08.3** E-mail normalizado (minúsculas, sem espaços nas pontas) antes da unicidade (PRS-11).
+- **RN-NEW08.4** A senha temporária é gerada pelo serviço, cumpre a política do login, é guardada com Argon2id nos mesmos parâmetros (RNF-01) e nunca é registrada em log, auditoria nem evento. A entrega à pessoa é feita por quem cadastrou, fora do sistema. A validade padrão é de 72 h, configurável pela variável de ambiente `TEMP_PASSWORD_TTL_HOURS` (inteiro de 1 a 168; valor inválido impede a aplicação de subir; Q-177).
+- **RN-NEW08.5** `credential_mode` é um enum extensível: acrescentar `EMAIL_INVITE` ou outro modo não muda o contrato do EP-15.
+- **RN-NEW08.6** Auditoria em `auth_audit_log`: `USER_CREATED` e `MEMBER_ADDED` no cadastro; `PASSWORD_CHANGED` na troca; `TEMP_PASSWORD_REISSUED` na reemissão. Com `actor_user_id`, `user_id`, `tenant_id` e `group_id`, sem e-mail, nome nem senha em `metadata`.
+- **RN-NEW08.7** O EV-05 sai pela Outbox, na mesma transação do cadastro.
+- **RN-NEW08.8** Continuam fora: editar ou remover usuário, registo público, recuperação de senha esquecida, troca de senha de contas sem troca obrigatória, listagem de usuários, criação de `economic_group`, envio de e-mail, vincular conta já existente pelo e-mail (Q-175: mantém-se o 409).
+- **RN-NEW08.9** Catálogo de erros: reutiliza os códigos existentes, com **uma única exceção aprovada pelo PO: `ERR-AUTH-011`** (403, troca de senha obrigatória).
+- **RN-NEW08.10** Migração única `AddUserProvisioning`: duas colunas em `user_account` (`must_change_password` e `temporary_password_expires_at`, com CHECK de coerência), `USER_CREATED`, `PASSWORD_CHANGED` e `TEMP_PASSWORD_REISSUED` no check de `auth_audit_log.event_type`, `usuario_cadastrado` no check de tópico da Outbox e `usuario:criar` no `GROUP_MANAGER`. Não toca `InitialCreate` nem `AddServiceAccount`; na AWS os DBAs aplicam o script idempotente gerado dela.
+- **RN-NEW08.11** Reemissão (EP-17): só para conta com troca pendente; a nova senha segue a RN-NEW08.4 (gerada pelo serviço, nunca em log, auditoria ou evento) e invalida a anterior; a validade de 72 h conta da reemissão.
+
+### 6A.4 Critérios de aceitação
+
+| CA | Dado / Quando / Então |
+|---|---|
+| CA-NEW08.1 | `TENANT_ADMIN` com `usuario:criar` cadastra no próprio tenant → `201` com `status = ACTIVE`, `platform_role = NONE`, `must_change_password = true` e `temporary_password` presente; nenhum hash na resposta |
+| CA-NEW08.2 | O usuário criado aparece como membro do tenant do path com os papéis pedidos |
+| CA-NEW08.3 | Falha ao vincular (papel inexistente) → erro do EP-07 e nenhum `user_account` criado |
+| CA-NEW08.4 | `PLATFORM_ADMIN` cadastra em qualquer tenant existente → `201`; tenant inexistente → `404 ERR-CTX-008` |
+| CA-NEW08.5 | `TENANT_ADMIN` sem `usuario:criar`, ou de outro tenant, ou `BUYER`, ou token com `act` → `403 ERR-CTX-007` |
+| CA-NEW08.6 | Sem token → `401 ERR-AUTH-002` |
+| CA-NEW08.7 | E-mail já cadastrado, inclusive com maiúsculas → `409 ERR-CTX-005` |
+| CA-NEW08.8 | E-mail malformado → `422 ERR-VAL-003` |
+| CA-NEW08.9 | Corpo com `platform_role`, `status`, `password` ou campo desconhecido, `credential_mode = EMAIL_INVITE`, ou `name` fora de 2 a 160 caracteres após `trim()` → `400 ERR-VAL-001` e nada criado |
+| CA-NEW08.10 | Login com a senha temporária dentro da validade → `403 ERR-AUTH-011` sem token; vencida → `401 ERR-AUTH-001` |
+| CA-NEW08.11 | EP-16 com senha atual correta e nova senha válida → `204`; o login seguinte com a senha nova autentica e a temporária deixa de valer |
+| CA-NEW08.12 | EP-16 com senha atual errada → `401 ERR-AUTH-001`, contando no bloqueio de 5 tentativas; conta sem troca obrigatória → `401 ERR-AUTH-001` |
+| CA-NEW08.13 | Cada cadastro grava EV-05 na Outbox, com `context_jws` e sem e-mail, nome ou senha no payload |
+| CA-NEW08.14 | Cadastro grava `USER_CREATED` e `MEMBER_ADDED`, e a troca grava `PASSWORD_CHANGED`, sem dados pessoais em `metadata` |
+| CA-NEW08.15 | A migração `AddUserProvisioning` aplica em base existente sem alterar as anteriores e concede `usuario:criar` ao `GROUP_MANAGER` |
+| CA-NEW08.16 | `TENANT_ADMIN` com `usuario:criar` no tenant, ou `PLATFORM_ADMIN`, reemite para conta com troca pendente → nova senha temporária devolvida uma única vez, válida por 72 h a partir da reemissão |
+| CA-NEW08.17 | Após a reemissão, a senha temporária anterior deixa de valer no login e no EP-16 |
+| CA-NEW08.18 | Reemissão para conta sem troca pendente ou `SUSPENDED` → `403 ERR-CTX-007` e nada muda |
+| CA-NEW08.19 | Reemissão sem `usuario:criar`, de outro tenant ou com token com `act` → `403 ERR-CTX-007`; sem token → `401 ERR-AUTH-002` |
+| CA-NEW08.20 | Pessoa P cadastrada no tenant A (grupo X), com troca pendente, e depois vinculada pelo EP-07 ao tenant B (grupo Y): o `TENANT_ADMIN` de B chama o EP-17 em B → `403 ERR-CTX-007` e nada muda (a senha temporária entregue por A continua valendo); o `TENANT_ADMIN` de A também recebe `403`; o `PLATFORM_ADMIN` recebe `200` |
+| CA-NEW08.21 | Mesmo cenário do CA-NEW08.20 com P em `LOCKED` → `403` para os dois `TENANT_ADMIN` e P continua `LOCKED` |
+
+### 6A.5 Pendências
+
+- Pendência externa: confirmar que a regra do ALB da AWS encaminha `/api/v1/tenants/*` (o Nginx está confirmado em `Docs/Alinhamento-Ecossistema-B2B.md`); a regra não está no repositório.
+- Pendência externa: os DBAs da AWS aplicam o script da migração (o usuário da aplicação não aplica DDL lá).
+- Fechado: EP-17 (path, corpo, erros, C17, auditoria e dono) no ADR-12; ordem das verificações no login e código do caso "senha nova igual à atual" no TDD.
+
+### 6A.6 Tarefas
+
+Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `AddUserProvisioning`; IF-02.2 e IF-02.3 no M-01; EP-15 e EP-17 no M-05; EP-16 e ajuste do login (`ERR-AUTH-011`) no M-01; EV-05 (IF-07.6); testes CA-NEW08.1 a .21; script para os DBAs; docs G2.
+
+---
+
 ## 7. Impacto consolidado nos contratos
 
 | ID | Método e path | Módulo | UT |
@@ -381,10 +480,16 @@ Taxa de 401/403 = `identity.problems` filtrado por `status`. Cardinalidade limit
 | EP-13 | `GET /openapi.json` | M-15 | QW-04 |
 | EP-14 | `GET /swagger` | M-15 | QW-04 |
 | ENT-11 | `service_account` | M-16 | NEW-06 |
+| EP-15 (proposto) | `POST /api/v1/tenants/{tenant_id}/users` | M-05 (conta criada pelo M-01 via IF-02.2) | NEW-08 |
+| EP-16 (proposto) | `POST /api/v1/auth/change-password` (anônimo) | M-01 | NEW-08 |
+| EP-17 (proposto) | `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` | M-05 (reemissão pelo M-01 via IF-02.3; ADR-12) | NEW-08 |
+| EV-05 (proposto) | evento `usuario_cadastrado` | M-14 | NEW-08 |
+
+O EP-15 e o EP-17 estão sob `/api/v1/tenants/` e o EP-16 sob `/api/v1/auth/`, ambos já encaminhados pelo Nginx. Pendência externa: a regra do ALB da AWS para `/api/v1/tenants/*` não está no repositório e deve ser confirmada.
 
 Para o gateway dos consumidores: `/api/v1/auth/me` e `/api/v1/auth/token` ficam sob o prefixo `/api/v1/auth/`, já encaminhado; `/openapi.json` e `/swagger` precisam de regra própria apenas se forem expostos pelo gateway.
 
-Códigos de erro: nenhum código novo; reutiliza-se o catálogo existente.
+Códigos de erro: reutiliza-se o catálogo existente (a NEW-08 usa `ERR-VAL-001`, `ERR-VAL-003`, `ERR-AUTH-001`, `ERR-AUTH-002`, `ERR-CTX-005`, `ERR-CTX-006`, `ERR-CTX-007`, `ERR-CTX-008`), com uma única exceção aprovada pelo PO: `ERR-AUTH-011`. Dados: ENT-04 `user_account` ganha `must_change_password` e `temporary_password_expires_at`, a permissão `usuario:criar` entra no catálogo (18 permissões), `auth_audit_log.event_type` aceita `USER_CREATED`, `PASSWORD_CHANGED` e `TEMP_PASSWORD_REISSUED` e o tópico `usuario_cadastrado` entra na Outbox, tudo na migração única `AddUserProvisioning`.
 
 ---
 
@@ -409,3 +514,4 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | QW-01 | `feat/ma/login-auto-contexto` | Concluída | #20 | 13 (`AuthLoginAutoContextTests`) → total 441 |
 | NEW-06 | `feat/ma/client-credentials` | Concluída | #21 | 17 (`M16ContasServicoTests`) → total 458 |
 | NEW-07 | `feat/ma/opentelemetry` | Concluída | #22 | 4 (`TelemetryTests`) → total 462 |
+| NEW-08 | `feat/ma/cadastro-usuario` | Requisitos aprovados (D-29); RFC-001 aprovado; construção pendente | — | 21 previstos (CA-NEW08.1 a .21); o TDD estima cerca de 36 testes novos |
