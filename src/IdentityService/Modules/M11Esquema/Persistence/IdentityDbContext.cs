@@ -128,6 +128,8 @@ public class IdentityDbContext : DbContext
             entity.Property(e => e.PlatformRole).HasConversion<string>().HasMaxLength(24).HasDefaultValue(PlatformRole.NONE).IsRequired();
             entity.Property(e => e.FailedLoginAttempts).HasDefaultValue(0).IsRequired();
             entity.Property(e => e.LockedUntil).HasColumnType("timestamptz");
+            entity.Property(e => e.MustChangePassword).HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.TemporaryPasswordExpiresAt).HasColumnType("timestamptz");
             entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
             entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz").IsRequired();
 
@@ -142,6 +144,7 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','SUPPORT_AGENT','PLATFORM_ADMIN')");
                 t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
                 t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
+                t.HasCheckConstraint("ck_user_account_temporary_password", "must_change_password = (temporary_password_expires_at IS NOT NULL)");
             });
         });
 
@@ -355,7 +358,7 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED')");
+                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ticket_id", "ticket_id IS NULL OR ticket_id ~ '^[A-Z]{2,10}-[0-9]{1,10}$'");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
@@ -382,7 +385,7 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida')");
+                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado')");
                 t.HasCheckConstraint("ck_outbox_message_partition_key", "partition_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'");
                 t.HasCheckConstraint("ck_outbox_message_headers", "jsonb_typeof(headers) = 'object'");
                 t.HasCheckConstraint("ck_outbox_message_payload", "jsonb_typeof(payload) = 'object'");
