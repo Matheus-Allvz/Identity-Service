@@ -121,7 +121,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
             ('01900000-0000-7000-8000-000000000001', 'BUYER_OPERATOR', 'BUYER', '{demanda:criar,demanda:listar,leilao:participar,pedido:visualizar}', now()),
             ('01900000-0000-7000-8000-000000000002', 'SUPPLIER_SALES', 'SUPPLIER', '{estoque:atualizar,fornecimento:publicar,leilao:lance,pedido:confirmar}', now()),
             ('01900000-0000-7000-8000-000000000003', 'CARRIER_DISPATCHER', 'CARRIER', '{frete:cotar,frete:visualizar,transportadora:configurar}', now()),
-            ('01900000-0000-7000-8000-000000000004', 'GROUP_MANAGER', 'TENANT_ADMIN', '{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:suspender}', now())
+            ('01900000-0000-7000-8000-000000000004', 'GROUP_MANAGER', 'TENANT_ADMIN', '{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}', now())
             ON CONFLICT (name) DO NOTHING;";
         await using var cmd = new NpgsqlCommand(sql, conn);
         await cmd.ExecuteNonQueryAsync();

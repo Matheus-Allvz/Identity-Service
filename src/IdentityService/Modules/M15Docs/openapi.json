@@ -39,7 +39,7 @@
           "200": { "description": "Autenticado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado ou chave desconhecida" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` credenciais inválidas ou conta bloqueada" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso; com alvo explícito: `ERR-CTX-001` sem vínculo, `ERR-CTX-002` tenant suspenso, `ERR-CTX-003` escopo ou papel" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso; `ERR-AUTH-011` troca de palavra-passe obrigatória (conta cadastrada com senha temporária, nenhum token é emitido; troque em `/api/v1/auth/change-password`); com alvo explícito: `ERR-CTX-001` sem vínculo, `ERR-CTX-002` tenant suspenso, `ERR-CTX-003` escopo ou papel" },
           "415": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-004` Content-Type não suportado" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato de e-mail ou política de palavra-passe" }
         }
@@ -125,7 +125,7 @@
         ],
         "operationId": "changePassword",
         "summary": "Trocar a senha temporária (troca obrigatória)",
-        "description": "Anónimo: o cabeçalho `Authorization` é ignorado. Só vale para conta com troca pendente e senha temporária dentro da validade. Revoga todas as famílias de refresh do utilizador.",
+        "description": "Anónimo: o cabeçalho `Authorization` é ignorado. Só vale para conta com troca pendente e senha temporária dentro da validade. Senha atual errada conta nas 5 falhas do bloqueio, como no login. Conta sem troca pendente ou com senha temporária vencida recebe 401 sem incrementar o contador. A troca revoga todas as famílias de refresh do utilizador e a senha temporária deixa de valer.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -148,21 +148,28 @@
                   "current_password": {
                     "type": "string",
                     "minLength": 12,
-                    "maxLength": 128
+                    "maxLength": 128,
+                    "description": "A senha temporária recebida no cadastro ou na reemissão."
                   },
                   "new_password": {
                     "type": "string",
                     "minLength": 12,
-                    "maxLength": 128
+                    "maxLength": 128,
+                    "description": "12 a 128 caracteres com maiúscula, minúscula, dígito e especial; diferente da atual."
                   }
                 }
+              },
+              "example": {
+                "email": "novo.usuario@agrobrasil.com.br",
+                "current_password": "<senha-temporaria>",
+                "new_password": "<nova-senha-forte>"
               }
             }
           }
         },
         "responses": {
           "204": {
-            "description": "Senha trocada",
+            "description": "Senha trocada; sem corpo",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -173,11 +180,11 @@
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001`"
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-001` credenciais inválidas, sem troca pendente ou senha temporária vencida"
+            "description": "`ERR-AUTH-001` credenciais inválidas, conta bloqueada, sem troca pendente ou senha temporária vencida"
           },
           "403": {
             "$ref": "#/components/responses/Problem",
@@ -355,7 +362,7 @@
         ],
         "operationId": "createUser",
         "summary": "Cadastrar utilizador e vincular a um tenant (senha temporária)",
-        "description": "Exige `PLATFORM_ADMIN` ou a permissão `usuario:criar` no tenant. Token com `act` é recusado. A resposta traz a senha temporária uma única vez (`Cache-Control: no-store`).",
+        "description": "Cria a conta (`status = ACTIVE`, `platform_role = NONE`) e o vínculo ao tenant na mesma transação; nada é criado se qualquer passo falhar. Exige `PLATFORM_ADMIN` ou a permissão `usuario:criar` com o tenant do path em `allowed_tenants`; `BUYER`, `view_mode = NONE` sem `PLATFORM_ADMIN` e tokens de impersonation (`act`) recebem 403. O e-mail é aparado e normalizado para minúsculas. A senha temporária (20 caracteres) vem **só** nesta resposta (`Cache-Control: no-store`) e vale 72 h (configurável por `TEMP_PASSWORD_TTL_HOURS`, 1 a 168); o primeiro login devolve 403 `ERR-AUTH-011` até a troca em `/api/v1/auth/change-password`. Publica o evento `usuario_cadastrado` (sem dados pessoais).",
         "security": [
           {
             "bearerAuth": []
@@ -385,15 +392,18 @@
                   "email": {
                     "type": "string",
                     "minLength": 5,
-                    "maxLength": 320
+                    "maxLength": 320,
+                    "description": "Aparado e normalizado para minúsculas; deve ser único."
                   },
                   "name": {
                     "type": "string",
                     "minLength": 2,
-                    "maxLength": 160
+                    "maxLength": 160,
+                    "description": "Aparado antes de gravar."
                   },
                   "credential_mode": {
-                    "const": "TEMPORARY_PASSWORD"
+                    "const": "TEMPORARY_PASSWORD",
+                    "description": "Único modo suportado; `EMAIL_INVITE` e outros são recusados com 400."
                   },
                   "role_ids": {
                     "type": "array",
@@ -411,6 +421,16 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "example": {
+                "email": "novo.usuario@agrobrasil.com.br",
+                "name": "Novo Usuário AgroBrasil",
+                "credential_mode": "TEMPORARY_PASSWORD",
+                "role_ids": [
+                  "01900000-0000-7000-8000-000000000001"
+                ],
+                "is_owner": false,
+                "can_view_group": false
               }
             }
           }
@@ -422,11 +442,17 @@
               "Location": {
                 "schema": {
                   "type": "string"
-                }
+                },
+                "description": "`/api/v1/tenants/{tenant_id}/members/{member_id}`"
               },
               "Cache-Control": {
                 "schema": {
                   "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
                 }
               }
             },
@@ -454,7 +480,8 @@
                       "const": true
                     },
                     "temporary_password": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Só nesta resposta; nunca é guardada em claro."
                     },
                     "temporary_password_expires_at": {
                       "type": "string",
@@ -476,20 +503,39 @@
                       "type": "array",
                       "items": {
                         "type": "string"
-                      }
+                      },
+                      "description": "Nomes dos papéis em ordem ordinal."
                     },
                     "created_at": {
                       "type": "string",
                       "format": "date-time"
                     }
                   }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000401",
+                  "email": "novo.usuario@agrobrasil.com.br",
+                  "name": "Novo Usuário AgroBrasil",
+                  "status": "ACTIVE",
+                  "platform_role": "NONE",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z",
+                  "member_id": "01900000-0000-7000-8000-000000000402",
+                  "tenant_id": "01900000-0000-7000-8000-000000000010",
+                  "is_owner": false,
+                  "can_view_group": false,
+                  "roles": [
+                    "BUYER_OPERATOR"
+                  ],
+                  "created_at": "2026-01-01T12:00:00Z"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001`"
+            "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `credential_mode` diferente de `TEMPORARY_PASSWORD`, `name` fora de 2 a 160, `role_ids` fora de 1 a 10 distintos"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
@@ -497,7 +543,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007`"
+            "description": "`ERR-CTX-007` sem `usuario:criar`, outro tenant, escopo `BUYER` ou token de impersonation (`act`)"
           },
           "404": {
             "$ref": "#/components/responses/Problem",
@@ -509,7 +555,7 @@
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` e-mail inválido; `ERR-CTX-006` papel incompatível com os escopos do tenant"
+            "description": "`ERR-VAL-003` e-mail inválido; `ERR-CTX-006` papel incompatível com os escopos ativos do tenant"
           }
         }
       }
@@ -521,7 +567,7 @@
         ],
         "operationId": "reissueTemporaryPassword",
         "summary": "Reemitir a senha temporária de uma conta com troca pendente",
-        "description": "Exige `PLATFORM_ADMIN` ou `usuario:criar` no tenant, com o alvo vinculado só a tenants do mesmo grupo. Token com `act` é recusado. A senha anterior deixa de valer.",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` ou `usuario:criar` no tenant. Para `TENANT_ADMIN`, o alvo precisa ter vínculo `ACTIVE` no tenant do path, `platform_role = NONE` e **todos** os vínculos (em qualquer estado) em tenants do mesmo grupo do token. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. Conta `LOCKED` que satisfaz as regras volta a `ACTIVE`. Os três 403 `ERR-CTX-007`: (1) sem permissão, outro tenant, `BUYER` ou token `act`; (2) alvo sem vínculo `ACTIVE` no tenant, ou com vínculo em outro grupo; (3) conta sem troca pendente ou suspensa. O `PLATFORM_ADMIN` recebe 404 `ERR-CTX-008` quando tenant ou vínculo não existem.",
         "security": [
           {
             "bearerAuth": []
@@ -548,7 +594,8 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {}
-              }
+              },
+              "example": {}
             }
           }
         },
@@ -559,6 +606,11 @@
               "Cache-Control": {
                 "schema": {
                   "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
                 }
               }
             },
@@ -574,20 +626,27 @@
                       "const": true
                     },
                     "temporary_password": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Só nesta resposta."
                     },
                     "temporary_password_expires_at": {
                       "type": "string",
                       "format": "date-time"
                     }
                   }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000401",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001`"
+            "description": "`ERR-VAL-001` UUID inválido no path ou corpo diferente de `{}`"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
@@ -595,11 +654,11 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo, sem troca pendente ou conta suspensa"
+            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo (outro tenant ou grupo), conta sem troca pendente ou suspensa, ou token `act`"
           },
           "404": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-008` (só `PLATFORM_ADMIN`)"
+            "description": "`ERR-CTX-008` tenant ou vínculo inexistente (só `PLATFORM_ADMIN`)"
           }
         }
       }
