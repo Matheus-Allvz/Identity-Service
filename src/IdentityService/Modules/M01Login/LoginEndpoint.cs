@@ -72,35 +72,8 @@ public static class LoginEndpoint
 
         if (!isPasswordValid)
         {
-            if (user.Status == UserStatus.SUSPENDED)
-            {
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            if (user.FailedLoginAttempts + 1 < 5)
-            {
-                user.FailedLoginAttempts += 1;
-                user.UpdatedAt = now;
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            // 5th failure -> Lock account
-            user.Status = UserStatus.LOCKED;
-            user.FailedLoginAttempts = 5;
-            user.LockedUntil = now.AddSeconds(900);
-            user.UpdatedAt = now;
-
-            await denylist.BlockUserAsync(user.Id, cancellationToken);
-            await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
-            eventOutbox.EnqueueUserLocked(user.Id, user.LockedUntil.Value, now);
-            auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null, null, null);
-
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+            await CredentialFailureHandler.HandleAsync(
+                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
         }
 
         // Password is valid

@@ -13,14 +13,6 @@ namespace IdentityService.Modules.M05Membros;
 
 public static class AddMemberEndpoint
 {
-    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
-    {
-        "user_id",
-        "is_owner",
-        "can_view_group",
-        "role_ids"
-    };
-
     public static async Task<IResult> HandleAsync(
         string tenant_id,
         HttpContext httpContext,
@@ -37,7 +29,7 @@ public static class AddMemberEndpoint
         }
 
         var (userId, isOwner, canViewGroup, roleIds) =
-            await ReadAndValidateRequestAsync(httpContext.Request);
+            await MemberLinkValidation.ReadAndValidateRequestAsync(httpContext.Request);
 
         // Layer 4: Authorization (RN-71)
         var isPlatformAdmin = authContext.PlatformRole == PlatformRole.PLATFORM_ADMIN;
@@ -78,40 +70,14 @@ public static class AddMemberEndpoint
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
         }
 
-        var roles = await dbContext.Roles
-            .AsNoTracking()
-            .Where(r => roleIds.Contains(r.Id))
-            .ToListAsync(cancellationToken);
-
-        if (roles.Count != roleIds.Count)
-        {
-            throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
-        }
+        var roles = await MemberLinkValidation.LoadRolesAsync(dbContext, roleIds, cancellationToken);
 
         // Layer 6: Business rules
         // RN-73: Uniqueness of (tenant_id, user_id)
-        var alreadyMember = await dbContext.TenantMembers
-            .AsNoTracking()
-            .AnyAsync(m => m.TenantId == tenantId && m.UserId == userId, cancellationToken);
-
-        if (alreadyMember)
-        {
-            throw new ApiErrorException("ERR-CTX-005", "Conflito de unicidade de registo");
-        }
+        await MemberLinkValidation.EnsureNotAlreadyMemberAsync(dbContext, tenantId, userId, cancellationToken);
 
         // RN-74: Active scopes in tenant matching each role's scope
-        var activeScopes = await dbContext.TenantScopes
-            .AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.IsActive)
-            .Select(s => s.Scope)
-            .ToListAsync(cancellationToken);
-
-        var activeScopesSet = activeScopes.ToHashSet();
-
-        if (roles.Any(r => !activeScopesSet.Contains(r.Scope)))
-        {
-            throw new ApiErrorException("ERR-CTX-006", "Papel incompatível com os escopos ativos do Tenant");
-        }
+        await MemberLinkValidation.EnsureRoleScopesActiveAsync(dbContext, tenantId, roles, cancellationToken);
 
         var now = timeProvider.GetUtcNow();
         var memberId = Guid.CreateVersion7(now);
@@ -174,119 +140,5 @@ public static class AddMemberEndpoint
         };
 
         return Results.Created($"/api/v1/tenants/{tenantId:D}/members/{memberId:D}", responsePayload);
-    }
-
-    private static async Task<(Guid UserId, bool IsOwner, bool CanViewGroup, List<Guid> RoleIds)>
-        ReadAndValidateRequestAsync(HttpRequest request)
-    {
-        request.EnableBuffering();
-        using var reader = new StreamReader(request.Body, leaveOpen: true);
-        var jsonText = await reader.ReadToEndAsync();
-        request.Body.Position = 0;
-
-        if (string.IsNullOrWhiteSpace(jsonText))
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(jsonText);
-        }
-        catch (JsonException)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var prop in root.EnumerateObject())
-        {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (!AllowedKeys.Contains(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.Null)
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString()!.Contains('\0'))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-        }
-
-        if (seenKeys.Count != 4)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        // Layer 3 (b): Structural format checks
-        var userIdProp = root.GetProperty("user_id");
-        if (userIdProp.ValueKind != JsonValueKind.String || !Guid.TryParseExact(userIdProp.GetString()!, "D", out var userId))
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var isOwnerProp = root.GetProperty("is_owner");
-        if (isOwnerProp.ValueKind != JsonValueKind.True && isOwnerProp.ValueKind != JsonValueKind.False)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-        var isOwner = isOwnerProp.GetBoolean();
-
-        var canViewGroupProp = root.GetProperty("can_view_group");
-        if (canViewGroupProp.ValueKind != JsonValueKind.True && canViewGroupProp.ValueKind != JsonValueKind.False)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-        var canViewGroup = canViewGroupProp.GetBoolean();
-
-        var roleIdsProp = root.GetProperty("role_ids");
-        if (roleIdsProp.ValueKind != JsonValueKind.Array)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var count = roleIdsProp.GetArrayLength();
-        if (count is < 1 or > 10)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var roleIds = new List<Guid>();
-        var seenRoleIds = new HashSet<Guid>();
-        foreach (var elem in roleIdsProp.EnumerateArray())
-        {
-            if (elem.ValueKind != JsonValueKind.String)
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-            var str = elem.GetString()!;
-            if (str.Contains('\0') || !Guid.TryParseExact(str, "D", out var rId))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-            if (!seenRoleIds.Add(rId))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-            roleIds.Add(rId);
-        }
-
-        return (userId, isOwner, canViewGroup, roleIds);
     }
 }
