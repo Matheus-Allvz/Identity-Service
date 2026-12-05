@@ -4,6 +4,9 @@
  *
  *   app.use(authenticate());                                   // popula req.auth
  *   app.post("/ofertas", requireScope("SUPPLIER"), requirePermission("fornecimento:publicar"), handler);
+ *
+ * Contexto no banco (RLS por tenant, Docs/Guia-RLS-Contexto-Banco.md): `dbContext(req.auth!, "dominio_app")`,
+ * exemplo com node-postgres na documentação da função.
  */
 import { randomUUID } from "node:crypto";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
@@ -41,6 +44,7 @@ export interface AuthContext {
   permissions: string[];
   familyId: string | null; // fid — ausente em tokens de impersonation
   actor: { sub: string; ticket_id: string | null } | null; // act — só em impersonation (RFC 8693)
+  tokenUse: "user" | "service"; // "service" em token de serviço (Client Credentials); ausente no token = "user"
 }
 
 declare global {
@@ -94,6 +98,7 @@ export async function verifyToken(token: string, opts: { allowPreContext?: boole
     permissions: c.permissions ?? [],
     familyId: c.fid ?? null,
     actor: c.act ?? null,
+    tokenUse: c.token_use === "service" ? "service" : "user",
   };
 }
 
@@ -151,3 +156,63 @@ export const requireScope = (...scopes: Scope[]): RequestHandler =>
   guard((ctx) =>
     ctx.activeScope && scopes.includes(ctx.activeScope) ? null : `Escopo ativo '${ctx.activeScope}' não autorizado`,
   );
+
+// --- Contexto do usuário no banco (RLS por tenant) -------------------------------------------------------------
+// Contrato: Docs/Guia-RLS-Contexto-Banco.md. Só recebe o contexto JÁ VALIDADO por verifyToken (nunca o token cru).
+const ROLE_RE = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+const DB_SETTINGS = [
+  "app.user_id", "app.tenant_id", "app.allowed_tenants", "app.group_id",
+  "app.view_mode", "app.active_scope", "app.token_use", "app.actor_user_id",
+] as const;
+const MAX_ALLOWED_TENANTS = 50; // teto de allowed_tenants em MACRO_GROUP
+
+export interface DbContext {
+  /** `SET LOCAL ROLE "<role>"`: o nome é validado (identificador não aceita parâmetro). */
+  setRoleSql: string;
+  /** `SELECT set_config('app.x', $1, true), ...`: nomes constantes; valores só em `params`. */
+  setConfigSql: string;
+  /** 8 valores, na ordem de DB_SETTINGS (texto; "" quando ausente). */
+  params: string[];
+}
+
+function uuidOrEmpty(value: string | null | undefined, name: string): string {
+  if (value === null || value === undefined) return "";
+  const v = String(value).toLowerCase();
+  if (!UUID_RE.test(v)) throw new Error(`${name} não é um UUID válido`); // nunca vai ao SQL sem validar
+  return v;
+}
+
+/**
+ * Monta `SET LOCAL ROLE` + `set_config(..., true)` (local à transação) para app.user_id, app.tenant_id,
+ * app.allowed_tenants (UUIDs minúsculos unidos por vírgula, sem espaços), app.group_id, app.view_mode,
+ * app.active_scope, app.token_use ("user" | "service") e app.actor_user_id (act.sub, só auditoria).
+ * Em MACRO_GROUP o tenant_id fica "" e o filtro é allowed_tenants.
+ *
+ *   // node-postgres (use um client do pool, não pool.query)
+ *   const d = dbContext(req.auth!, "dominio_app");
+ *   const client = await pool.connect();
+ *   try {
+ *     await client.query("BEGIN");
+ *     await client.query(d.setRoleSql);
+ *     await client.query(d.setConfigSql, d.params);
+ *     const { rows } = await client.query("SELECT ...");
+ *     await client.query("COMMIT"); // role e variáveis voltam ao estado anterior (COMMIT ou ROLLBACK)
+ *   } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
+ */
+export function dbContext(ctx: AuthContext, role: string): DbContext {
+  if (!ROLE_RE.test(role)) throw new Error("nome de role inválido");
+  const allowed = ctx.allowedTenants.map((t) => uuidOrEmpty(t, "allowed_tenants"));
+  if (allowed.length > MAX_ALLOWED_TENANTS) throw new Error(`allowed_tenants excede ${MAX_ALLOWED_TENANTS}`);
+  const params = [
+    uuidOrEmpty(ctx.userId, "sub"),
+    uuidOrEmpty(ctx.tenantId, "tenant_id"),
+    allowed.join(","),
+    uuidOrEmpty(ctx.groupId, "group_id"),
+    ctx.viewMode,
+    ctx.activeScope ?? "",
+    ctx.tokenUse === "service" ? "service" : "user",
+    uuidOrEmpty(ctx.actor?.sub, "act.sub"),
+  ];
+  const setConfigSql = "SELECT " + DB_SETTINGS.map((n, i) => `set_config('${n}', $${i + 1}, true)`).join(", ");
+  return { setRoleSql: `SET LOCAL ROLE "${role}"`, setConfigSql, params };
+}

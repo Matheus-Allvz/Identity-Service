@@ -65,6 +65,44 @@ mux.Handle("/ofertas", auth(b2bauth.RequireScope("SUPPLIER")(b2bauth.RequirePerm
 
 `require_permission` exige **todas** as permissões informadas; `require_scope` aceita **qualquer um** dos escopos.
 
+## Contexto no banco (RLS por tenant)
+
+Cada SDK traz também uma função que, a partir do contexto **já validado** (nunca do token cru), devolve o que a
+transação precisa para o PostgreSQL aplicar a RLS por tenant: `SET LOCAL ROLE "<role>"` e um `SELECT set_config(...)` com
+8 variáveis `app.*` (`user_id`, `tenant_id`, `allowed_tenants`, `group_id`, `view_mode`, `active_scope`, `token_use`,
+`actor_user_id`), todas com escopo de **transação** (`set_config(..., true)`). O contrato, o modelo de roles e de políticas
+estão no [`Guia-RLS-Contexto-Banco.md`](../Guia-RLS-Contexto-Banco.md) (ADR-13).
+
+| Stack | Função | Exemplo no código com o driver |
+|---|---|---|
+| Python | `db_context(ctx, role)` → `DbContext(set_role_sql, params)` + `set_config_sql("dollar" \| "format")` | asyncpg e psycopg 3 |
+| C# | `ctx.ToDbContext(role)` → `B2bDbContext(SetRoleSql, SetConfigSql, Parameters)` | Npgsql |
+| TypeScript | `dbContext(ctx, role)` → `{ setRoleSql, setConfigSql, params }` | node-postgres |
+| Go | `claims.DBContext(role)` → `DBContext{SetRoleSQL, SetConfigSQL, Params}` | pgx |
+
+```python
+d = db_context(ctx, "dominio_app")                      # ctx = AuthContext já validado
+async with conn.transaction():                          # asyncpg: a transação vem ANTES do SET LOCAL
+    await conn.execute(d.set_role_sql)
+    await conn.execute(d.set_config_sql(), *d.params)   # valores como parâmetros ($1..$8), nunca no texto do SQL
+    rows = await conn.fetch("SELECT ...")               # a RLS filtra por allowed_tenants
+```
+
+Regras comuns às quatro implementações:
+
+- **Só valores validados, só parâmetros.** UUIDs (`sub`, `tenant_id`, `group_id`, `allowed_tenants`, `act.sub`) são conferidos
+  e gravados em minúsculas; um valor que não seja UUID levanta erro em vez de ir para o SQL. Os nomes das variáveis são
+  constantes. O nome da **role** não aceita parâmetro no PostgreSQL: é validado (`^[A-Za-z_][A-Za-z0-9_]{0,62}$`) e vai
+  entre aspas duplas; o valor deve vir de configuração do seu serviço, não de entrada de usuário.
+- **`allowed_tenants`** vai como texto: UUIDs unidos por vírgula, sem espaços, no máximo 50 (mais que isso levanta erro,
+  nunca trunca). Em `MACRO_GROUP`, `tenant_id` fica vazio e as políticas devem filtrar por `allowed_tenants`.
+- **Token pré-contexto (`NONE`)**, se você o aceitou com a flag, gera contexto sem tenant: as políticas negam o acesso.
+- **Token de serviço:** `token_use = "service"` (o contexto dos SDKs agora traz `token_use`/`tokenUse`/`TokenUse`/`TokenUse`,
+  `"user"` quando a claim não existe). Políticas que exigem uma pessoa devem checar `app.token_use <> 'service'`.
+- **Impersonation (`act`):** `app.user_id` é o usuário atendido (`sub`), o agente vai em `app.actor_user_id`, só para auditoria.
+- **Abra a transação antes**, grave o contexto em **toda** transação (inclusive nas de leitura) e use o mesmo client/conexão
+  até o `COMMIT`/`ROLLBACK`. Fora de uma transação o `LOCAL` não vale. O token cru nunca vai ao banco.
+
 ## Claims
 
 | Claim | Tipo | Significado |
@@ -119,6 +157,7 @@ RFC 9457, `Content-Type: application/problem+json`, mesmo envelope do Identity-S
 - Os helpers só autenticam e checam permissão/escopo. O isolamento dos dados por tenant continua sendo
   responsabilidade do seu serviço. Para levá-lo também ao banco (RLS por tenant com as claims já validadas),
   siga o [`Guia-RLS-Contexto-Banco.md`](../Guia-RLS-Contexto-Banco.md) (ADR-13).
-- Verificado neste repositório: Python (autoteste `python b2b_auth_fastapi.py`) e C# (compilado e exercitado
-  em .NET 10). Os arquivos TypeScript e Go ainda não foram compilados — rode `tsc --noEmit` e
-  `gofmt -l . && go vet ./...` ao copiá-los.
+- Verificado neste repositório: Python (autoteste `python b2b_auth_fastapi.py`, que cobre `db_context`) e C# (compilado
+  com `--warnaserror` e exercitado em .NET 10, incluindo `ToDbContext`). Os arquivos TypeScript e Go ainda não foram
+  compilados — rode `tsc --noEmit` e `gofmt -l . && go vet ./...` ao copiá-los. A lógica de `dbContext` do TypeScript foi
+  exercitada à parte, sem os tipos do `express`/`jose`; o `DBContext` do Go só foi revisado contra o contrato.
