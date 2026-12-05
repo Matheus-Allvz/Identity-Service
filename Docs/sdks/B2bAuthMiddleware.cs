@@ -5,8 +5,12 @@
 //   app.UseAuthentication(); app.UseAuthorization();
 //   app.MapPost("/ofertas", (ClaimsPrincipal u) => u.ToB2bContext().TenantId)
 //      .RequireScope("SUPPLIER").RequirePermission("fornecimento:publicar");
+//
+// Contexto no banco (RLS por tenant, Docs/Guia-RLS-Contexto-Banco.md): user.ToB2bContext().ToDbContext("dominio_app"),
+// exemplo com Npgsql na documentação do método.
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -25,7 +29,10 @@ public sealed record B2bActor(Guid Sub, string? TicketId);
 public sealed record B2bContext(
     Guid UserId, string Jti, string PlatformRole, string ViewMode, Guid? GroupId, Guid? TenantId,
     IReadOnlyList<Guid> AllowedTenants, string? ActiveScope, IReadOnlyList<string> Roles,
-    IReadOnlyList<string> Permissions, Guid? FamilyId, B2bActor? Actor);
+    IReadOnlyList<string> Permissions, Guid? FamilyId, B2bActor? Actor, string TokenUse = "user");
+
+/// <summary>Comandos para abrir a transação com o contexto do usuário. Os valores vão só em <see cref="Parameters"/>.</summary>
+public sealed record B2bDbContext(string SetRoleSql, string SetConfigSql, IReadOnlyList<(string Name, string Value)> Parameters);
 
 public static class B2bAuthExtensions
 {
@@ -125,7 +132,53 @@ public static class B2bAuthExtensions
             Id("sub") ?? throw new InvalidOperationException("Usuário não autenticado (claim sub ausente)."),
             Str("jti") ?? "", Str("platform_role") ?? "NONE", Str("view_mode") ?? "NONE", Id("group_id"), Id("tenant_id"),
             Many("allowed_tenants").Select(Guid.Parse).ToList(), Str("active_scope"), Many("roles"), Many("permissions"),
-            Id("fid"), actor);
+            Id("fid"), actor, Str("token_use") == "service" ? "service" : "user");
+    }
+
+    // ---- Contexto do usuário no banco (RLS por tenant) ----
+    // Contrato: Docs/Guia-RLS-Contexto-Banco.md. Só recebe o contexto JÁ VALIDADO pelo JwtBearer (nunca o token cru).
+    private static readonly Regex RoleName = new("^[A-Za-z_][A-Za-z0-9_]{0,62}$", RegexOptions.Compiled);
+    private const int MaxAllowedTenants = 50; // teto de allowed_tenants em MACRO_GROUP
+    private static readonly string[] DbSettings =
+        ["app.user_id", "app.tenant_id", "app.allowed_tenants", "app.group_id", "app.view_mode", "app.active_scope",
+         "app.token_use", "app.actor_user_id"];
+
+    /// <summary>
+    /// Monta <c>SET LOCAL ROLE</c> + <c>set_config(..., true)</c> (local à transação) para app.user_id, app.tenant_id,
+    /// app.allowed_tenants (UUIDs minúsculos unidos por vírgula, sem espaços), app.group_id, app.view_mode,
+    /// app.active_scope, app.token_use ('user' ou 'service') e app.actor_user_id (act.sub, só auditoria).
+    /// Em MACRO_GROUP o tenant_id fica vazio e o filtro é allowed_tenants. O nome da role é validado (identificador não
+    /// aceita parâmetro) e vai entre aspas duplas.
+    /// <code>
+    /// var d = user.ToB2bContext().ToDbContext("dominio_app");
+    /// await using var tx = await conn.BeginTransactionAsync();            // Npgsql
+    /// await using (var c = new NpgsqlCommand(d.SetRoleSql, conn, tx)) await c.ExecuteNonQueryAsync();
+    /// await using (var c = new NpgsqlCommand(d.SetConfigSql, conn, tx))
+    /// {
+    ///     foreach (var (name, value) in d.Parameters) c.Parameters.AddWithValue(name, value);
+    ///     await c.ExecuteNonQueryAsync();
+    /// }
+    /// // ... consultas do pedido, na mesma transação ...
+    /// await tx.CommitAsync();                                             // role e variáveis voltam ao estado anterior
+    /// </code>
+    /// </summary>
+    public static B2bDbContext ToDbContext(this B2bContext ctx, string role)
+    {
+        if (!RoleName.IsMatch(role)) throw new ArgumentException("Nome de role inválido.", nameof(role));
+        if (ctx.AllowedTenants.Count > MaxAllowedTenants)
+            throw new ArgumentException($"allowed_tenants excede {MaxAllowedTenants}.", nameof(ctx));
+
+        // Guid já é validado na leitura do token; "D" garante hífens e minúsculas.
+        static string Id(Guid? g) => g?.ToString("D") ?? "";
+        string[] values =
+        [
+            Id(ctx.UserId), Id(ctx.TenantId), string.Join(",", ctx.AllowedTenants.Select(t => t.ToString("D"))),
+            Id(ctx.GroupId), ctx.ViewMode, ctx.ActiveScope ?? "", ctx.TokenUse == "service" ? "service" : "user",
+            Id(ctx.Actor?.Sub),
+        ];
+        var names = DbSettings.Select((_, i) => "@p" + (i + 1)).ToArray();
+        var sql = "SELECT " + string.Join(", ", DbSettings.Select((n, i) => $"set_config('{n}', {names[i]}, true)"));
+        return new B2bDbContext($"SET LOCAL ROLE \"{role}\"", sql, names.Zip(values, (n, v) => (n, v)).ToList());
     }
 
     /// <summary>Resposta RFC 9457; propaga X-Correlation-Id se for um UUID válido, senão gera um novo.</summary>

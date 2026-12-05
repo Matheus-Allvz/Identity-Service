@@ -439,6 +439,8 @@ Ao inicializar a conexão no pool, a aplicação executa `SET ROLE identity_app`
 
 As políticas `FORCE ROW LEVEL SECURITY` ativas no PostgreSQL impedem que requisições malformadas ou falhas na aplicação acessem dados de outras organizações.
 
+**Para os demais domínios (ADR-13, 2026-12-05):** o mesmo modelo vale para os bancos das outras equipes. O serviço valida o JWT e repassa as claims por transação (`SET LOCAL ROLE` + `set_config(..., true)`), e o banco aplica RLS por tenant. O banco não valida o token. Contrato de variáveis, modelos de role e de política, padrão de transação e testes: [`Guia-RLS-Contexto-Banco.md`](Guia-RLS-Contexto-Banco.md).
+
 #### B. Orientação de Correção do Bug K1 no `01-init.sql` do Kit (`portal-b2b-kit-infra`)
 O Grupo 2 relatou no achado **K1 / P-32** que os containers de serviço recebiam `permission denied` ao conectar no PostgreSQL. A causa raiz foi identificada no `database/01-init.sql` do kit de infraestrutura: os privilégios foram concedidos com `GRANT ALL ON ALL TABLES` **antes** que as tabelas fossem criadas pela role `portal_ddl`.
 

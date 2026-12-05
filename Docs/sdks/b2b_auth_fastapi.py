@@ -6,8 +6,12 @@ Copie este arquivo para o seu serviço. Dependências: fastapi, PyJWT, cryptogra
     app = FastAPI(); install(app)                      # registra o handler RFC 9457
     @app.get("/ofertas")
     def listar(ctx: AuthContext = Depends(require_permission("fornecimento:publicar"))): ...
+
+Contexto no banco (RLS por tenant, ver Docs/Guia-RLS-Contexto-Banco.md): `db_context(ctx, role="dominio_app")` devolve os
+comandos `SET LOCAL ROLE` e `set_config(..., true)` parametrizados; veja o exemplo na própria função.
 """
 import os
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -51,6 +55,7 @@ class AuthContext:
     permissions: list[str]
     family_id: Optional[str]     # fid — ausente em tokens de impersonation
     actor: Optional[dict]        # act = {"sub", "ticket_id"} — só em impersonation (RFC 8693)
+    token_use: str = "user"      # "service" em token de serviço (Client Credentials); ausente no token = "user"
 
 
 def verify_token(token: str, allow_pre_context: bool = False) -> AuthContext:
@@ -71,7 +76,7 @@ def verify_token(token: str, allow_pre_context: bool = False) -> AuthContext:
         user_id=c["sub"], jti=c["jti"], platform_role=c.get("platform_role", "NONE"), view_mode=c["view_mode"],
         group_id=c.get("group_id"), tenant_id=c.get("tenant_id"), allowed_tenants=c.get("allowed_tenants") or [],
         active_scope=c.get("active_scope"), roles=c.get("roles") or [], permissions=c.get("permissions") or [],
-        family_id=c.get("fid"), actor=c.get("act"))
+        family_id=c.get("fid"), actor=c.get("act"), token_use=c.get("token_use") or "user")
 
 
 def current_user(allow_pre_context: bool = False):
@@ -101,6 +106,63 @@ def require_scope(*scopes: str):
             raise B2bAuthError(403, f"Escopo ativo '{ctx.active_scope}' não autorizado")
         return ctx
     return dep
+
+
+# --- Contexto do usuário no banco (RLS por tenant) -------------------------------------------------------------
+# Contrato: Docs/Guia-RLS-Contexto-Banco.md. Só recebe o contexto JÁ VALIDADO por verify_token (nunca o token cru).
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_ROLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_DB_SETTINGS = ("app.user_id", "app.tenant_id", "app.allowed_tenants", "app.group_id", "app.view_mode",
+                "app.active_scope", "app.token_use", "app.actor_user_id")
+MAX_ALLOWED_TENANTS = 50  # teto de allowed_tenants em MACRO_GROUP
+
+
+@dataclass(frozen=True)
+class DbContext:
+    """Comandos para abrir a transação com o contexto do usuário. Valores só em `params`, nunca dentro do SQL."""
+    set_role_sql: str       # SET LOCAL ROLE "<role>" (nome validado: identificador não aceita parâmetro)
+    params: tuple[str, ...]  # 8 valores, na ordem de _DB_SETTINGS (texto; '' quando ausente)
+
+    def set_config_sql(self, style: str = "dollar") -> str:
+        """`dollar` ($1..$8: asyncpg) ou `format` (%s: psycopg). Os nomes das variáveis são constantes fixas."""
+        ph = [f"${i + 1}" if style == "dollar" else "%s" for i in range(len(_DB_SETTINGS))]
+        return "SELECT " + ", ".join(f"set_config('{n}', {p}, true)" for n, p in zip(_DB_SETTINGS, ph))
+
+
+def _uuid(value: Optional[str], name: str) -> str:
+    if value is None:
+        return ""
+    v = str(value).lower()
+    if not _UUID_RE.match(v):
+        raise ValueError(f"{name} não é um UUID válido")  # valor do token nunca vai para o SQL sem validar
+    return v
+
+
+def db_context(ctx: AuthContext, role: str) -> DbContext:
+    """
+    Monta o que a transação precisa: `SET LOCAL ROLE` + `set_config(..., true)` (local à transação) para
+    app.user_id, app.tenant_id, app.allowed_tenants (UUIDs minúsculos unidos por vírgula, sem espaços),
+    app.group_id, app.view_mode, app.active_scope, app.token_use ('user' ou 'service') e app.actor_user_id
+    (act.sub em impersonation, só para auditoria). Em MACRO_GROUP o tenant_id fica '' e o filtro é allowed_tenants.
+
+        # asyncpg                                        # psycopg 3 (async)
+        d = db_context(ctx, "dominio_app")               d = db_context(ctx, "dominio_app")
+        async with conn.transaction():                   async with conn.transaction():
+            await conn.execute(d.set_role_sql)               await conn.execute(d.set_role_sql)
+            await conn.execute(d.set_config_sql(), *d.params)  await conn.execute(d.set_config_sql("format"), d.params)
+            rows = await conn.fetch("SELECT ...")             rows = await (await conn.execute("SELECT ...")).fetchall()
+        # ao sair do `transaction()` a role e as variáveis voltam ao estado anterior (COMMIT ou ROLLBACK)
+    """
+    if not _ROLE_RE.match(role):
+        raise ValueError("nome de role inválido")
+    allowed = [_uuid(t, "allowed_tenants") for t in ctx.allowed_tenants]
+    if len(allowed) > MAX_ALLOWED_TENANTS:
+        raise ValueError(f"allowed_tenants excede {MAX_ALLOWED_TENANTS}")
+    params = (_uuid(ctx.user_id, "sub"), _uuid(ctx.tenant_id, "tenant_id"), ",".join(allowed),
+              _uuid(ctx.group_id, "group_id"), ctx.view_mode, ctx.active_scope or "",
+              "service" if ctx.token_use == "service" else "user",
+              _uuid((ctx.actor or {}).get("sub"), "act.sub"))
+    return DbContext(f'SET LOCAL ROLE "{role}"', params)
 
 
 def _correlation_id(request: Request) -> str:
@@ -153,4 +215,36 @@ if __name__ == "__main__":  # autoteste: `python b2b_auth_fastapi.py` (sem rede;
     assert status_of(mint(aud="outro")) == 401 and status_of(mint(iss="outro")) == 401
     assert status_of(jwt.encode({"sub": "u1"}, "x" * 32, algorithm="HS256")) == 401  # HS256 nunca é aceito
     assert status_of(mint(view_mode="NONE")) == 403 and status_of(mint(view_mode="NONE"), allow_pre_context=True) == 200
+
+    # --- db_context ---
+    U, T1, T2, G = ("00000000-0000-7000-8000-00000000000%d" % i for i in (1, 2, 3, 4))
+    single = verify_token(mint(sub=U, tenant_id=T1, allowed_tenants=[T1.upper()], group_id=G))
+    d = db_context(single, "dominio_app")
+    assert d.set_role_sql == 'SET LOCAL ROLE "dominio_app"'
+    assert d.params == (U, T1, T1, G, "SINGLE", "BUYER", "user", "")        # UUID em minúsculas
+    assert d.set_config_sql().count("$") == 8 and d.set_config_sql("format").count("%s") == 8
+    assert "set_config('app.allowed_tenants', $3, true)" in d.set_config_sql() and T1 not in d.set_config_sql()
+    macro = db_context(verify_token(mint(sub=U, view_mode="MACRO_GROUP", tenant_id=None, allowed_tenants=[T1, T2],
+                                         group_id=G, active_scope="BUYER")), "dominio_app")
+    assert macro.params[1] == "" and macro.params[2] == f"{T1},{T2}" and macro.params[4] == "MACRO_GROUP"
+    svc = db_context(verify_token(mint(sub=U, token_use="service", tenant_id=T1, allowed_tenants=[T1], group_id=G)), "r")
+    assert svc.params[6] == "service" and svc.params[7] == ""
+    imp = db_context(verify_token(mint(sub=U, tenant_id=T1, allowed_tenants=[T1], group_id=G, act={"sub": T2, "ticket_id": "SUP-1"})), "r")
+    assert imp.params[0] == U and imp.params[7] == T2                         # usuário atendido + agente (auditoria)
+    pre = db_context(verify_token(mint(sub=U, view_mode="NONE", tenant_id=None, allowed_tenants=[], group_id=None,
+                                       active_scope=None), allow_pre_context=True), "r")
+    assert pre.params[1:4] == ("", "", "") and pre.params[4] == "NONE"        # sem tenant: as políticas negam
+    for bad_role in ('x"; DROP TABLE t; --', "a b", "", "1abc", "x" * 64):
+        try:
+            db_context(single, bad_role)
+            raise AssertionError("role inválida aceita")
+        except ValueError:
+            pass
+    for bad in (dict(allowed_tenants=["t1"]), dict(allowed_tenants=[T1 + "'; --"]), dict(tenant_id="1' OR '1'='1"),
+                dict(allowed_tenants=[T1] * 51)):
+        try:
+            db_context(verify_token(mint(sub=U, group_id=G, **{"tenant_id": T1, "allowed_tenants": [T1]} | bad)), "r")
+            raise AssertionError("valor inválido aceito")
+        except ValueError:
+            pass
     print("ok")

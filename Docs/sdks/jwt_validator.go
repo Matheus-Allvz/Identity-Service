@@ -3,6 +3,9 @@
 // Única dependência externa: github.com/golang-jwt/jwt/v5 (o cache de JWKS usa só a stdlib).
 //
 //	mux.Handle("/ofertas", b2bauth.Authenticate(false)(b2bauth.RequirePermission("fornecimento:publicar")(h)))
+//
+// Contexto no banco (RLS por tenant, Docs/Guia-RLS-Contexto-Banco.md): claims.DBContext("dominio_app"),
+// exemplo com pgx na documentação do método.
 package b2bauth
 
 import (
@@ -53,6 +56,7 @@ type Claims struct {
 	Permissions    []string `json:"permissions"`
 	FamilyID       string   `json:"fid,omitempty"` // vazio em tokens de impersonation
 	Act            *Actor   `json:"act,omitempty"`
+	TokenUse       string   `json:"token_use,omitempty"` // "service" em token de serviço; vazio = utilizador
 	jwt.RegisteredClaims
 }
 
@@ -208,6 +212,96 @@ func RequireScope(scopes ...string) func(http.Handler) http.Handler {
 		}
 		return ""
 	})
+}
+
+// ---- Contexto do usuário no banco (RLS por tenant) ----
+// Contrato: Docs/Guia-RLS-Contexto-Banco.md. Só recebe os claims JÁ VALIDADOS por VerifyToken (nunca o token cru).
+
+var roleRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+
+var dbSettings = [...]string{"app.user_id", "app.tenant_id", "app.allowed_tenants", "app.group_id",
+	"app.view_mode", "app.active_scope", "app.token_use", "app.actor_user_id"}
+
+const maxAllowedTenants = 50 // teto de allowed_tenants em MACRO_GROUP
+
+// DBContext são os comandos para abrir a transação com o contexto do usuário. Os valores vão só em Params.
+type DBContext struct {
+	SetRoleSQL   string // SET LOCAL ROLE "<role>": o nome é validado (identificador não aceita parâmetro)
+	SetConfigSQL string // SELECT set_config('app.x', $1, true), ...: nomes constantes
+	Params       []any  // 8 valores, na ordem de dbSettings (texto; "" quando ausente)
+}
+
+func uuidOrEmpty(v, name string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	v = strings.ToLower(v)
+	if !uuidRE.MatchString(v) {
+		return "", fmt.Errorf("%s não é um UUID válido", name) // nunca vai ao SQL sem validar
+	}
+	return v, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// DBContext monta SET LOCAL ROLE + set_config(..., true) (local à transação) para app.user_id, app.tenant_id,
+// app.allowed_tenants (UUIDs minúsculos unidos por vírgula, sem espaços), app.group_id, app.view_mode,
+// app.active_scope, app.token_use ("user" ou "service") e app.actor_user_id (act.sub, só auditoria).
+// Em MACRO_GROUP o tenant_id fica vazio e o filtro é allowed_tenants.
+//
+//	d, err := claims.DBContext("dominio_app") // pgx
+//	tx, _ := pool.Begin(ctx)
+//	defer tx.Rollback(ctx)                    // no-op depois do Commit
+//	_, _ = tx.Exec(ctx, d.SetRoleSQL)
+//	_, _ = tx.Exec(ctx, d.SetConfigSQL, d.Params...)
+//	rows, _ := tx.Query(ctx, "SELECT ...")
+//	_ = tx.Commit(ctx)                        // role e variáveis voltam ao estado anterior (Commit ou Rollback)
+func (c *Claims) DBContext(role string) (DBContext, error) {
+	if !roleRE.MatchString(role) {
+		return DBContext{}, errors.New("nome de role inválido")
+	}
+	if len(c.AllowedTenants) > maxAllowedTenants {
+		return DBContext{}, fmt.Errorf("allowed_tenants excede %d", maxAllowedTenants)
+	}
+	allowed := make([]string, 0, len(c.AllowedTenants))
+	for _, t := range c.AllowedTenants {
+		id, err := uuidOrEmpty(t, "allowed_tenants")
+		if err != nil || id == "" {
+			return DBContext{}, errors.New("allowed_tenants contém valor inválido")
+		}
+		allowed = append(allowed, id)
+	}
+	var actor string
+	if c.Act != nil {
+		actor = c.Act.Sub
+	}
+	raw := [...]struct{ v, name string }{
+		{c.Subject, "sub"}, {deref(c.TenantID), "tenant_id"}, {"", ""}, {deref(c.GroupID), "group_id"}, {"", ""}, {"", ""}, {"", ""}, {actor, "act.sub"},
+	}
+	params := make([]any, len(dbSettings))
+	for i, r := range raw {
+		id, err := uuidOrEmpty(r.v, r.name)
+		if err != nil {
+			return DBContext{}, err
+		}
+		params[i] = id
+	}
+	tokenUse := "user"
+	if c.TokenUse == "service" {
+		tokenUse = "service"
+	}
+	params[2], params[4], params[5], params[6] = strings.Join(allowed, ","), c.ViewMode, deref(c.ActiveScope), tokenUse
+
+	calls := make([]string, len(dbSettings))
+	for i, n := range dbSettings {
+		calls[i] = fmt.Sprintf("set_config('%s', $%d, true)", n, i+1)
+	}
+	return DBContext{SetRoleSQL: `SET LOCAL ROLE "` + role + `"`, SetConfigSQL: "SELECT " + strings.Join(calls, ", "), Params: params}, nil
 }
 
 // problem responde application/problem+json (RFC 9457): 401 -> ERR-AUTH-002, 403 -> ERR-CTX-007.
