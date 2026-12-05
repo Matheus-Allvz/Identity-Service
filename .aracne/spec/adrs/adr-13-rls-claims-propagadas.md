@@ -51,7 +51,7 @@ O padrão é **por transação** (`LOCAL`), não por sessão, para outras equipe
 
 **Piora ou custa**
 - **A revogação continua offline.** Logout, suspensão e bloqueio de tenant só valem nos outros serviços quando o token expira, em até 15 min (`exp = iat + 900`).
-- Quem precisa de efeito imediato numa operação sensível consulta `POST /api/v1/auth/introspect`, que lê a denylist. Isso deve ser feito **pontualmente, nunca a cada requisição**, o que estende a diretriz "só diagnóstico" da D-ECO-10 apenas para esse uso.
+- O `POST /api/v1/auth/introspect` continua **só para diagnóstico**, conforme a D-ECO-10. Não é caminho de revogação imediata nos outros serviços: neles, a revogação vale quando o token expira, em até 15 min.
 - As permissões finas continuam no serviço: a RLS só garante o tenant.
 - Cada serviço precisa envolver os acessos em transação e gravar o contexto em toda transação. Esquecer isso nega o acesso (falha fechada) em vez de vazar.
 - Os DBAs passam a manter uma role da aplicação, as políticas e `FORCE` em cada tabela com `tenant_id`.
@@ -66,7 +66,7 @@ O padrão é **por transação** (`LOCAL`), não por sessão, para outras equipe
 
 ## Constitution check
 
-O projeto não tem `constitution.md`. A decisão segue o ADR-05 e não altera nenhum dos 23 arquivos do `spec.sha256`. A única tensão é o uso pontual do introspect, declarado acima em relação à D-ECO-10.
+O projeto não tem `constitution.md`. A decisão segue o ADR-05 e não altera nenhum dos 23 arquivos do `spec.sha256`. Mantém a D-ECO-10 como está: introspect só para diagnóstico (decisão da pessoa em 2026-12-05, antes da publicação deste ADR).
 
 ## Próximo passo
 

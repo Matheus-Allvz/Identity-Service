@@ -151,8 +151,7 @@ RFC 9457, `Content-Type: application/problem+json`, mesmo envelope do Identity-S
 
 - **A validação offline não enxerga a denylist do Redis.** Logout, suspensão de usuário ou de tenant e troca de
   contexto só passam a valer nos seus serviços quando o token expira — no pior caso, 15 minutos.
-- `POST /api/v1/auth/introspect` existe para diagnóstico. A única outra exceção é a checagem **pontual** de uma
-  operação sensível que precise da revogação imediata, porque ele lê a denylist (ADR-13). Não o chame a cada requisição.
+- `POST /api/v1/auth/introspect` existe **apenas para diagnóstico**; não o chame a cada requisição.
 - Se o JWKS estiver inacessível e não houver chave em cache, a resposta é 401 (não 503).
 - Os helpers só autenticam e checam permissão/escopo. O isolamento dos dados por tenant continua sendo
   responsabilidade do seu serviço. Para levá-lo também ao banco (RLS por tenant com as claims já validadas),

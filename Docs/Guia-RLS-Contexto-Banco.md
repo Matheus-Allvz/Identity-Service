@@ -158,8 +158,7 @@ SELECT current_setting('app.allowed_tenants', true);
 ## 8. Revogação e referências
 
 - A validação no serviço é offline. Logout, suspensão de usuário e bloqueio de tenant só passam a valer quando o token expira, em **até 15 minutos**.
-- Para uma operação sensível que precise de efeito imediato, o serviço pode consultar **pontualmente** `POST /api/v1/auth/introspect`, que lê a denylist. **Nunca a cada requisição** (ADR-13; D-ECO-10).
 - **JWKS:** `GET /.well-known/jwks.json` no Identity-Service (chaves públicas RS256; faça cache e respeite o `kid`).
 - **SDKs de validação:** [`Docs/sdks/`](sdks/README.md) (C#, Python, TypeScript e Go).
 - **Claims e escopos:** `Docs/Alinhamento-Ecossistema-B2B.md`, §3.3 (D-ECO-03), §3.4 (D-ECO-04) e §3.6 (D-ECO-06).
-- **Introspect:** `Docs/Alinhamento-Ecossistema-B2B.md`, §3.10 (D-ECO-10).
+- **Introspect** (`POST /api/v1/auth/introspect`): **só ferramenta de diagnóstico**, não use em produção nem a cada requisição. Ver `Docs/Alinhamento-Ecossistema-B2B.md`, §3.10 (D-ECO-10).
