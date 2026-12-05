@@ -73,7 +73,8 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
 {
     try
     {
-        await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(dbConnectionString);
+        var autoMigrate = IdentityService.Modules.M11Esquema.SchemaMigrator.ResolveAutoMigrate(builder.Configuration);
+        await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(dbConnectionString, autoMigrate, app.Logger);
     }
     catch (Exception ex)
     {

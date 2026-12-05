@@ -21,11 +21,6 @@ public static class ModuleRegistration
         return services;
     }
 
-    public static async Task MigrateDatabaseAsync(string connectionString)
-    {
-        var optionsBuilder = new DbContextOptionsBuilder<IdentityDbContext>();
-        optionsBuilder.UseNpgsql(connectionString).UseSnakeCaseNamingConvention();
-        await using var dbContext = new IdentityDbContext(optionsBuilder.Options);
-        await dbContext.Database.MigrateAsync();
-    }
+    public static Task MigrateDatabaseAsync(string connectionString, bool autoMigrate = true, ILogger? logger = null)
+        => SchemaMigrator.MigrateAsync(connectionString, autoMigrate, logger);
 }
