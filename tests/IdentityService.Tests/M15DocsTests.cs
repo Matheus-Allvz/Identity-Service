@@ -66,7 +66,7 @@ public class M15DocsTests
             .OfType<RouteEndpoint>()
             .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
                 .Select(m => $"{m.ToUpperInvariant()} {e.RoutePattern.RawText}"))
-            .Where(r => r is not ("GET /openapi.json" or "GET /swagger"))
+            .Where(r => r is not ("GET /openapi.json" or "GET /swagger" or "GET /metrics")) // NEW-09 (RN-NEW09.7): /metrics é de infraestrutura
             .Order(StringComparer.Ordinal)
             .ToArray();
 

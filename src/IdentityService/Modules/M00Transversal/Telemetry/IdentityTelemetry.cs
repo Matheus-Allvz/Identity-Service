@@ -1,6 +1,7 @@
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using Npgsql;
+using OpenTelemetry.Extensions.AWS.Trace;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -56,8 +57,11 @@ public static class IdentityTelemetry
 
     public static IServiceCollection AddIdentityTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
+        var otlpActive = !string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+        services.AddSingleton(new TelemetryState(otlpActive));
+
         // RN-NEW07.3: sem endpoint OTLP não há SDK, exportador nem threads de exportação.
-        if (string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        if (!otlpActive)
         {
             return services;
         }
@@ -66,16 +70,19 @@ public static class IdentityTelemetry
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 
         // Endpoint, protocolo e amostragem seguem as variáveis OTEL_* padrão, lidas pelo próprio SDK
-        // (OTEL_TRACES_SAMPLER, OTEL_TRACES_SAMPLER_ARG...). O nome do serviço é fixo: AddService
-        // prevalece sobre OTEL_SERVICE_NAME.
+        // (OTEL_TRACES_SAMPLER, OTEL_TRACES_SAMPLER_ARG...). O nome do serviço é OTEL_SERVICE_NAME
+        // quando definido; o padrão continua identity-service.
         services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService("identity-service", serviceVersion: version))
+            .ConfigureResource(resource => resource.AddService(ObservabilitySettings.OtelServiceName(configuration), serviceVersion: version))
             .WithMetrics(metrics => metrics
                 .AddMeter(MeterName)
                 .AddAspNetCoreInstrumentation()
                 .AddRuntimeInstrumentation()
                 .AddOtlpExporter())
             .WithTracing(tracing => tracing
+                // NEW-09: IDs de trace no formato do X-Ray (carimbo de tempo nos 8 primeiros hex). Sem o
+                // propagador X-Ray até a Q-181 ser respondida (ADR-14).
+                .AddXRayTraceId()
                 .AddAspNetCoreInstrumentation(options =>
                     options.Filter = context => !context.Request.Path.StartsWithSegments("/health"))
                 .AddNpgsql()
