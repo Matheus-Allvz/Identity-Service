@@ -29,23 +29,26 @@ Descartamos o exportador Prometheus do OpenTelemetry e o formatador JSON nativo 
 ## Decisão
 
 1. **Biblioteca de `/metrics`: `prometheus-net` + `prometheus-net.AspNetCore`** (estáveis, código gerenciado, sem binário nativo), escolhida pelo PO.
-   - `METRICS_ENABLED`: ausente, vazio ou `false` → nada é registrado e a rota não existe (404); `true` → rota mapeada; outro valor → a aplicação não sobe.
+   - `METRICS_ENABLED`: ausente, vazio ou `false` → nada é registrado e a rota não existe (404); `true` → rota mapeada; outro valor → a aplicação não sobe. **Continua desligado por padrão** (RN-NEW09.2). Na AWS, a infraestrutura define `METRICS_ENABLED=true` no bloco do `usuarios-service`, a ser pedido a ela.
+   - **Porta e scrape (guia):** mesma porta do app, `8101` na AWS via `PORT`, depois da correção de `ASPNETCORE_HTTP_PORTS` (C-023). O sidecar ADOT Collector raspa `GET /metrics` na rede do compose a cada 60 s. A rota fica fora do ALB e do gateway; a infraestrutura só confirma (Q-182).
    - Não depende do SDK do OpenTelemetry. A RN-NEW07.3 fica como está.
    - O adaptador de `System.Diagnostics.Metrics` do prometheus-net fica **restrito ao meter `IdentityService`**, para que as métricas `identity.*` da NEW-07 apareçam como `identity_*`. Os coletores padrão de processo e de event counters ficam desligados, para manter a cardinalidade e o volume previsíveis.
 2. **Nomes do guia por middleware próprio do M-00 (Telemetria)**, registrado **antes** do tratador global de erros, para ver o status final.
    - Mede com cronômetro monotônico e, depois de `next()`, lê o template de `RouteEndpoint.RoutePattern.RawText`. Pedido sem rota casada: `path="unmatched"`.
-   - `method` em maiúsculas; `status_code` é o status final em texto; `service` vem de `OTEL_SERVICE_NAME` (a infraestrutura injeta `usuarios-service`), com `usuarios-service` como padrão. É só etiqueta: o `service.name` do OTel continua `identity-service` (CA-NEW09.9).
+   - `method` em maiúsculas; `status_code` é o status final em texto; `service` = `usuarios-service`, o nome do serviço no ecossistema, como no exemplo do guia. Vem de `OTEL_SERVICE_NAME` (a infraestrutura injeta `usuarios-service`), com `usuarios-service` como padrão.
    - Não conta `/metrics` nem `/health/*` (RN-NEW09.9).
    - Usa os baldes padrão do histograma do prometheus-net.
    - `Content-Type` do formato de texto do Prometheus e `Cache-Control: no-store`.
    - `/metrics` entra na lista de rotas anônimas do middleware de autenticação, para que um `Authorization` estranho não a quebre.
-3. **IDs X-Ray:** pacote `OpenTelemetry.Extensions.AWS` (gerador de IDs X-Ray), aplicado **só dentro do bloco que já existe com OTLP**. Propagador: **W3C Trace Context (padrão), sem o propagador X-Ray** por enquanto. Se a infraestrutura exigir `X-Amzn-Trace-Id` (Q-181), entra como composição de propagadores num ADR ou TDD seguinte.
+3. **IDs X-Ray:** pacote `OpenTelemetry.Extensions.AWS` (gerador de IDs X-Ray), aplicado **só dentro do bloco que já existe com OTLP**. Propagador: **só W3C Trace Context**. O guia da infraestrutura pede apenas o `AwsXRayIdGenerator` e o `TraceContextTextMapPropagator`, sem o propagador X-Ray (`X-Amzn-Trace-Id`) (Q-181).
+   - **`service.name` do OTel** passa a respeitar `OTEL_SERVICE_NAME` quando definido, com padrão `identity-service` (decisão do Maestro de 2026-12-06, seguindo o guia, que inicializa o SDK com `OTEL_SERVICE_NAME`). Isso altera o Recurso da NEW-07 (§6.1 da adenda, antes fixo) e o CA-NEW09.9. Na AWS, o mapa do X-Ray mostra `usuarios-service`, igual à etiqueta de métrica.
 4. **`traceparent` gravado na Outbox, publicado pelo worker.**
    - No `EventOutbox`, ao montar os headers de cada evento (mesma transação do fato gerador), entra `traceparent` = `Activity.Current.Id` **somente** se a exportação OTLP estiver ativa (flag registrada pelo `AddIdentityTelemetry`), houver `Activity.Current` e o formato do ID for W3C. Caso contrário, o header fica **ausente**, nunca vazio.
    - O header vai em `outbox_message.headers`, como os demais. O worker já copia todos os headers para a mensagem Kafka e não muda.
    - Não se cria span de publicação nesta UT.
+   - O guia aceita o header só com trace ativo: o exemplo dele injeta o contexto, que só existe com trace. Na AWS, o OTLP está sempre configurado, então o header sai.
 5. **Logs JSON por formatador próprio de console (`ConsoleFormatter`), sem biblioteca nova**, ativado por `LOG_FORMAT=json` (`text` ou ausente → atual; outro valor → não sobe).
-   - Cada linha é um objeto plano: `timestamp` (ISO 8601 UTC), `level`, `service`, `category`, `message`, `correlationId` (do escopo `correlation_id` já aberto pelo `CorrelationAndIpMiddleware`; omitido fora de pedido) e `exception` (tipo e mensagem), quando houver.
+   - Cada linha é um objeto plano com os campos do guia: `timestamp` (ISO 8601 com fuso, como `2026-11-30T14:00:00.000000+00:00`), `level` em **maiúsculas** (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`), `service`, `correlationId` (do escopo `correlation_id` já aberto pelo `CorrelationAndIpMiddleware`; omitido fora de pedido) e `message`. Mais `category` e, quando houver, `exception` (tipo e mensagem).
    - **Não** despeja os demais valores do escopo (`user_id`, `tenant_id` etc.), nem corpo de pedido ou resposta (RN-NEW09.4).
 6. **Teste de deriva:** o `CA_QW04_2` passa a excluir `GET /metrics`, como já exclui `GET /openapi.json` e `GET /swagger` (RN-NEW09.7). `/metrics` não entra no `openapi.json`.
 7. **Falha de telemetria não muda o pedido** (RN-NEW09.5): o middleware de métricas e a captura do `traceparent` não podem lançar para o pedido; erro interno é registrado e ignorado.
@@ -71,14 +74,15 @@ Descartamos o exportador Prometheus do OpenTelemetry e o formatador JSON nativo 
 - Dois pipelines de métricas convivem: o `/metrics` (pull) e o OTLP (push) da NEW-07. Com os dois ligados, as métricas `identity.*` saem pelos dois caminhos, o que é aceito.
 - Um middleware e um formatador próprios para manter, com testes.
 - O `traceparent` só existe com OTLP ativo, e as mensagens `PENDING` anteriores ao deploy saem sem ele.
-- A etiqueta `service` (`usuarios-service`) e o `service.name` do OTel (`identity-service`) diferem de propósito. Isso fica documentado em `Docs/Observabilidade.md`.
+- Sem `OTEL_SERVICE_NAME` (por exemplo, na VPS ou em teste), o `service.name` do OTel continua `identity-service` e a etiqueta de métrica é `usuarios-service`. Na AWS, os dois coincidem. Isso fica documentado em `Docs/Observabilidade.md`.
+- Uma regra da NEW-07 muda (o Recurso deixa de ser fixo). Consumidores de traces que filtravam por `identity-service` passam a ver o nome injetado onde houver `OTEL_SERVICE_NAME`.
 - **Pendência de ambiente, achada nesta análise:** a imagem `aspnet` oficial define `ASPNETCORE_HTTP_PORTS=8080`, e com isso o código ignora `PORT`. Na AWS, o serviço escutaria na 8080, e não na 8101 que a infraestrutura raspa e testa. É a resposta técnica à Q-180, e a correção é da UT de prontidão para a AWS (C-023).
 
 ---
 
 ## Rastreabilidade
 
-- **Consome:** RN-NEW09.1 a .9, CA-NEW09.1 a .17, D-30; RN-NEW07.1 e .3; Q-180 a Q-182; QW-04 (`CA_QW04_2`).
+- **Consome:** RN-NEW09.1 a .9, CA-NEW09.1 a .17, D-30; RN-NEW07.1 e .3 e o Recurso da NEW-07; Q-180 a Q-182 (Q-180 e Q-181 respondidas pelo guia da infraestrutura; Q-182 fica como confirmação); QW-04 (`CA_QW04_2`). Ajustado em 2026-12-06 (C-028), antes da publicação, com as respostas do guia e as decisões do Maestro.
 - **Emite:** ADR-14, que fixa a biblioteca (prometheus-net), o middleware de métricas, os interruptores `METRICS_ENABLED` e `LOG_FORMAT`, a etiqueta `service`, o gerador de IDs X-Ray sem o propagador X-Ray, a captura do `traceparent` no enqueue, o formatador JSON e a exclusão de `/metrics` no teste de deriva.
 - **Supersede:** nenhum.
 
