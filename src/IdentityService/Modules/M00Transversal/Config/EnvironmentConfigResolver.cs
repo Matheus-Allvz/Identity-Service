@@ -29,6 +29,16 @@ public static class EnvironmentConfigResolver
                 Password = configuration["DB_PASSWORD"] ?? string.Empty
             };
 
+            var sslModeRaw = configuration["DB_SSLMODE"];
+            if (string.IsNullOrWhiteSpace(sslModeRaw))
+            {
+                sslModeRaw = configuration["PGSSLMODE"];
+            }
+            if (!string.IsNullOrWhiteSpace(sslModeRaw))
+            {
+                builder.SslMode = ParseSslMode(sslModeRaw.Trim());
+            }
+
             if (!string.IsNullOrWhiteSpace(schema))
             {
                 builder.SearchPath = $"{schema.Trim()},public";
@@ -91,6 +101,19 @@ public static class EnvironmentConfigResolver
 
         var rawPort = configuration["PORT"];
         return int.TryParse(rawPort, out port) && port is > 0 and <= 65535;
+    }
+
+    private static SslMode ParseSslMode(string value)
+    {
+        // Aceita os nomes do libpq (disable, allow, prefer, require, verify-ca, verify-full) e os do Npgsql.
+        var normalized = value.Replace("-", string.Empty).Replace("_", string.Empty);
+        if (Enum.TryParse<SslMode>(normalized, ignoreCase: true, out var mode) && Enum.IsDefined(mode))
+        {
+            return mode;
+        }
+
+        throw new FormatException(
+            "DB_SSLMODE/PGSSLMODE inválida: use disable, allow, prefer, require, verify-ca ou verify-full.");
     }
 
     private static string ParsePostgresUri(string databaseUrl, string? schema)

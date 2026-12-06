@@ -31,6 +31,35 @@ public static class SchemaMigrator
         };
     }
 
+    /// <summary>
+    /// Só leitura: confirma que o schema de DB_SCHEMA existe. Sem isso o PostgreSQL ignora o schema inexistente no
+    /// search_path e o EF tentaria criar o histórico no public. Lança com mensagem explícita, sem tentar DDL.
+    /// </summary>
+    public static async Task EnsureSchemaExistsAsync(string connectionString, string? schema, ILogger? logger = null)
+    {
+        if (string.IsNullOrWhiteSpace(schema))
+        {
+            return;
+        }
+
+        var name = schema.Trim();
+        await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new Npgsql.NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = @name)", connection);
+        command.Parameters.AddWithValue("name", name);
+        var exists = (bool)(await command.ExecuteScalarAsync() ?? false);
+
+        if (!exists)
+        {
+            var message = $"schema '{name}' não existe (DB_SCHEMA); aplicar o DDL dos DBAs. Nenhum DDL foi tentado.";
+            logger?.LogError("{Message}", message);
+            throw new InvalidOperationException(message);
+        }
+
+        logger?.LogInformation("Schema '{Schema}' encontrado.", name);
+    }
+
     public static async Task MigrateAsync(string connectionString, bool autoMigrate = true, ILogger? logger = null)
     {
         var optionsBuilder = new DbContextOptionsBuilder<IdentityDbContext>();

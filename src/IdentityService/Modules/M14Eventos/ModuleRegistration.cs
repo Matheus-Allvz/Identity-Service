@@ -10,6 +10,12 @@ public static class ModuleRegistration
 {
     public static IServiceCollection AddM14Eventos(this IServiceCollection services, IConfiguration? configuration = null)
     {
+        if (configuration is not null)
+        {
+            // Falha cedo (antes de subir) se a segurança do Kafka estiver mal configurada.
+            KafkaClientSettings.Apply(new ProducerConfig(), configuration);
+        }
+
         services.TryAddSingleton<IProducer<string, string>>(sp =>
         {
             var config = configuration ?? sp.GetRequiredService<IConfiguration>();
@@ -22,6 +28,8 @@ public static class ModuleRegistration
                 MessageTimeoutMs = 3000,
                 EnableIdempotence = true
             };
+
+            KafkaClientSettings.Apply(producerConfig, config);
 
             return new ProducerBuilder<string, string>(producerConfig).Build();
         });
