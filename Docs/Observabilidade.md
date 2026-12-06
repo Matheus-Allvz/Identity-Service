@@ -97,7 +97,7 @@ Três recursos, **cada um com o seu interruptor, desligados por padrão**. Sem n
 | `METRICS_ENABLED` | `true` / `false` (ausente = `false`) | Cria a rota `GET /metrics` (formato de texto do Prometheus). Outro valor impede a subida |
 | `LOG_FORMAT` | `text` / `json` (ausente = `text`) | `json`: uma linha JSON por registro no stdout. Outro valor impede a subida |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | URL do coletor | Além da exportação já existente, liga os IDs de trace no formato do X-Ray e o `traceparent` nos eventos |
-| `OTEL_SERVICE_NAME` | texto (padrão `identity-service`) | `service.name` do OTel. A etiqueta `service` das métricas HTTP e o campo `service` dos logs JSON são fixos: `usuarios-service` |
+| `OTEL_SERVICE_NAME` | texto (padrão `identity-service`) | `service.name` do OTel. A etiqueta `service` das métricas HTTP e o campo `service` dos logs JSON usam `OTEL_SERVICE_NAME` quando definido (a infraestrutura injeta `usuarios-service`) e, sem ele, `usuarios-service` |
 
 ### 5.1 `GET /metrics` (EP-18)
 
@@ -107,7 +107,7 @@ Três recursos, **cada um com o seu interruptor, desligados por padrão**. Sem n
 
 | Série | Tipo | Etiquetas |
 |---|---|---|
-| `http_requests_total` | contador | `service` (fixo `usuarios-service`), `method`, `path`, `status_code` |
+| `http_requests_total` | contador | `service` (`OTEL_SERVICE_NAME`, padrão `usuarios-service`), `method`, `path`, `status_code` |
 | `http_request_duration_seconds` | histograma | `service`, `method`, `path` |
 
 - `path` é o **template da rota** (`/api/v1/tenants/{tenant_id}/members`), nunca o caminho real; pedido sem rota casada vira `unmatched`. Nenhuma etiqueta leva usuário, tenant, token, e-mail ou `correlation_id`.

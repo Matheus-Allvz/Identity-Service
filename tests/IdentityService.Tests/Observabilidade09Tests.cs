@@ -8,7 +8,9 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -252,14 +254,13 @@ public class Observabilidade09Tests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_NEW09_9c_EtiquetaService_FixaMesmoComOtelServiceName()
+    public async Task CA_NEW09_9c_EtiquetaService_SegueOtelServiceNameComPadraoUsuariosService()
     {
         await using var factory = CreateFactory(("METRICS_ENABLED", "true"), ("OTEL_SERVICE_NAME", "meu-servico"));
         var client = factory.CreateClient();
         await client.GetAsync("/.well-known/jwks.json");
         var body = await MetricsAsync(client);
-        Assert.Contains("service=\"usuarios-service\"", body);
-        Assert.DoesNotContain("meu-servico", body);
+        Assert.Contains("service=\"meu-servico\"", body);
     }
 
     [Fact(Timeout = 60000)]
@@ -280,56 +281,103 @@ public class Observabilidade09Tests
 
     // ---- traceparent nos eventos ----
 
-    private (Guid EventId, IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext Db) NewOutbox(out EventOutbox outbox)
+    // Pedido HTTP real: um filtro de inicialização de teste enfileira um evento dentro do pipeline, onde o hosting
+    // do ASP.NET Core cria o Activity do pedido (e herda o traceparent de entrada).
+    private sealed class EnqueueStartupFilter : IStartupFilter
     {
-        var authContext = new AuthContext { BypassTenantFilter = true, UserId = Guid.NewGuid() };
-        var db = _fixture.CreateDbContext(authContext);
-        outbox = new EventOutbox(db, authContext, _signingKey, _timeProvider);
-        return (Guid.Empty, db);
-    }
-
-    private async Task<string> EnqueueAndReadHeadersAsync()
-    {
-        var (_, db) = NewOutbox(out var outbox);
-        await using (db)
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
-            var id = outbox.EnqueueUserCreated(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
-            await db.SaveChangesAsync();
-            return (await db.OutboxMessages.FindAsync(id))!.Headers;
-        }
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Path != "/__test/enqueue")
+                {
+                    await nextMiddleware(context);
+                    return;
+                }
+
+                var outbox = context.RequestServices.GetRequiredService<IdentityService.Modules.M14Eventos.Interface.IEventOutbox>();
+                var db = context.RequestServices.GetRequiredService<IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext>();
+                var id = outbox.EnqueueUserCreated(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+                await db.SaveChangesAsync();
+                await context.Response.WriteAsync(id.ToString("D"));
+            });
+            next(app);
+        };
     }
 
-    [Fact(Timeout = 60000)]
-    public async Task CA_NEW09_11_ComTraceAtivo_EventoLevaTraceparent()
+    private async Task<Dictionary<string, string>> EnqueueViaHttpAsync(string? incomingTraceparent, params (string Key, string Value)[] settings)
     {
-        using var source = new ActivitySource("Teste.NEW09");
         using var listener = new ActivityListener
         {
-            ShouldListenTo = s => s.Name == "Teste.NEW09",
+            ShouldListenTo = s => s.Name == "Microsoft.AspNetCore",
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
         };
         ActivitySource.AddActivityListener(listener);
 
-        using var activity = source.StartActivity("pedido");
-        Assert.NotNull(activity);
-        var headersJson = await EnqueueAndReadHeadersAsync();
+        await using var factory = CreateFactory(settings).WithWebHostBuilder(b =>
+            b.ConfigureTestServices(services => services.AddTransient<IStartupFilter, EnqueueStartupFilter>()));
+        var request = new HttpRequestMessage(HttpMethod.Get, "/__test/enqueue");
+        if (incomingTraceparent is not null)
+        {
+            request.Headers.Add("traceparent", incomingTraceparent);
+        }
 
-        var headers = JsonSerializer.Deserialize<Dictionary<string, string>>(headersJson)!;
+        var response = await factory.CreateClient().SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var id = Guid.Parse(await response.Content.ReadAsStringAsync());
+
+        await using var db = _fixture.CreateDbContext(new AuthContext { BypassTenantFilter = true });
+        return JsonSerializer.Deserialize<Dictionary<string, string>>((await db.OutboxMessages.FindAsync(id))!.Headers)!;
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task CA_NEW09_11_ComOtlpETraceAtivo_EventoLevaTraceparentDoPedido()
+    {
+        const string incoming = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        var headers = await EnqueueViaHttpAsync(incoming, ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"));
+
         Assert.Matches(Traceparent, headers["traceparent"]);
-        Assert.Equal(activity.TraceId.ToString(), headers["traceparent"].Split('-')[1]);
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", headers["traceparent"].Split('-')[1]); // trace-id do pedido
         Assert.True(headers.ContainsKey("context_jws"));
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_NEW09_12_SemTrace_EventoSaiSemTraceparentEComOsDemaisHeaders()
+    public async Task CA_NEW09_12_SemOtlp_PedidoHttpRealComTraceparent_EventoSaiSemTraceparent()
     {
-        Activity.Current = null;
-        var headers = JsonSerializer.Deserialize<Dictionary<string, string>>(await EnqueueAndReadHeadersAsync())!;
-
+        // O hosting cria o Activity do pedido e herda o traceparent de entrada, mas sem OTLP nada muda no evento.
+        var headers = await EnqueueViaHttpAsync("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
         Assert.False(headers.ContainsKey("traceparent"));
         foreach (var key in new[] { "event_id", "initiator_user_id", "acting_scope", "correlation_id", "context_jws" })
         {
             Assert.True(headers.ContainsKey(key), key);
+        }
+
+        // Também sem traceparent de entrada.
+        Assert.False((await EnqueueViaHttpAsync(null)).ContainsKey("traceparent"));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task CA_NEW09_12b_OutboxDireto_ComActivityMasSemOtlp_NaoGravaTraceparent()
+    {
+        using var source = new ActivitySource("Teste.NEW09.Direto");
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "Teste.NEW09.Direto",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var activity = source.StartActivity("pedido");
+        Assert.NotNull(activity);
+
+        var authContext = new AuthContext { BypassTenantFilter = true, UserId = Guid.NewGuid() };
+        foreach (var (otlp, expectHeader) in new[] { (false, false), (true, true) })
+        {
+            await using var db = _fixture.CreateDbContext(authContext);
+            var outbox = new EventOutbox(db, authContext, _signingKey, _timeProvider, new TelemetryState(otlp));
+            var id = outbox.EnqueueUserCreated(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync();
+            var headers = JsonSerializer.Deserialize<Dictionary<string, string>>((await db.OutboxMessages.FindAsync(id))!.Headers)!;
+            Assert.Equal(expectHeader, headers.ContainsKey("traceparent"));
         }
     }
 
@@ -460,15 +508,9 @@ public class Observabilidade09Tests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/.well-known/jwks.json")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/metrics")).StatusCode);
 
-        using var source = new ActivitySource("Teste.NEW09.Falha");
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Teste.NEW09.Falha",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
-        };
-        ActivitySource.AddActivityListener(listener);
-        using var activity = source.StartActivity("pedido");
-        var headers = JsonSerializer.Deserialize<Dictionary<string, string>>(await EnqueueAndReadHeadersAsync())!;
+        var headers = await EnqueueViaHttpAsync(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            ("METRICS_ENABLED", "true"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"));
         Assert.Matches(Traceparent, headers["traceparent"]);
     }
 }

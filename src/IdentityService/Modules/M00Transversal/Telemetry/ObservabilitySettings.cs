@@ -43,8 +43,12 @@ public static class ObservabilitySettings
         };
     }
 
-    /// <summary>Valor fixo da etiqueta <c>service</c> das métricas HTTP e do campo service dos logs JSON.</summary>
-    public static string ServiceLabel(IConfiguration configuration) => DefaultServiceLabel;
+    /// <summary>Etiqueta <c>service</c> das métricas HTTP e campo service dos logs JSON: OTEL_SERVICE_NAME (a infraestrutura injeta usuarios-service) ou, sem ele, usuarios-service.</summary>
+    public static string ServiceLabel(IConfiguration configuration)
+    {
+        var name = configuration["OTEL_SERVICE_NAME"];
+        return string.IsNullOrWhiteSpace(name) ? DefaultServiceLabel : name.Trim();
+    }
 
     /// <summary>service.name do OTel: OTEL_SERVICE_NAME quando definido; senão identity-service.</summary>
     public static string OtelServiceName(IConfiguration configuration)

@@ -57,8 +57,11 @@ public static class IdentityTelemetry
 
     public static IServiceCollection AddIdentityTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
+        var otlpActive = !string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+        services.AddSingleton(new TelemetryState(otlpActive));
+
         // RN-NEW07.3: sem endpoint OTLP não há SDK, exportador nem threads de exportação.
-        if (string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        if (!otlpActive)
         {
             return services;
         }

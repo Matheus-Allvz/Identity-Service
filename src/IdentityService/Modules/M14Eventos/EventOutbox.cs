@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
@@ -28,13 +29,16 @@ public class EventOutbox : IEventOutbox
     private readonly IAuthContext _authContext;
     private readonly ISigningKey _signingKey;
     private readonly TimeProvider _timeProvider;
+    private readonly TelemetryState? _telemetryState;
 
     public EventOutbox(
         IdentityDbContext dbContext,
         IAuthContext authContext,
         ISigningKey signingKey,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        TelemetryState? telemetryState = null)
     {
+        _telemetryState = telemetryState;
         _dbContext = dbContext;
         _authContext = authContext;
         _signingKey = signingKey;
@@ -310,8 +314,14 @@ public class EventOutbox : IEventOutbox
         );
     }
 
-    private static string? CurrentTraceparent()
+    private string? CurrentTraceparent()
     {
+        // ADR-14: só com a exportação OTLP ativa (o hosting cria Activity por pedido mesmo sem OpenTelemetry).
+        if (_telemetryState is not { OtlpActive: true })
+        {
+            return null;
+        }
+
         try
         {
             var activity = System.Diagnostics.Activity.Current;
