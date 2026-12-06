@@ -5,6 +5,8 @@ namespace IdentityService.Modules.M00Transversal.Auth;
 
 public class SigningKeyProvider : ISigningKey
 {
+    public const int MinimumKeySizeBits = 2048;
+
     private readonly RSA _rsa;
     private readonly RsaSecurityKey _signingKey;
     private readonly string _modulus;
@@ -24,7 +26,22 @@ public class SigningKeyProvider : ISigningKey
         {
             pem = pem.Replace("\\r\\n", "\n").Replace("\\n", "\n");
             _rsa = RSA.Create();
-            _rsa.ImportFromPem(pem);
+            try
+            {
+                _rsa.ImportFromPem(pem);
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+            {
+                // Mensagem fixa: nunca ecoa o conteúdo da chave.
+                throw new InvalidOperationException(
+                    "JWT_RSA_PRIVATE_KEY_PEM inválida: não é uma chave privada RSA em PEM legível.");
+            }
+
+            if (_rsa.KeySize < MinimumKeySizeBits && !(environment.IsDevelopment() || environment.IsEnvironment("Testing")))
+            {
+                throw new InvalidOperationException(
+                    $"JWT_RSA_PRIVATE_KEY_PEM inválida: a chave RSA tem {_rsa.KeySize} bits; o mínimo é {MinimumKeySizeBits}.");
+            }
         }
         else
         {

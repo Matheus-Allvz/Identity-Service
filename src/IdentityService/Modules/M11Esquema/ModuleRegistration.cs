@@ -12,7 +12,7 @@ public static class ModuleRegistration
         services.AddDbContext<IdentityDbContext>((sp, options) =>
         {
             var isolation = sp.GetRequiredService<ITenantIsolation>();
-            var connStr = EnvironmentConfigResolver.ResolvePostgresConnectionString(configuration);
+            var connStr = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(configuration);
             options.UseNpgsql(connStr)
                 .UseSnakeCaseNamingConvention()
                 .AddInterceptors(isolation.CreateInterceptors(sp));
