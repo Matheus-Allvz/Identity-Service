@@ -67,10 +67,10 @@ public static class IdentityTelemetry
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 
         // Endpoint, protocolo e amostragem seguem as variáveis OTEL_* padrão, lidas pelo próprio SDK
-        // (OTEL_TRACES_SAMPLER, OTEL_TRACES_SAMPLER_ARG...). O nome do serviço é fixo: AddService
-        // prevalece sobre OTEL_SERVICE_NAME.
+        // (OTEL_TRACES_SAMPLER, OTEL_TRACES_SAMPLER_ARG...). O nome do serviço é OTEL_SERVICE_NAME
+        // quando definido; o padrão continua identity-service.
         services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService("identity-service", serviceVersion: version))
+            .ConfigureResource(resource => resource.AddService(ObservabilitySettings.OtelServiceName(configuration), serviceVersion: version))
             .WithMetrics(metrics => metrics
                 .AddMeter(MeterName)
                 .AddAspNetCoreInstrumentation()

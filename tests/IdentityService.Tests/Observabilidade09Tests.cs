@@ -241,6 +241,28 @@ public class Observabilidade09Tests
     }
 
     [Fact(Timeout = 60000)]
+    public async Task CA_NEW09_9b_ServiceNameOtel_RespeitaOtelServiceName()
+    {
+        await using var factory = CreateFactory(
+            ("OTEL_SERVICE_NAME", "meu-servico"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"));
+        _ = factory.CreateClient();
+
+        var provider = factory.Services.GetRequiredService<TracerProvider>();
+        Assert.Equal("meu-servico", provider.GetResource().Attributes.Single(a => a.Key == "service.name").Value);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task CA_NEW09_9c_EtiquetaService_FixaMesmoComOtelServiceName()
+    {
+        await using var factory = CreateFactory(("METRICS_ENABLED", "true"), ("OTEL_SERVICE_NAME", "meu-servico"));
+        var client = factory.CreateClient();
+        await client.GetAsync("/.well-known/jwks.json");
+        var body = await MetricsAsync(client);
+        Assert.Contains("service=\"usuarios-service\"", body);
+        Assert.DoesNotContain("meu-servico", body);
+    }
+
+    [Fact(Timeout = 60000)]
     public async Task CA_NEW09_10_Deriva_MetricsMapeadaMasForaDoOpenApi()
     {
         await using var factory = CreateFactory(("METRICS_ENABLED", "true"));
@@ -369,6 +391,15 @@ public class Observabilidade09Tests
             }
 
             parsed.Add(root);
+        }
+
+        foreach (var p in parsed)
+        {
+            var level = p.GetProperty("level").GetString();
+            Assert.Equal(level!.ToUpperInvariant(), level);
+            Assert.Contains(level, new[] { "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRITICAL" });
+            Assert.True(DateTimeOffset.TryParse(p.GetProperty("timestamp").GetString(), out _));
+            Assert.Equal("usuarios-service", p.GetProperty("service").GetString());
         }
 
         Assert.Contains(parsed, p => p.TryGetProperty("correlationId", out var c) && c.GetString() == correlationId);

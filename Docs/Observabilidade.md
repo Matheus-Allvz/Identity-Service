@@ -97,7 +97,7 @@ Três recursos, **cada um com o seu interruptor, desligados por padrão**. Sem n
 | `METRICS_ENABLED` | `true` / `false` (ausente = `false`) | Cria a rota `GET /metrics` (formato de texto do Prometheus). Outro valor impede a subida |
 | `LOG_FORMAT` | `text` / `json` (ausente = `text`) | `json`: uma linha JSON por registro no stdout. Outro valor impede a subida |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | URL do coletor | Além da exportação já existente, liga os IDs de trace no formato do X-Ray e o `traceparent` nos eventos |
-| `OTEL_SERVICE_NAME` | texto (padrão `usuarios-service`) | Só o valor da etiqueta `service` das métricas HTTP. O `service.name` do OTel continua `identity-service` |
+| `OTEL_SERVICE_NAME` | texto (padrão `identity-service`) | `service.name` do OTel. A etiqueta `service` das métricas HTTP e o campo `service` dos logs JSON são fixos: `usuarios-service` |
 
 ### 5.1 `GET /metrics` (EP-18)
 
@@ -107,7 +107,7 @@ Três recursos, **cada um com o seu interruptor, desligados por padrão**. Sem n
 
 | Série | Tipo | Etiquetas |
 |---|---|---|
-| `http_requests_total` | contador | `service`, `method`, `path`, `status_code` |
+| `http_requests_total` | contador | `service` (fixo `usuarios-service`), `method`, `path`, `status_code` |
 | `http_request_duration_seconds` | histograma | `service`, `method`, `path` |
 
 - `path` é o **template da rota** (`/api/v1/tenants/{tenant_id}/members`), nunca o caminho real; pedido sem rota casada vira `unmatched`. Nenhuma etiqueta leva usuário, tenant, token, e-mail ou `correlation_id`.
@@ -121,8 +121,8 @@ Com trace ativo (exportação OTLP configurada), o evento gravado na Outbox leva
 
 ### 5.3 Logs JSON
 
-Com `LOG_FORMAT=json`, cada linha é um objeto com `timestamp`, `level`, `service`, `category`, `message`, `correlationId` (o mesmo valor do `X-Correlation-Id` do pedido; omitido fora de pedido) e `exception` (tipo e mensagem). Não saem corpo de pedido ou resposta, senha, token nem e-mail. Os nomes dos campos aguardam a confirmação da infraestrutura (Q-181).
+Com `LOG_FORMAT=json`, cada linha é um objeto com `timestamp` (ISO 8601 com fuso), `level` (maiúsculas: `INFO`, `WARN`, `ERROR`), `service` (`usuarios-service`), `category`, `message`, `correlationId` (o mesmo valor do `X-Correlation-Id` do pedido; omitido fora de pedido) e `exception` (tipo e mensagem). Não saem corpo de pedido ou resposta, senha, token nem e-mail. Campos confirmados pelo guia da infraestrutura.
 
 ### 5.4 IDs de trace no formato X-Ray
 
-Com a exportação OTLP ativa, os IDs de trace novos começam com o carimbo de tempo em segundos (`OpenTelemetry.Extensions.AWS`). O propagador `X-Amzn-Trace-Id` **não** é ligado até a Q-181 ser respondida; o contexto W3C continua sendo respeitado.
+Com a exportação OTLP ativa, os IDs de trace novos começam com o carimbo de tempo em segundos (`OpenTelemetry.Extensions.AWS`). Gerador X-Ray com propagação W3C; o propagador `X-Amzn-Trace-Id` **não** é usado.

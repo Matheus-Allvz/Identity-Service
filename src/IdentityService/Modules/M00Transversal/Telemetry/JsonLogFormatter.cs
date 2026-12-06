@@ -20,6 +20,17 @@ public sealed class JsonLogFormatter : ConsoleFormatter
         _service = ObservabilitySettings.ServiceLabel(configuration);
     }
 
+    private static string LevelName(LogLevel level) => level switch
+    {
+        LogLevel.Trace => "TRACE",
+        LogLevel.Debug => "DEBUG",
+        LogLevel.Information => "INFO",
+        LogLevel.Warning => "WARN",
+        LogLevel.Error => "ERROR",
+        LogLevel.Critical => "CRITICAL",
+        _ => "INFO"
+    };
+
     public override void Write<TState>(in LogEntry<TState> logEntry, IExternalScopeProvider? scopeProvider, TextWriter textWriter)
     {
         var message = logEntry.Formatter?.Invoke(logEntry.State, logEntry.Exception);
@@ -48,7 +59,7 @@ public sealed class JsonLogFormatter : ConsoleFormatter
         {
             writer.WriteStartObject();
             writer.WriteString("timestamp", DateTimeOffset.UtcNow.ToString("O"));
-            writer.WriteString("level", logEntry.LogLevel.ToString());
+            writer.WriteString("level", LevelName(logEntry.LogLevel));
             writer.WriteString("service", _service);
             writer.WriteString("category", logEntry.Category);
             writer.WriteString("message", message);
