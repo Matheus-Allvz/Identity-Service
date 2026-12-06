@@ -589,3 +589,5 @@ Resumo: 1 pendente
 ## 6. Encerramento
 
 Ambiente derrubado ao final com `docker compose … down -v` (serviço e infraestrutura) e remoção das instâncias extras. Os volumes `identity_*` não existiam antes do teste.
+
+> **Nota:** A-07 e A-08 registrados no 90-registo §13.
