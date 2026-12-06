@@ -29,16 +29,44 @@ public static class ModuleRegistration
         services.AddScoped<IDenylist, DenylistService>();
 
         services.AddIdentityTelemetry(configuration);
+        services.AddObservability(configuration);
 
         return services;
     }
 
     public static IApplicationBuilder UseM00Transversal(this IApplicationBuilder app)
     {
+        // NEW-09: antes do tratador de erros, para contar o status final; só com METRICS_ENABLED=true.
+        if (ObservabilitySettings.IsMetricsEnabled(app.ApplicationServices.GetRequiredService<IConfiguration>()))
+        {
+            app.UseMiddleware<HttpMetricsMiddleware>();
+        }
+
         app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
         app.UseMiddleware<CorrelationAndIpMiddleware>();
         app.UseMiddleware<TransportValidationMiddleware>();
         app.UseMiddleware<AuthContextMiddleware>();
+        return app;
+    }
+
+    /// <summary>EP-18 (NEW-09): GET /metrics, anônimo e interno; a rota só existe com METRICS_ENABLED=true e fica fora do OpenAPI.</summary>
+    public static IEndpointRouteBuilder MapM00Metrics(this IEndpointRouteBuilder app)
+    {
+        var configuration = app.ServiceProvider.GetRequiredService<IConfiguration>();
+        if (!ObservabilitySettings.IsMetricsEnabled(configuration))
+        {
+            return app;
+        }
+
+        ObservabilityRegistration.StartMeterAdapter();
+        app.MapGet("/metrics", async (HttpContext context) =>
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = "text/plain; version=0.0.4; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-store";
+            await Prometheus.Metrics.DefaultRegistry.CollectAndExportAsTextAsync(context.Response.Body, context.RequestAborted);
+        }).ExcludeFromDescription();
+
         return app;
     }
 }

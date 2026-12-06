@@ -1,6 +1,7 @@
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using Npgsql;
+using OpenTelemetry.Extensions.AWS.Trace;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -76,6 +77,9 @@ public static class IdentityTelemetry
                 .AddRuntimeInstrumentation()
                 .AddOtlpExporter())
             .WithTracing(tracing => tracing
+                // NEW-09: IDs de trace no formato do X-Ray (carimbo de tempo nos 8 primeiros hex). Sem o
+                // propagador X-Ray até a Q-181 ser respondida (ADR-14).
+                .AddXRayTraceId()
                 .AddAspNetCoreInstrumentation(options =>
                     options.Filter = context => !context.Request.Path.StartsWithSegments("/health"))
                 .AddNpgsql()

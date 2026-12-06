@@ -87,3 +87,42 @@ sum(rate(identity_jwks_requests_total[5m]))
 - Não há spans para Redis nem para a publicação no Kafka; as métricas de denylist e de outbox cobrem esses caminhos.
 - Os logs não são exportados por OTLP. Correlacione-os com os traces pelo `correlation_id`.
 - A fila pendente da outbox não é exposta como gauge; acompanhe `identity.outbox.published` e `identity.outbox.failures`.
+
+## 5. Padrão da infraestrutura (NEW-09)
+
+Três recursos, **cada um com o seu interruptor, desligados por padrão**. Sem nenhuma das variáveis abaixo (e sem `OTEL_EXPORTER_OTLP_ENDPOINT`) o comportamento é o de antes: não existe `/metrics`, os logs ficam em texto, os eventos não ganham `traceparent` e os IDs de trace não mudam. Decisões técnicas: ADR-14. Contrato: `Docs/Especificacao-Melhorias-Pos-MVP.md` §6B.
+
+| Variável | Valores | Efeito |
+|---|---|---|
+| `METRICS_ENABLED` | `true` / `false` (ausente = `false`) | Cria a rota `GET /metrics` (formato de texto do Prometheus). Outro valor impede a subida |
+| `LOG_FORMAT` | `text` / `json` (ausente = `text`) | `json`: uma linha JSON por registro no stdout. Outro valor impede a subida |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | URL do coletor | Além da exportação já existente, liga os IDs de trace no formato do X-Ray e o `traceparent` nos eventos |
+| `OTEL_SERVICE_NAME` | texto (padrão `usuarios-service`) | Só o valor da etiqueta `service` das métricas HTTP. O `service.name` do OTel continua `identity-service` |
+
+### 5.1 `GET /metrics` (EP-18)
+
+- Rota **anônima e interna**: não passa pelo gateway público nem pelo ALB (a confirmação de rede é da infraestrutura, Q-182). Fica **fora do OpenAPI** e do teste de deriva.
+- Resposta `200`, `Content-Type: text/plain; version=0.0.4; charset=utf-8`, `Cache-Control: no-store`. Atrás do interruptor desligado a rota não existe (`404`).
+- Porta: a do serviço (`8080` no contêiner). O `PORT=8101` do guia da infraestrutura não muda a porta (Q-180); o mapeamento é do deploy.
+
+| Série | Tipo | Etiquetas |
+|---|---|---|
+| `http_requests_total` | contador | `service`, `method`, `path`, `status_code` |
+| `http_request_duration_seconds` | histograma | `service`, `method`, `path` |
+
+- `path` é o **template da rota** (`/api/v1/tenants/{tenant_id}/members`), nunca o caminho real; pedido sem rota casada vira `unmatched`. Nenhuma etiqueta leva usuário, tenant, token, e-mail ou `correlation_id`.
+- `/metrics` e `/health/*` não são contados nem geram traces.
+- As métricas `identity.*` da §2 aparecem na mesma rota como `identity_*` (só o meter `IdentityService`; sem métricas padrão de processo).
+- Biblioteca: `prometheus-net.AspNetCore` (independe do SDK do OpenTelemetry).
+
+### 5.2 `traceparent` nos eventos Kafka (D-30)
+
+Com trace ativo (exportação OTLP configurada), o evento gravado na Outbox leva o header Kafka `traceparent` (W3C: `00-<32 hex>-<16 hex>-<2 hex>`), capturado na mesma transação do fato gerador; o `trace-id` é o do pedido que originou o evento. Sem trace ativo o header fica **ausente**. É o único header novo; os demais e o `context_jws` não mudam. Mensagens `PENDING` anteriores ao deploy saem sem o header.
+
+### 5.3 Logs JSON
+
+Com `LOG_FORMAT=json`, cada linha é um objeto com `timestamp`, `level`, `service`, `category`, `message`, `correlationId` (o mesmo valor do `X-Correlation-Id` do pedido; omitido fora de pedido) e `exception` (tipo e mensagem). Não saem corpo de pedido ou resposta, senha, token nem e-mail. Os nomes dos campos aguardam a confirmação da infraestrutura (Q-181).
+
+### 5.4 IDs de trace no formato X-Ray
+
+Com a exportação OTLP ativa, os IDs de trace novos começam com o carimbo de tempo em segundos (`OpenTelemetry.Extensions.AWS`). O propagador `X-Amzn-Trace-Id` **não** é ligado até a Q-181 ser respondida; o contexto W3C continua sendo respeitado.

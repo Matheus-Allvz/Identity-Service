@@ -103,6 +103,7 @@ app.MapM10EstadoUsuario();
 app.MapM12EstadoTenant();
 app.MapM15Docs(app.Configuration);
 app.MapM16ContasServico();
+app.MapM00Metrics();
 
 // Probes de Saúde
 app.MapGet("/health", () => Results.Ok(new { status = "UP" }));

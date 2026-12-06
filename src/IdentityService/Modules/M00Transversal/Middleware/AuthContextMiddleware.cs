@@ -186,6 +186,7 @@ public partial class AuthContextMiddleware
                path.Equals("/api/v1/auth/token", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/.well-known/jwks.json", StringComparison.OrdinalIgnoreCase) ||
+               path.Equals("/metrics", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/openapi.json", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/swagger", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
