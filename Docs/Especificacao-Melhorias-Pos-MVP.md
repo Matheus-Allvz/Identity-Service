@@ -2,7 +2,7 @@
 
 > **Estado:** Aprovado para construção · **Data:** 2026-11-16
 > **Origem:** [Guia-Onboarding-e-Matriz-Melhorias.md](Guia-Onboarding-e-Matriz-Melhorias.md) (Parte 1) e [Relatorio-Analise-e-Melhorias-Identity.md](Relatorio-Analise-e-Melhorias-Identity.md)
-> **Relação com a spec v2:** a especificação congelada em `Etapa2/spec-v2/` (Gate 4, `spec.sha256`) **não é alterada**. Este documento é a adenda viva que estende os contratos `40` e os dados `30` para as melhorias abaixo (seis construídas e a NEW-08, com requisitos aprovados e construção pendente); a rastreabilidade para o registo está em `Etapa2/spec-v2/90-registo.md` §12.
+> **Relação com a spec v2:** a especificação congelada em `Etapa2/spec-v2/` (Gate 4, `spec.sha256`) **não é alterada**. Este documento é a adenda viva que estende os contratos `40` e os dados `30` para as melhorias abaixo (seis construídas, a NEW-08 construída na branch e a NEW-09 com requisitos propostos e construção pendente); a rastreabilidade para o registo está em `Etapa2/spec-v2/90-registo.md` §12.
 
 Ordem de construção: **da menor para a maior complexidade**. Cada melhoria é uma unidade de trabalho (UT) com um PR próprio e só é aceite depois dos três gates do §8.
 
@@ -15,6 +15,7 @@ Ordem de construção: **da menor para a maior complexidade**. Cada melhoria é 
 | 5 | NEW-06 | Client Credentials (M2M) | Média | 1–2 d | EP-12, ENT-11 | **Sim** |
 | 6 | NEW-07 | Métricas e tracing OpenTelemetry | Média | 1–2 d | Nenhum contrato HTTP | Não |
 | 7 | NEW-08 | Cadastro de usuário (`user_account`) — **construída na branch `feat/ma/cadastro-usuario` (PR #29)** | Média | 1–2 d | EP-15, EP-16, EP-17, EV-05 | **Sim** (`AddUserProvisioning`) |
+| 8 | NEW-09 | Observabilidade no padrão da infraestrutura (`/metrics`, X-Ray, `traceparent`, logs JSON) — **requisitos propostos** | Média | 1 d | EP-18 (`GET /metrics`), header `traceparent` nos eventos | Não |
 
 Fora de âmbito (postergado para depois do MVP, sem alteração): EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico).
 
@@ -321,7 +322,7 @@ Claims do token de serviço: as mesmas de um token `SINGLE` (`iss`, `aud`, `jti`
 - **Instrumentação:** `System.Diagnostics.Metrics.Meter` com o nome `IdentityService`, num único ponto (`M00Transversal/Telemetry`). Não há `ActivitySource` próprio: os traces vêm da instrumentação do ASP.NET Core e do Npgsql.
 - **Exportação:** OTLP (gRPC) para um OpenTelemetry Collector, ativada **apenas** quando `OTEL_EXPORTER_OTLP_ENDPOINT` está definida. Sem a variável não há exportador nem custo (caso dos testes e do desenvolvimento local).
 - **Sinais:** métricas e traces. Os logs continuam em stdout (recolhidos pela plataforma).
-- **Recurso:** `service.name = identity-service` (fixo no código; `OTEL_SERVICE_NAME` não o altera) e `service.version`. Atributos adicionais, como `deployment.environment`, entram por `OTEL_RESOURCE_ATTRIBUTES`.
+- **Recurso:** `service.name` = `OTEL_SERVICE_NAME` quando definido; senão, `identity-service`. Mais `service.version`. (Alterado em 2026-12-06 pela NEW-09, ADR-14: antes era fixo em `identity-service`. Na AWS, a infraestrutura injeta `usuarios-service`.) Atributos adicionais, como `deployment.environment`, entram por `OTEL_RESOURCE_ATTRIBUTES`.
 - **Amostragem de traces:** definida só por variáveis de ambiente (`OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`). O código não fixa valor por omissão; o `docker-compose.yml` define `parentbased_traceidratio` com razão `0.1`.
 
 ### 6.2 Catálogo de métricas
@@ -470,6 +471,131 @@ Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `A
 
 ---
 
+## 6B. NEW-09 — Observabilidade no padrão da infraestrutura (`/metrics`, X-Ray, `traceparent`, logs JSON)
+
+> **Estado: requisitos propostos (2026-12-06); decisões técnicas no ADR-14 (§6B.5); construção pendente.** Origem: a infraestrutura pediu que o Identity siga o `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit de infraestrutura do ecossistema. Este texto usa o que o pedido repassou do guia; o que só o guia define está marcado `[PRECISA CLAREZA]`. Desvio registrado: o `traceparent` nos eventos Kafka contraria a frase "Nenhum outro header" de `40` §6 (D-30, `90` §3, decisão da pessoa de 2026-12-06).
+
+**Problema.** A observabilidade atual (NEW-07) só exporta por OTLP quando `OTEL_EXPORTER_OTLP_ENDPOINT` existe; não há rota que o Prometheus da infraestrutura possa raspar, os IDs de trace não seguem o formato do X-Ray da AWS, os eventos Kafka não carregam o contexto de trace e os logs saem em texto. Sem isso o serviço fica fora dos painéis e dos traces ponta a ponta do ecossistema. Efeito esperado `[PREMISSA]`, sem medição: o serviço aparece nos painéis do Prometheus e os traces cruzam o Kafka.
+
+**Objetivo.** Expor `GET /metrics` em formato Prometheus, gerar IDs de trace compatíveis com o X-Ray, propagar o `traceparent` W3C nos eventos Kafka e emitir logs em JSON com `correlationId`, **tudo por interruptores desligados por padrão**, de modo que sem configuração nada muda (RN-NEW07.3 preservada).
+
+### 6B.1 Contrato
+
+**Rota de métricas (EP-18 proposto, dono: M-00 Transversal, tema Telemetria).**
+
+| Campo | Valor |
+|---|---|
+| Método e path | `GET /metrics` |
+| Porta | A mesma porta do app (o guia raspa `http://<serviço>:<porta do serviço>/metrics`): `8101` na AWS, via `PORT`, **depois da correção de porta da prontidão para a AWS (C-023)**. A imagem `aspnet` define `ASPNETCORE_HTTP_PORTS=8080`, que hoje faz o `PORT` ser ignorado (ADR-14) |
+| Autenticação | Nenhuma (rota anônima, para o raspador). O guia faz o scrape pelo sidecar ADOT Collector, na rede do compose, a cada 60 s, publicando em `PortalB2B/<env>`. Fica **fora** do ALB e do gateway, que só encaminham os prefixos `/api/v1/...` e o JWKS; a infraestrutura só confirma (Q-182) |
+| Interruptor | `METRICS_ENABLED`: ausente, vazio ou `false` → a rota **não existe** (`404`, igual a qualquer rota desconhecida); `true` → ativa. Valor presente e que não seja `true`/`false` → a aplicação não sobe. Desligado por padrão (RN-NEW09.2); **na AWS, a infraestrutura define `METRICS_ENABLED=true` no bloco do `usuarios-service`** (pedido à parte) |
+| Sucesso | `200`, `Content-Type: text/plain; version=0.0.4; charset=utf-8` (formato de texto do Prometheus), `Cache-Control: no-store` |
+
+Métricas do guia (nomes e etiquetas fixos):
+
+| Métrica | Tipo | Etiquetas |
+|---|---|---|
+| `http_requests_total` | contador | `service`, `method`, `path`, `status_code` |
+| `http_request_duration_seconds` | histograma | `service`, `method`, `path` |
+
+- `service` = `usuarios-service`, o nome do serviço no ecossistema, como no exemplo do guia (`SERVICE_NAME`). Vem de `OTEL_SERVICE_NAME`, que a infraestrutura injeta, com `usuarios-service` como padrão. O `service.name` do OTel passa a respeitar `OTEL_SERVICE_NAME` quando definido (padrão `identity-service`; ver §6.1 da NEW-07 e ADR-14): na AWS, os dois coincidem em `usuarios-service`.
+- `path` = o **template da rota** (por exemplo `/api/v1/tenants/{tenant_id}/members`), nunca o caminho real. Pedido sem rota casada usa o valor fixo `unmatched`.
+- `method` em maiúsculas; `status_code` em texto numérico (`200`, `401`).
+- `/metrics` é rota de infraestrutura e não é contada nessas métricas.
+- As métricas `identity.*` da NEW-07 aparecem na mesma rota (`identity_*` no Prometheus) `[PREMISSA]`: não se acrescenta etiqueta nova a elas.
+
+**Header de evento `traceparent` (extensão de `40` §6, EV-01 a EV-05).**
+
+| Campo | Valor |
+|---|---|
+| Header Kafka | `traceparent`, texto UTF-8, formato W3C Trace Context: `00-<32 hex>-<16 hex>-<2 hex>` |
+| Origem | O trace ativo no momento em que o evento é gravado na Outbox, na mesma transação do fato gerador |
+| Ausência | Sem trace ativo, o header fica **ausente** (nunca `""`), como manda a PRS-56 para os demais. O guia aceita: o exemplo dele injeta o contexto, que só existe com trace ativo. Na AWS, o OTLP está sempre configurado, então o header sai |
+| Persistência | Entra em `outbox_message.headers` junto com os demais (ENT-10); nenhuma coluna nova |
+| Eventos já gravados | Mensagens `PENDING` anteriores ao deploy saem sem o header |
+
+**Logs JSON.** Interruptor `LOG_FORMAT`: ausente ou `text` → como hoje; `json` → uma linha JSON por registro no stdout. Campos do guia:
+- `timestamp`: ISO 8601 com fuso, por exemplo `2026-11-30T14:00:00.000000+00:00`;
+- `level`: em **maiúsculas**, `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` ou `CRITICAL`;
+- `service`: o mesmo valor da etiqueta de métrica;
+- `correlationId`: o mesmo valor do `X-Correlation-Id` do pedido; fora de um pedido, o campo é omitido;
+- `message`.
+
+Além desses, entram `category` e, quando houver, `exception` (tipo e mensagem). Valor diferente de `text`/`json` → a aplicação não sobe.
+
+**IDs de trace no formato X-Ray.** Quando a exportação OTLP estiver ativa, os IDs de trace novos seguem o formato do X-Ray (`AwsXRayIdGenerator`: os 32 hex começam com o carimbo de tempo em segundos). A propagação é só W3C Trace Context (`traceparent`). O guia **não exige** o propagador X-Ray (`X-Amzn-Trace-Id`). Sem OTLP, nada muda.
+
+### 6B.2 Regras
+
+- **RN-NEW09.1** Sem nenhuma das variáveis novas (`METRICS_ENABLED`, `LOG_FORMAT`) e sem `OTEL_EXPORTER_OTLP_ENDPOINT`, o comportamento e as respostas são idênticos aos atuais: não existe `/metrics`, os logs continuam em texto, os eventos não ganham `traceparent` e os IDs de trace não mudam. Estende a RN-NEW07.3.
+- **RN-NEW09.2** Cada recurso tem o seu interruptor e funciona sozinho: `/metrics` por `METRICS_ENABLED`; logs JSON por `LOG_FORMAT`; IDs X-Ray e `traceparent` acompanham a exportação OTLP já existente (sem trace ativo, não há `traceparent`).
+- **RN-NEW09.3** Cardinalidade: nenhuma etiqueta leva identificador de usuário, de tenant, de token, `jti`, e-mail ou `correlation_id`. `path` é só o template da rota; o conjunto de valores das etiquetas é limitado pelas rotas mapeadas mais `unmatched`.
+- **RN-NEW09.4** Privacidade: nem a rota `/metrics`, nem os logs JSON, nem o `traceparent` carregam dado pessoal (e-mail, nome, CPF/CNPJ), senha, token, `jti` ou chave. Os logs em JSON seguem a mesma regra do texto: nunca corpo de pedido ou de resposta (a senha temporária da NEW-08 não pode aparecer).
+- **RN-NEW09.5** Telemetria nunca altera o resultado de um pedido (RN-NEW07.1): falha ao montar métrica, log ou header não vira erro HTTP nem impede a gravação do evento.
+- **RN-NEW09.6** Valor inválido em `METRICS_ENABLED` ou `LOG_FORMAT` impede a aplicação de subir (falha rápida), em vez de assumir outro comportamento em silêncio.
+- **RN-NEW09.7** A rota `/metrics` não entra no OpenAPI e é excluída do teste de deriva `CA_QW04_2`, como `GET /openapi.json` e `GET /swagger`. Justificativa: é rota de infraestrutura para o raspador, não parte do contrato de negócio dos consumidores; documentá-la no OpenAPI a anunciaria a quem não deve usá-la. O contrato dela fica neste documento e em `Docs/Observabilidade.md`.
+- **RN-NEW09.8** `traceparent` é o único header novo nos eventos (D-30). Os headers atuais e o `context_jws` não mudam, e nenhum consumidor existente precisa mudar para continuar funcionando.
+- **RN-NEW09.9** `/health/*` e `/metrics` não geram traces nem contam nas métricas HTTP.
+
+### 6B.3 Critérios de aceitação
+
+| CA | Dado / Quando / Então |
+|---|---|
+| CA-NEW09.1 | Sem `METRICS_ENABLED`, `GET /metrics` → `404` e a suíte atual continua verde (RN-NEW09.1) |
+| CA-NEW09.2 | Com `METRICS_ENABLED=true`, `GET /metrics` sem token → `200`, `text/plain; version=0.0.4`, `Cache-Control: no-store` |
+| CA-NEW09.3 | Depois de um `GET /.well-known/jwks.json`, `/metrics` traz `http_requests_total{service="usuarios-service",method="GET",path="/.well-known/jwks.json",status_code="200"}` com valor ≥ 1 |
+| CA-NEW09.4 | Dois pedidos a `POST /api/v1/tenants/{tenant_id}/members` com UUIDs diferentes geram uma única série, com `path` igual ao template, sem o UUID |
+| CA-NEW09.5 | Um pedido a rota inexistente gera `path="unmatched"` e não cria série nova por caminho |
+| CA-NEW09.6 | `/metrics` traz `http_request_duration_seconds` (histograma) com as etiquetas `service`, `method` e `path` |
+| CA-NEW09.7 | Depois de login, troca de contexto e chamada a rota protegida, nenhuma linha de `/metrics` contém e-mail, `user_id`, `tenant_id`, `jti` nem pedaço de token |
+| CA-NEW09.8 | `METRICS_ENABLED=abc` → a aplicação não sobe |
+| CA-NEW09.9 | Com a exportação OTLP ativa: sem `OTEL_SERVICE_NAME`, o `service.name` do recurso OTel é `identity-service`; com `OTEL_SERVICE_NAME=usuarios-service`, é `usuarios-service`. A etiqueta `service` das métricas não depende do OTLP |
+| CA-NEW09.10 | `CA_QW04_2` continua verde com `/metrics` mapeada e o `openapi.json` sem o path `/metrics` |
+| CA-NEW09.11 | Com trace ativo, o evento gravado na Outbox leva o header `traceparent` no formato `00-<32 hex>-<16 hex>-<2 hex>`, e o `trace-id` é o do pedido que o originou |
+| CA-NEW09.12 | Sem trace ativo, o evento sai sem o header `traceparent` (ausente, não vazio) e com os demais headers iguais aos de hoje |
+| CA-NEW09.13 | Com `LOG_FORMAT=json`, cada linha do log é um JSON válido e traz `correlationId` igual ao `X-Correlation-Id` devolvido ao cliente |
+| CA-NEW09.14 | Com `LOG_FORMAT=json`, um login com senha errada não grava e-mail, senha nem token em nenhuma linha |
+| CA-NEW09.15 | Sem `LOG_FORMAT`, os logs continuam em texto (regressão) |
+| CA-NEW09.16 | Com a exportação OTLP ativa, os IDs de trace novos têm o carimbo de tempo do X-Ray nos 8 primeiros hex |
+| CA-NEW09.17 | Falha no coletor OTLP ou no formatador de métricas não altera a resposta nem impede o evento de ser gravado (RN-NEW09.5) |
+
+### 6B.4 Pendências e perguntas ao Maestro
+
+Respondidas pelo guia de observabilidade da infraestrutura (ADR-14, 2026-12-06):
+- **Porta:** a mesma do app, `8101` na AWS via `PORT`, depois da correção de porta da C-023 (Q-180, fechada).
+- **Etiqueta `service`:** `usuarios-service`. **Campos do log JSON:** `timestamp` (ISO com fuso), `level` (maiúsculas), `service`, `correlationId` e `message` (Q-181, fechada).
+- **Propagador:** o guia pede só o `AwsXRayIdGenerator` e o W3C Trace Context; o `X-Amzn-Trace-Id` não é exigido (Q-181, fechada).
+- **`traceparent`:** só com trace ativo, o que o guia aceita; não é decisão de produto.
+- **`/metrics` na AWS:** precisa de `METRICS_ENABLED=true` no bloco do `usuarios-service`, a ser pedido à infraestrutura.
+
+Ainda em aberto:
+- Pendência externa: a infraestrutura confirma que `/metrics` só é alcançável pela rede interna (o scrape é pelo sidecar ADOT; o ALB e o gateway não a encaminham) (Q-182).
+- Compatibilidade com consumidores: o header novo não quebra quem ignora headers desconhecidos; os consumidores que validam o conjunto exato de headers (a `40` §6 dizia "nenhum outro") precisam ser avisados no `Alinhamento`.
+
+### 6B.5 Decisões técnicas (ADR-14, 2026-12-06)
+
+Registradas em `.aracne/spec/adrs/adr-14-observabilidade-new09.md`. Não mudam as decisões do PO (D-30). A única regra alterada é o Recurso da NEW-07 (§6.1, `service.name`), com o CA-NEW09.9, por decisão técnica do Maestro de 2026-12-06.
+
+| Tema | Decisão |
+|---|---|
+| Biblioteca de `/metrics` | `prometheus-net` + `prometheus-net.AspNetCore` (escolha do PO em 2026-12-06). Independe do SDK do OpenTelemetry: a RN-NEW07.3 fica intacta. O adaptador de métricas .NET fica restrito ao meter `IdentityService` (as `identity.*` saem como `identity_*`); coletores padrão de processo e de event counters desligados |
+| Nomes do guia | Middleware próprio do M-00, antes do tratador global de erros: `path` = `RouteEndpoint.RoutePattern.RawText` depois de `next()`, ou `unmatched`; `method` em maiúsculas; `status_code` final; `service` = `OTEL_SERVICE_NAME`, com padrão `usuarios-service`. Não conta `/metrics` nem `/health/*`. Baldes padrão do histograma |
+| Interruptores | `METRICS_ENABLED` (`true`/`false`; ausente = `false`) e `LOG_FORMAT` (`text`/`json`; ausente = `text`); outro valor impede a subida. IDs X-Ray e `traceparent` só com OTLP ativo. Na AWS: `METRICS_ENABLED=true` pedido à infraestrutura |
+| IDs X-Ray | `OpenTelemetry.Extensions.AWS` (gerador de IDs X-Ray) dentro do bloco OTLP existente. Propagador só W3C Trace Context; o guia não exige o propagador X-Ray |
+| `service.name` do OTel | Passa a respeitar `OTEL_SERVICE_NAME` quando definido; padrão `identity-service` (decisão do Maestro de 2026-12-06; altera o Recurso da NEW-07 em §6.1 e o CA-NEW09.9) |
+| `traceparent` | Capturado no `EventOutbox`, ao montar os headers (mesma transação do fato gerador), de `Activity.Current.Id` em formato W3C e só com OTLP ativo; senão, header ausente. O worker já copia os headers e não muda; sem span de publicação nesta UT |
+| Logs JSON | `ConsoleFormatter` próprio, sem biblioteca nova: objeto plano com `timestamp` (ISO 8601 com fuso), `level` em maiúsculas (`TRACE`/`DEBUG`/`INFO`/`WARN`/`ERROR`/`CRITICAL`), `service`, `category`, `message`, `correlationId` (do escopo `correlation_id`; omitido fora de pedido) e `exception`. Não despeja os demais valores do escopo nem corpos de pedido/resposta |
+| Teste de deriva | `CA_QW04_2` exclui `GET /metrics` como já exclui `/openapi.json` e `/swagger`; `/metrics` fora do `openapi.json` |
+| `/metrics` e autenticação | Entra na lista de rotas anônimas do middleware de autenticação |
+
+**Porta (Q-180):** o `/metrics` fica na mesma porta do app, `8101` na AWS via `PORT`. Isso depende da correção da prontidão para a AWS (C-023). A imagem oficial `aspnet` define `ASPNETCORE_HTTP_PORTS=8080`, e o código só usa `PORT` quando essa variável está vazia; sem a correção, o serviço escuta na 8080. A correção é esvaziar `ASPNETCORE_HTTP_PORTS` na imagem ou dar prioridade ao `PORT`.
+
+### 6B.6 Tarefas
+
+Detalhadas no `tasks.md` da feature (cartão de tarefas), depois do desenho técnico. Resumo: interruptores e validação de configuração; `/metrics` com as duas métricas do guia; `path` por template; gerador de IDs X-Ray; `traceparent` na Outbox; logs JSON com `correlationId`; ajuste do teste de deriva; testes CA-NEW09.1 a .17; docs G2 (`Docs/Observabilidade.md`, `Alinhamento`, README, `docker-compose.yml`).
+
+---
+
 ## 7. Impacto consolidado nos contratos
 
 | ID | Método e path | Módulo | UT |
@@ -484,8 +610,12 @@ Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `A
 | EP-16 | `POST /api/v1/auth/change-password` (anônimo) | M-01 | NEW-08 |
 | EP-17 | `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` | M-05 (reemissão pelo M-01 via IF-02.3; ADR-12) | NEW-08 |
 | EV-05 | evento `usuario_cadastrado` | M-14 | NEW-08 |
+| EP-18 (proposto) | `GET /metrics` (anônimo, interno, atrás de `METRICS_ENABLED`; fora do OpenAPI) | M-00 | NEW-09 |
+| `traceparent` (proposto) | header Kafka em EV-01 a EV-05 (extensão de `40` §6; D-30) | M-14 | NEW-09 |
 
 O EP-15 e o EP-17 estão sob `/api/v1/tenants/` e o EP-16 sob `/api/v1/auth/`, ambos já encaminhados pelo Nginx. Pendência externa: a regra do ALB da AWS para `/api/v1/tenants/*` não está no repositório e deve ser confirmada.
+
+O `/metrics` (EP-18) não deve ser exposto pelo gateway nem pelo ALB: só a rede interna do raspador o alcança (pendência externa, 6B.4).
 
 Para o gateway dos consumidores: `/api/v1/auth/me` e `/api/v1/auth/token` ficam sob o prefixo `/api/v1/auth/`, já encaminhado; `/openapi.json` e `/swagger` precisam de regra própria apenas se forem expostos pelo gateway.
 
@@ -515,3 +645,4 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | NEW-06 | `feat/ma/client-credentials` | Concluída | #21 | 17 (`M16ContasServicoTests`) → total 458 |
 | NEW-07 | `feat/ma/opentelemetry` | Concluída | #22 | 4 (`TelemetryTests`) → total 462 |
 | NEW-08 | `feat/ma/cadastro-usuario` | Concluída na branch; PR aberto (pendente de merge) | #29 | 43 (`M05CadastroUsuarioTests` 29, `M01TrocaSenhaTests` 14; cobrem CA-NEW08.1 a .21) → total 520 (309 + 211); o TDD previa cerca de 36 |
+| NEW-09 | `feat/ma/observabilidade-infra` | Requisitos propostos (D-30 registrada); desenho pendente | — | 17 previstos (CA-NEW09.1 a .17) |
