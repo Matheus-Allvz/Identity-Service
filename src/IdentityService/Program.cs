@@ -73,6 +73,10 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
 {
     try
     {
+        await IdentityService.Modules.M11Esquema.SchemaMigrator.EnsureSchemaExistsAsync(
+            dbConnectionString,
+            string.IsNullOrWhiteSpace(builder.Configuration["DB_CONNECTION_STRING"]) ? builder.Configuration["DB_SCHEMA"] : null,
+            app.Logger);
         var autoMigrate = IdentityService.Modules.M11Esquema.SchemaMigrator.ResolveAutoMigrate(builder.Configuration);
         await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(dbConnectionString, autoMigrate, app.Logger);
     }

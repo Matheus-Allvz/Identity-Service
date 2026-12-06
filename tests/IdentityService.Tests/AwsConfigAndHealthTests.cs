@@ -169,7 +169,7 @@ public class AwsConfigAndHealthTests
     }
 
     [Fact]
-    public void TryGetListenPort_RespectsExplicitAspNetCoreUrlsAndHttpPorts()
+    public void TryGetListenPort_PortTemPrioridadeSobreHttpPortsDaImagem_UrlsExplicitaPrevalece()
     {
         var portOnly = BuildConfig(new Dictionary<string, string?> { ["PORT"] = "8101" });
         Assert.True(EnvironmentConfigResolver.TryGetListenPort(portOnly, out var port));
@@ -187,7 +187,13 @@ public class AwsConfigAndHealthTests
             ["PORT"] = "8101",
             ["ASPNETCORE_HTTP_PORTS"] = "8080"
         });
-        Assert.False(EnvironmentConfigResolver.TryGetListenPort(withHttpPorts, out _));
+        // C-029: a imagem aspnet traz ASPNETCORE_HTTP_PORTS=8080; PORT (AWS: 8101) tem prioridade.
+        Assert.True(EnvironmentConfigResolver.TryGetListenPort(withHttpPorts, out var imagePort));
+        Assert.Equal(8101, imagePort);
+
+        // Sem PORT, nada muda: vale a porta da imagem (8080 no compose e na VPS).
+        var imageOnly = BuildConfig(new Dictionary<string, string?> { ["ASPNETCORE_HTTP_PORTS"] = "8080" });
+        Assert.False(EnvironmentConfigResolver.TryGetListenPort(imageOnly, out _));
 
         var invalidPort = BuildConfig(new Dictionary<string, string?> { ["PORT"] = "abc" });
         Assert.False(EnvironmentConfigResolver.TryGetListenPort(invalidPort, out _));
