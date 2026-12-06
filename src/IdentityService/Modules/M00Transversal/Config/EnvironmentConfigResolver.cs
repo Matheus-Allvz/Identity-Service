@@ -89,12 +89,15 @@ public static class EnvironmentConfigResolver
         return null;
     }
 
+    /// <summary>
+    /// PORT define a porta de escuta e tem prioridade sobre ASPNETCORE_HTTP_PORTS (a imagem aspnet já traz 8080).
+    /// Só ASPNETCORE_URLS, definida de propósito, a substitui. Sem PORT válida o comportamento é o de sempre.
+    /// </summary>
     public static bool TryGetListenPort(IConfiguration configuration, out int port)
     {
         port = 0;
 
-        if (!string.IsNullOrWhiteSpace(configuration["ASPNETCORE_URLS"]) ||
-            !string.IsNullOrWhiteSpace(configuration["ASPNETCORE_HTTP_PORTS"]))
+        if (!string.IsNullOrWhiteSpace(configuration["ASPNETCORE_URLS"]))
         {
             return false;
         }
