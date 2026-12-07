@@ -177,7 +177,10 @@ jobs:
 
           # Comando remoto: grava o script e o corpo em diretorio temporario privado, roda e apaga.
           # Nada imprime valor; o corpo (so em aplicar-*) segue pela entrada padrao do script.
-          REMOTE="set -euo pipefail; umask 077; T=\$(mktemp -d); trap 'rm -rf \"\$T\"' EXIT; echo '${SCRIPT_B64}' | base64 -d > \"\$T/s.sh\"; echo '${BLOCK_B64}' | base64 -d > \"\$T/b.txt\"; bash \"\$T/s.sh\" ${ARGS} < \"\$T/b.txt\""
+          # O AWS-RunShellScript roda em /bin/sh (dash nas instancias), que nao aceita `set -o pipefail`:
+          # por isso o script remoto vai em base64 e e executado por `bash`.
+          INNER="set -euo pipefail; umask 077; T=\$(mktemp -d); trap 'rm -rf \"\$T\"' EXIT; echo '${SCRIPT_B64}' | base64 -d > \"\$T/s.sh\"; echo '${BLOCK_B64}' | base64 -d > \"\$T/b.txt\"; bash \"\$T/s.sh\" ${ARGS} < \"\$T/b.txt\""
+          REMOTE="echo '$(printf '%s' "${INNER}" | base64 -w0)' | base64 -d | bash"
           jq -n --arg c "${REMOTE}" '{commands: [$c]}' > "${RUNNER_TEMP}/ssm-params.json"
           chmod 600 "${RUNNER_TEMP}/ssm-params.json"
 
