@@ -20,6 +20,13 @@ using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M15Docs;
 using IdentityService.Modules.M16ContasServico;
 
+// Subcomando da imagem (T-002): imprime o hash Argon2id da senha lida da entrada padrão e sai, sem subir o servidor.
+if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.HashPasswordCommand.Name)
+{
+    Environment.Exit(IdentityService.Modules.M01Login.HashPasswordCommand.RunWithConsole());
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // PRS-54: Decodificação Latin-1 para headers em Kestrel
