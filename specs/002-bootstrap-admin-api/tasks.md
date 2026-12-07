@@ -192,7 +192,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-004;
 - Tests: suíte inteira (G1)
 - Repo: identity-service
 - Gate: `dotnet build --warnaserror`, `dotnet test`, e `git diff --quiet HEAD -- <os 23 caminhos do spec.sha256>` saindo 0.
-- Status: todo
+- Status: done
 
 ### T-014 — Operação, rodada 1: variáveis do admin na AWS, admin criado e carga pela API (equipe; SÓ DEPOIS DA CONFIRMAÇÃO FINAL DA PESSOA)
 - What: preparar os segredos e rodar a rodada 1 no ambiente "integracao" da AWS: descobrir como o deploy injeta variáveis (Q-185), gerar senha e hash do admin e as senhas das personas, injetar as variáveis do admin, confirmar o admin e rodar a carga das personas pela API. **Tarefa de operação, não de código. Quem executa é a equipe (D-35); a pessoa não executa nada, mas nada começa antes da confirmação final dela.**

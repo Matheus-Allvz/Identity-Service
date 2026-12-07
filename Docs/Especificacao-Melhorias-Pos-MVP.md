@@ -722,7 +722,7 @@ Detalhes no ADR-15 §7 e §8.
 - [x] T-010 Teste da carga das personas pela API
 - [x] T-011 Coleção do Postman da carga
 - [x] T-012 Documentação de operação e do gate G2
-- [ ] T-013 Fecho: suíte inteira, contagem canônica e quadro §9
+- [x] T-013 Fecho: suíte inteira, contagem canônica e quadro §9
 - [ ] T-014 Operação, rodada 1 (equipe, depois da confirmação final da pessoa)
 - [x] T-015 Contas de serviço criadas na subida (`SERVICE_ACCOUNT_BOOTSTRAP_<n>_*`)
 - [ ] T-016 Regra de rota no Nginx da VPS e no gateway da AWS (equipe, depois da confirmação final da pessoa)
@@ -786,4 +786,4 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | NEW-07 | `feat/ma/opentelemetry` | Concluída | #22 | 4 (`TelemetryTests`) → total 462 |
 | NEW-08 | `feat/ma/cadastro-usuario` | Concluída na branch; PR aberto (pendente de merge) | #29 | 43 (`M05CadastroUsuarioTests` 29, `M01TrocaSenhaTests` 14; cobrem CA-NEW08.1 a .21) → total 520 (309 + 211); o TDD previa cerca de 36 |
 | NEW-09 | `feat/ma/observabilidade-infra` | Requisitos propostos (D-30 registrada); desenho pendente | — | 17 previstos (CA-NEW09.1 a .17) |
-| NEW-10 | — | Requisitos (C-040) e decisões (D-32, D-33, ADR-15) registrados; contratos EP-19 a EP-21 na §6D.1; tarefas no C-042 | — | A definir no `tasks.md` |
+| NEW-10 | `feat/ma/bootstrap-admin` | Construída na branch (T-001 a T-013, T-015, T-017 e o workflow manual da C-048); sem PR aberto; operação na AWS (T-014, T-016, T-018) pendente da confirmação final da pessoa | — | 59 novos (`M01PlatformAdminBootstrapTests`, `M04GrupoEconomicoTests`, `M01ContasPlataformaTests`, `M16ContasServicoBootstrapTests`, `CargaContasTesteTests`, `M15DocsTests` e outros) → total 663 (452 + 211); a linha de base da T-001 era 604 (393 + 211) |
