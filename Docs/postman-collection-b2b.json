@@ -120,6 +120,31 @@
       "key": "createdTenantId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "platformAdminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "platformGroupName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "platformGroupId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "platformUserEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "platformUserId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -1291,6 +1316,315 @@
                   "pm.test(\"Status code é 204 No Content\", function () {",
                   "    pm.response.to.have.status(204);",
                   "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Grupo e Contas de Plataforma (NEW-10)",
+      "item": [
+        {
+          "name": "1. Criar Grupo Econômico (EP-19)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{platformAdminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/economic-groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "economic-groups"
+              ]
+            },
+            "description": "Exige token PLATFORM_ADMIN (variável platformAdminToken, vazia no arquivo). Cria o grupo; o group_id fica em platformGroupId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{platformGroupName}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('platformGroupName', 'Grupo Postman ' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 201 Created', function () { pm.response.to.have.status(201); });",
+                  "var json = pm.response.json();",
+                  "pm.test('Contrato do grupo', function () {",
+                  "    pm.expect(json.status).to.eql('ACTIVE');",
+                  "    pm.expect(json.group_id).to.be.a('string');",
+                  "});",
+                  "pm.collectionVariables.set('platformGroupId', json.group_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Criar Grupo Repetido (409 ERR-CTX-005)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{platformAdminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/economic-groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "economic-groups"
+              ]
+            },
+            "description": "Repete o nome do passo anterior: 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{platformGroupName}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 409 Conflict', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Criar Grupo Sem Token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/economic-groups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "economic-groups"
+              ]
+            },
+            "description": "Sem token: 401.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Grupo sem token\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 401 Unauthorized', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Criar Conta de Plataforma (EP-20)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{platformAdminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "users"
+              ]
+            },
+            "description": "Cria uma conta de plataforma (SUPPORT_AGENT) com senha temporária. A senha só vem nesta resposta e não é guardada pela coleção.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{platformUserEmail}}\",\n  \"name\": \"Suporte Postman\",\n  \"platform_role\": \"SUPPORT_AGENT\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('platformUserEmail', 'suporte.' + Date.now() + '@exemplo.test');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 201 Created', function () { pm.response.to.have.status(201); });",
+                  "var json = pm.response.json();",
+                  "pm.test('Contrato da conta de plataforma', function () {",
+                  "    pm.expect(json.platform_role).to.eql('SUPPORT_AGENT');",
+                  "    pm.expect(json.must_change_password).to.eql(true);",
+                  "    pm.expect(json.temporary_password).to.be.a('string');",
+                  "    pm.expect(json).to.not.have.property('password_hash');",
+                  "});",
+                  "pm.test('Resposta com senha não é guardada em cache', function () {",
+                  "    pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});",
+                  "pm.collectionVariables.set('platformUserId', json.user_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Reemitir Senha Temporária da Conta de Plataforma (EP-21)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{platformAdminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/users/{{platformUserId}}/temporary-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "users",
+                "{{platformUserId}}",
+                "temporary-password"
+              ]
+            },
+            "description": "Reemite a senha temporária enquanto a conta não trocou a senha. A senha só vem nesta resposta e não é guardada pela coleção.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 200 OK', function () { pm.response.to.have.status(200); });",
+                  "var json = pm.response.json();",
+                  "pm.test('Contrato da reemissão', function () {",
+                  "    pm.expect(json.must_change_password).to.eql(true);",
+                  "    pm.expect(json.temporary_password).to.be.a('string');",
+                  "});",
+                  "pm.test('Resposta com senha não é guardada em cache', function () {",
+                  "    pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Reemitir para Conta Inexistente (404 ERR-CTX-008)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{platformAdminToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/users/00000000-0000-4000-8000-000000000000/temporary-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "users",
+                "00000000-0000-4000-8000-000000000000",
+                "temporary-password"
+              ]
+            },
+            "description": "UUID que não existe: 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code é 404 Not Found', function () { pm.response.to.have.status(404); });"
                 ]
               }
             }

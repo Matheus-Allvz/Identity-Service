@@ -161,7 +161,8 @@ public class QaRobustezTests
         psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = "SEGREDO-NAO-E-UMA-CHAVE-PEM";
 
-        using var process = Process.Start(psi)!;
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         var stderr = process.StandardError.ReadToEndAsync();
         var stdout = process.StandardOutput.ReadToEndAsync();
         Assert.True(process.WaitForExit(60000), "o processo deveria encerrar na subida");
@@ -190,7 +191,8 @@ public class QaRobustezTests
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = "SEGREDO-NAO-E-UMA-CHAVE-PEM";
         psi.Environment["LOG_FORMAT"] = "json";
 
-        using var process = Process.Start(psi)!;
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         var stderr = process.StandardError.ReadToEndAsync();
         var stdout = process.StandardOutput.ReadToEndAsync();
         Assert.True(process.WaitForExit(60000), "o processo deveria encerrar na subida");

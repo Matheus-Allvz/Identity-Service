@@ -34,6 +34,8 @@ public static class ModuleRegistration
         app.MapPost("/api/v1/auth/change-password", ChangePasswordEndpoint.HandleAsync).AllowAnonymous();
         app.MapPost("/api/v1/auth/introspect", IntrospectEndpoint.HandleAsync).AllowAnonymous();
         app.MapGet("/api/v1/auth/me", MeEndpoint.Handle);
+        app.MapPost("/api/v1/platform/users", CreatePlatformUserEndpoint.HandleAsync);
+        app.MapPost("/api/v1/platform/users/{user_id}/temporary-password", ReissuePlatformUserPasswordEndpoint.HandleAsync);
         return app;
     }
 }

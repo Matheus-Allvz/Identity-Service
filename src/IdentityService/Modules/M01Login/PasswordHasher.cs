@@ -39,23 +39,7 @@ public class PasswordHasher : IPasswordHasher
             return false;
         }
 
-        var parts = passwordHash.Split('$');
-        // Expected format: $argon2id$v=19$m=19456,t=2,p=1$<salt_b64>$<hash_b64>
-        // parts[0] = "", parts[1] = "argon2id", parts[2] = "v=19", parts[3] = "m=19456,t=2,p=1", parts[4] = salt, parts[5] = hash
-        if (parts.Length != 6 || parts[1] != "argon2id" || parts[2] != "v=19" || parts[3] != "m=19456,t=2,p=1")
-        {
-            VerifyPasswordDummy(password);
-            return false;
-        }
-
-        byte[] salt;
-        byte[] expectedHash;
-        try
-        {
-            salt = DecodeBase64(parts[4]);
-            expectedHash = DecodeBase64(parts[5]);
-        }
-        catch
+        if (!TryParse(passwordHash, out var salt, out var expectedHash))
         {
             VerifyPasswordDummy(password);
             return false;
@@ -82,6 +66,49 @@ public class PasswordHasher : IPasswordHasher
             DegreeOfParallelism = DegreeOfParallelism
         };
         _ = argon2.GetBytes(HashSize);
+    }
+
+    /// <summary>
+    /// Analisa o hash no formato do banco (<c>$argon2id$v=19$m=19456,t=2,p=1$&lt;sal&gt;$&lt;hash&gt;</c>) sem calcular nada
+    /// com a senha e sem lançar exceção: recusa texto vazio, formato ou parâmetros diferentes e sal ou hash que não
+    /// decodificam ou não têm o tamanho do `HashPassword` (sal de 16 bytes, hash de 32).
+    /// </summary>
+    public static bool TryParse(string? passwordHash, out byte[] salt, out byte[] hash)
+    {
+        salt = [];
+        hash = [];
+
+        if (string.IsNullOrWhiteSpace(passwordHash))
+        {
+            return false;
+        }
+
+        // parts[0] = "", parts[1] = "argon2id", parts[2] = "v=19", parts[3] = "m=19456,t=2,p=1", parts[4] = sal, parts[5] = hash
+        var parts = passwordHash.Split('$');
+        if (parts.Length != 6 || parts[0].Length != 0 || parts[1] != "argon2id" || parts[2] != "v=19" ||
+            parts[3] != $"m={MemorySize},t={Iterations},p={DegreeOfParallelism}")
+        {
+            return false;
+        }
+
+        try
+        {
+            var decodedSalt = DecodeBase64(parts[4]);
+            var decodedHash = DecodeBase64(parts[5]);
+            // Tamanhos exatos do HashPassword: um hash truncado compararia poucos bytes no Verify (e aceitaria senha errada).
+            if (decodedSalt.Length != SaltSize || decodedHash.Length != HashSize)
+            {
+                return false;
+            }
+
+            salt = decodedSalt;
+            hash = decodedHash;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static byte[] DecodeBase64(string input)

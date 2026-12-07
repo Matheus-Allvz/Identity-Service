@@ -619,6 +619,120 @@ Detalhadas no `tasks.md` da feature (cartão de tarefas), depois do desenho téc
 
 ---
 
+## 6D. NEW-10 — Primeiro admin da plataforma criado na subida e carga das contas de teste pela API
+
+> **Estado: decidido (2026-12-07).** Mecanismo do primeiro admin: D-32 e ADR-15. Rotas de grupo econômico e de equipe da plataforma: D-33 e ADR-15 §7 (Q-183 e Q-184 respondidas). Requisitos: PRD `.aracne/spec/002-bootstrap-admin-api/prd.md` (C-040). Decisão técnica: `.aracne/spec/002-bootstrap-admin-api/adr-015.md`.
+
+**O que o texto congelado diz.** A PRS-13 e a D-03 (`10` §2.2) deixam a criação de contas fora do serviço; a D-29 já abriu a exceção do EP-15. Essas frases **não são editadas**.
+
+**O desvio.** Na subida, se não existir nenhuma conta com `platform_role = PLATFORM_ADMIN` e as variáveis estiverem definidas, o serviço cria **uma** conta `PLATFORM_ADMIN`, sem tenant. Todo o resto da carga usa a API existente (EP-06, EP-15, EP-07 e EP-16), e assim o EV-01 sai com `context_jws` válido.
+
+| Item | Regra (ADR-15) |
+|---|---|
+| Variáveis | `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` e `PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH` (obrigatórias para criar); `PLATFORM_ADMIN_BOOTSTRAP_NAME` (opcional, padrão `Administrador da plataforma`) |
+| Hash | Argon2id em PHC, `$argon2id$v=19$m=19456,t=2,p=1$<sal>$<hash>`, o mesmo formato do `CHECK` de `password_hash`. É gerado pelo subcomando `hash-password` da imagem, que lê a senha da entrada padrão. Senha em texto nunca entra no ambiente |
+| Quando roda | Depois da verificação ou aplicação de migrações e antes de aceitar tráfego. Não executa DDL |
+| Duas instâncias | `pg_advisory_xact_lock` próprio e nova verificação dentro da transação; o índice único de e-mail é a segunda barreira (`23505` vira "já existe") |
+| RLS | `identity_app` pelo `RlsConnectionInterceptor`, sem tenants. `user_account` e `auth_audit_log` não têm RLS; nenhum privilégio novo |
+| Conta | `ACTIVE`, `PLATFORM_ADMIN`, sem troca obrigatória de senha, sem vínculo a tenant |
+| Inválido | Fora de `Development` e `Testing`, a subida falha (saída 1) com o nome da variável e sem o valor. Em `Development` e `Testing`, só alerta. Com admin já existente, não falha e alerta para remover as variáveis. O e-mail de uma conta existente nunca é elevado a admin |
+| Auditoria | `USER_CREATED` com `actor_user_id` nulo, `ip_address = 0.0.0.0`, `correlation_id` novo e `metadata = {"origin":"bootstrap"}`; sem migração |
+| Log e eventos | Só `user_id` e o desfecho; nunca e-mail, nome ou hash. Nenhum evento |
+| Segredos | AWS: injetados pela infraestrutura no bloco do `usuarios-service` (mecanismo a confirmar, Q-185). VPS: `.env` do servidor, fora do Git. Nos dois casos, remover depois do primeiro admin; valores com `$` vão entre aspas simples |
+
+**Modelo de operação aprovado (D-33).** O admin geral entra, cria a equipe da plataforma (EP-20), cadastra os grupos econômicos (EP-19) e os tenants (EP-06). Em cada tenant, cria o primeiro usuário com `GROUP_MANAGER` (EP-15), e daí o próprio tenant cadastra os seus.
+
+### 6D.1 Contratos das rotas novas
+
+As três rotas exigem JWT de `PLATFORM_ADMIN` sem `act` e podem ser usadas por **qualquer** `PLATFORM_ADMIN`. `SUPPORT_AGENT`, `NONE` e token de impersonation recebem 403 `ERR-CTX-007`, como no EP-15. As rotas não usam o contexto ativo e não exigem vínculo a tenant. **Nenhuma precisa de migração:** a `identity_app` já tem `SELECT, INSERT, UPDATE` em `economic_group` e `user_account`, as duas tabelas não têm RLS, e os `CHECK` já aceitam os valores. Erros vêm do catálogo existente (RFC 9457); não há código novo.
+
+**EP-19 — `POST /api/v1/economic-groups`** (dono: M-04, que passa a ser o escritor de `economic_group`)
+
+| Item | Regra |
+|---|---|
+| Corpo | `name` texto, obrigatório: `trim()`, de 2 a 160 caracteres. Propriedade desconhecida → 400 |
+| Efeito | Cria `economic_group` com `id` UUID gerado pelo serviço, `status = ACTIVE`, `created_at = updated_at = agora` |
+| Unicidade | Nome duplicado, comparado sem diferenciar maiúsculas e depois do `trim()`, → 409 `ERR-CTX-005`. A verificação é feita no serviço, porque não há índice único e criar um exigiria migração. Uma corrida entre dois pedidos iguais é aceita como risco baixo (só `PLATFORM_ADMIN` cria) |
+| 201 | `group_id`, `name`, `status` (`ACTIVE`), `created_at` |
+| Erros | 400 `ERR-VAL-001`; 401 `ERR-AUTH-002`; 403 `ERR-CTX-007` (não é `PLATFORM_ADMIN` ou é token com `act`); 409 `ERR-CTX-005` |
+| Auditoria | `TENANT_CREATED` (tipo existente, sem migração) com `tenant_id` nulo, `group_id` = grupo novo e `metadata = {"entity":"economic_group"}` |
+| Evento | **Nenhum.** Não existe evento de grupo, e nenhum serviço consome grupo sem tenant. Os consumidores conhecem o `group_id` pelo EV-01 do primeiro tenant do grupo. EV-01 a EV-05 inalterados |
+
+**EP-20 — `POST /api/v1/platform/users`** (dono: M-01, dono de `user_account`; reaproveita o `UserAccountProvisioner`, IF-02.2)
+
+| Item | Regra |
+|---|---|
+| Corpo | `email` (mesma regra do EP-15: `trim()`, minúsculas, 5 a 320, `MailAddress`); `name` (`trim()`, 2 a 160); `platform_role` (`PLATFORM_ADMIN` ou `SUPPORT_AGENT`; `NONE` → 400). Propriedade desconhecida → 400 |
+| Efeito | Cria `user_account` com o `platform_role` pedido, `status = ACTIVE`, **sem vínculo a tenant**, `must_change_password = true` e `temporary_password_expires_at = agora + TEMP_PASSWORD_TTL_HOURS` (72 h por padrão). A senha temporária é gerada pelo serviço como no EP-15 |
+| 201 | `user_id`, `email`, `name`, `platform_role`, `must_change_password` (`true`), `temporary_password` (devolvida **uma única vez**, nunca logada), `temporary_password_expires_at`. `Cache-Control: no-store` |
+| Primeiro acesso | O login devolve `ERR-AUTH-011` enquanto a troca estiver pendente; a troca é pelo EP-16, que já não depende de tenant |
+| Erros | 400 `ERR-VAL-001` (corpo malformado, propriedade desconhecida, `name` ou `platform_role` inválidos); 401 `ERR-AUTH-002`; 403 `ERR-CTX-007`; 409 `ERR-CTX-005` (e-mail já existe; nenhuma conta é promovida); 422 `ERR-VAL-003` (formato de e-mail, como no EP-15 e no catálogo) |
+| Auditoria | `USER_CREATED` com `actor_user_id` = chamador, `tenant_id` e `group_id` nulos e `metadata = {"platform_role":"<valor>"}`; sem e-mail, nome nem senha |
+| Evento | **Nenhum.** O EV-05 é de cadastro em tenant, e a equipe da plataforma não interessa aos outros serviços |
+
+**EP-21 — `POST /api/v1/platform/users/{user_id}/temporary-password`** (dono: M-01; reaproveita a reemissão do EP-17, IF-02.3)
+
+Complemento técnico do EP-20. O EP-17 exige tenant e grupo (C17), então uma conta da plataforma cuja senha temporária vencesse ficaria sem saída. Esta rota reemite a senha nas mesmas regras do EP-17:
+- só para conta **sem vínculo a tenant**, com `platform_role` diferente de `NONE` e troca pendente;
+- nova senha devolvida uma vez e válida pelo TTL, com `Cache-Control: no-store`; a anterior deixa de valer.
+
+Erros, como no EP-17:
+- 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou com `platform_role = NONE`;
+- 403 `ERR-CTX-007`: sem troca pendente ou conta suspensa;
+- 400 `ERR-VAL-001`: `user_id` malformado.
+
+Auditoria: `TEMP_PASSWORD_REISSUED`, com `tenant_id` e `group_id` nulos. Evento: nenhum.
+
+**Contas de serviço da carga (D-35, que revê a D-2 da D-34).** Exceção à NEW-06 (RN-NEW06.7), só no ambiente "integracao" da AWS. As 2 contas de serviço são criadas **pelo próprio serviço, na subida**, sem rota nova, migração nem evento, e a aplicação em execução continua só lendo `service_account`.
+
+| Item | Regra (ADR-15 §8) |
+|---|---|
+| Variáveis | `SERVICE_ACCOUNT_BOOTSTRAP_<n>_CLIENT_ID`, `_TENANT_ID`, `_ROLE_ID` e `_SECRET_HASH`, com `<n>` a partir de 1. Um `<n>` incompleto é inválido. O hash é Argon2id no formato do banco, gerado com `hash-password` a partir de um segredo aleatório longo |
+| Ordem | Duas rodadas. Rodada 1: admin e carga pela API, que criam os tenants. Rodada 2: as variáveis das contas, com os ids reais, e um reinício. Depois, remover as variáveis |
+| Gravação | Conexão da role de login (`svc_usuarios` na AWS), sem `SET ROLE identity_app`. Uma transação por conta, com trava consultiva própria e `app.allowed_tenants`/`app.write_tenants` = tenant da conta; nunca `app.auth_flow` |
+| Conferências | `client_id` existente → nada muda (idempotente). O tenant e o grupo precisam estar `ACTIVE`, e o escopo do papel ativo no tenant |
+| Guarda de RLS | Antes de gravar, a rotina confere que a role não é superusuária, não tem `BYPASSRLS` e não é dona de `service_account`. Se for, não grava ("role ignora a RLS") e a subida segue. Isso cobre a VPS e o compose local, onde o usuário do contêiner é superusuário e dono: tem `INSERT` e ignora a RLS |
+| Falhas | Sem permissão de `INSERT` (por exemplo depois do `REVOKE`) → só um erro no log, e a subida segue. Um `client_id` que exista noutro tenant (`23505`) tem desfecho próprio e nada muda. Configuração inválida → a mesma regra do primeiro admin (falha fora de `Development`/`Testing`) |
+| Auditoria e log | `USER_CREATED` com `metadata = {"origin":"bootstrap","entity":"service_account","client_id":"<valor>"}`; log só com o `client_id` e o desfecho; nunca o hash |
+| Depois | Pedido único aos DBAs, que não trava a entrega: `REVOKE INSERT, UPDATE ON usuarios.service_account FROM svc_usuarios` |
+| Quem executa | A equipe, depois da confirmação final da pessoa; segredos e senhas só num arquivo local fora do repositório |
+
+**Risco conhecido, aceito pela pessoa (D-35).** A política `p_service_account_isolation` não tem `WITH CHECK` próprio. No caminho da aplicação não há escrita (`SET ROLE identity_app`, só `SELECT`). Na AWS, a role de login `svc_usuarios` tem `SELECT, INSERT, UPDATE` em todas as tabelas do schema, e a rotina acima usa isso de propósito, limitada à subida e ao tenant da conta.
+
+O risco se materializa numa conexão direta com essa credencial (vazamento ou sessão manual), que define as próprias variáveis `app.*`, ou num código futuro que grave sem o interceptor. Ele se fecha com o `REVOKE` pedido depois da carga; um `WITH CHECK` com `app.write_tenants` fica para quando a escrita pela aplicação for liberada.
+
+Detalhes no ADR-15 §7 e §8.
+
+**Documentação e gateway.** As três rotas entram no `openapi.json` (o teste de deriva CA-QW04.2 cobre). `/api/v1/economic-groups` e `/api/v1/platform/` são prefixos novos: precisam de regra no Nginx da VPS e no ALB ou gateway da AWS.
+
+**O que não muda.** Eventos EV-01 a EV-05; esquema e privilégios do banco; nenhum SQL direto em produção. Continuam fora: editar, suspender ou listar grupos; promover conta existente; editar ou remover usuários. Os ids das personas passam a ser gerados pelo serviço.
+
+**Rastreabilidade.** D-32 e D-33 (`Etapa2/spec-v2/90-registo.md` §3); Q-183 e Q-184 (respondidas), Q-185 (aberta); ADR-15 (§2 e §7); tarefas no C-042.
+
+**Tarefas** (`specs/002-bootstrap-admin-api/tasks.md`; estado do quadro):
+- [x] T-001 Linha de base e branch
+- [x] T-002 Analisador de hash e subcomando `hash-password`
+- [x] T-003 Leitura e validação das variáveis do primeiro admin
+- [x] T-004 Criação do primeiro admin na subida, com trava e auditoria
+- [x] T-005 Configuração inválida e logs sem segredo
+- [x] T-006 EP-19 `POST /api/v1/economic-groups`
+- [x] T-007 EP-20 `POST /api/v1/platform/users`
+- [x] T-008 EP-21 `POST /api/v1/platform/users/{user_id}/temporary-password`
+- [x] T-009 OpenAPI e teste de deriva
+- [x] T-010 Teste da carga das personas pela API
+- [x] T-011 Coleção do Postman da carga
+- [x] T-012 Documentação de operação e do gate G2
+- [x] T-013 Fecho: suíte inteira, contagem canônica e quadro §9
+- [ ] T-014 Operação, rodada 1 (equipe, depois da confirmação final da pessoa)
+- [x] T-015 Contas de serviço criadas na subida (`SERVICE_ACCOUNT_BOOTSTRAP_<n>_*`)
+- [ ] T-016 Regra de rota no Nginx da VPS e no gateway da AWS (equipe, depois da confirmação final da pessoa)
+- [x] T-017 Documentação do procedimento em duas rodadas e das variáveis das contas de serviço
+- [ ] T-018 Operação, rodada 2: contas de serviço, remoção das variáveis, ids publicados e pedido do `REVOKE` (equipe, depois da confirmação final da pessoa)
+
+O procedimento completo em duas rodadas e as variáveis das contas de serviço estão no README, seção "Contas de serviço criadas na subida".
+
+---
+
 ## 7. Impacto consolidado nos contratos
 
 | ID | Método e path | Módulo | UT |
@@ -635,6 +749,9 @@ Detalhadas no `tasks.md` da feature (cartão de tarefas), depois do desenho téc
 | EV-05 | evento `usuario_cadastrado` | M-14 | NEW-08 |
 | EP-18 (proposto) | `GET /metrics` (anônimo, interno, atrás de `METRICS_ENABLED`; fora do OpenAPI) | M-00 | NEW-09 |
 | `traceparent` (proposto) | header Kafka em EV-01 a EV-05 (extensão de `40` §6; D-30) | M-14 | NEW-09 |
+| EP-19 | `POST /api/v1/economic-groups` (só `PLATFORM_ADMIN`; sem evento; D-33) | M-04 | NEW-10 |
+| EP-20 | `POST /api/v1/platform/users` (só `PLATFORM_ADMIN`; senha temporária; sem evento; D-33) | M-01 | NEW-10 |
+| EP-21 | `POST /api/v1/platform/users/{user_id}/temporary-password` (reemissão para contas da plataforma; D-33) | M-01 | NEW-10 |
 
 O EP-15 e o EP-17 estão sob `/api/v1/tenants/` e o EP-16 sob `/api/v1/auth/`, ambos já encaminhados pelo Nginx. Pendência externa: a regra do ALB da AWS para `/api/v1/tenants/*` não está no repositório e deve ser confirmada.
 
@@ -669,3 +786,4 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | NEW-07 | `feat/ma/opentelemetry` | Concluída | #22 | 4 (`TelemetryTests`) → total 462 |
 | NEW-08 | `feat/ma/cadastro-usuario` | Concluída na branch; PR aberto (pendente de merge) | #29 | 43 (`M05CadastroUsuarioTests` 29, `M01TrocaSenhaTests` 14; cobrem CA-NEW08.1 a .21) → total 520 (309 + 211); o TDD previa cerca de 36 |
 | NEW-09 | `feat/ma/observabilidade-infra` | Requisitos propostos (D-30 registrada); desenho pendente | — | 17 previstos (CA-NEW09.1 a .17) |
+| NEW-10 | `feat/ma/bootstrap-admin` | Construída na branch (T-001 a T-013, T-015, T-017 e o workflow manual da C-048); sem PR aberto; operação na AWS (T-014, T-016, T-018) pendente da confirmação final da pessoa | — | 59 novos (`M01PlatformAdminBootstrapTests`, `M04GrupoEconomicoTests`, `M01ContasPlataformaTests`, `M16ContasServicoBootstrapTests`, `CargaContasTesteTests`, `M15DocsTests` e outros) → total 663 (452 + 211); a linha de base da T-001 era 604 (393 + 211) |

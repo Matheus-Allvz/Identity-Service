@@ -1,0 +1,249 @@
+# ==============================================================================
+# Variaveis de bootstrap do Identity-Service no .env.usuarios da AWS (NEW-10)
+#
+# Workflow MANUAL (workflow_dispatch). Escreve, confere e remove, nas instancias da AWS
+# (Ambiente=integracao, Role=Application), o bloco delimitado de variaveis de bootstrap em
+# /opt/portal-b2b/.env.usuarios, pelo mesmo canal SSM que o deploy.yml usa.
+#
+# Acoes (entrada "acao"):
+#   aplicar-admin   grava o bloco "admin":  PLATFORM_ADMIN_BOOTSTRAP_EMAIL, _PASSWORD_HASH e _NAME (opcional)
+#   aplicar-contas  grava o bloco "contas": SERVICE_ACCOUNT_BOOTSTRAP_1_* e, se definidas, _2_*
+#   remover-tudo    apaga os dois blocos (e so eles)
+#   conferir        mostra so os NOMES das variaveis presentes nos blocos, nunca os valores
+#
+# Nenhum valor sensivel entra como input (input aparece no log). Os valores vem de GitHub
+# secrets com os MESMOS nomes das variaveis, que a equipe define com `gh secret set` na hora
+# da operacao e remove depois. Os valores sao mascarados no log (::add-mask::).
+#
+# ATENCAO:
+#   - O hash (e o resto do bloco) viaja no comando SSM e fica no HISTORICO do SSM. A pessoa
+#     aceitou isso; por isso o bloco e temporario e o hash e Argon2id, nunca a senha.
+#   - O proximo aws-sync-env.sh da infra REESCREVE o .env.usuarios e APAGA o bloco: avise a infra
+#     antes e rode de novo se o sync passar entre a gravacao e o reinicio.
+#   - Este workflow NAO reinicia o servico. O reinicio e o workflow_dispatch do deploy.yml.
+#   - Cada aplicacao faz copia do arquivo antes (.env.usuarios.bak-identity-bootstrap-<data>; so a mais
+#     recente fica) e nao toca nas outras linhas. A copia guarda o bloco e o resto do arquivo (segredos da
+#     infra): remover-tudo apaga TODAS as copias .bak-identity-bootstrap-* e nao cria nenhuma.
+#   - ANTES do primeiro aplicar-admin, confirme com a infra como o .env.usuarios e lido: env_file do compose
+#     remove as aspas simples; `docker run --env-file` as mantem literais (o hash chegaria com aspas). O script que edita o arquivo e .github/scripts/identity-bootstrap-env.sh.
+#   - So o ambiente "integracao" recebe estas variaveis. Remova-as depois de confirmar o admin
+#     e as contas (acao remover-tudo, seguida de reinicio).
+# ==============================================================================
+
+name: Identity bootstrap - variaveis no .env.usuarios (AWS Integracao, manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: "Acao sobre o bloco de variaveis de bootstrap (nenhum valor sensivel aqui)"
+        required: true
+        type: choice
+        options:
+          - conferir
+          - aplicar-admin
+          - aplicar-contas
+          - remover-tudo
+
+permissions:
+  contents: read
+
+concurrency:
+  group: identity-bootstrap-env
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ENVIRONMENT: integracao
+  ENV_FILE: /opt/portal-b2b/.env.usuarios
+
+jobs:
+  bootstrap-env:
+    name: ${{ inputs.acao }} no .env.usuarios (app1 e app2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciais AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Monta o corpo do bloco a partir dos secrets. Nada e impresso: os valores sao mascarados e
+      # as mensagens de erro citam so o NOME do secret.
+      - name: Montar o bloco a partir dos secrets
+        if: ${{ startsWith(inputs.acao, 'aplicar-') }}
+        env:
+          ACAO: ${{ inputs.acao }}
+          PLATFORM_ADMIN_BOOTSTRAP_EMAIL: ${{ secrets.PLATFORM_ADMIN_BOOTSTRAP_EMAIL }}
+          PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH: ${{ secrets.PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH }}
+          PLATFORM_ADMIN_BOOTSTRAP_NAME: ${{ secrets.PLATFORM_ADMIN_BOOTSTRAP_NAME }}
+          SERVICE_ACCOUNT_BOOTSTRAP_1_CLIENT_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_1_CLIENT_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_1_TENANT_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_1_TENANT_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_1_ROLE_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_1_ROLE_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_1_SECRET_HASH: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_1_SECRET_HASH }}
+          SERVICE_ACCOUNT_BOOTSTRAP_2_CLIENT_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_2_CLIENT_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_2_TENANT_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_2_TENANT_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_2_ROLE_ID: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_2_ROLE_ID }}
+          SERVICE_ACCOUNT_BOOTSTRAP_2_SECRET_HASH: ${{ secrets.SERVICE_ACCOUNT_BOOTSTRAP_2_SECRET_HASH }}
+        run: |
+          set -euo pipefail
+          BLOCK_FILE="${RUNNER_TEMP}/identity-bootstrap-block.txt"
+          : > "${BLOCK_FILE}"
+          chmod 600 "${BLOCK_FILE}"
+
+          fail() { echo "::error::$*"; exit 1; }
+
+          # Mascara o valor (e a forma escapada) e acrescenta NOME='valor' ao bloco (aspas simples por causa do $).
+          add_var() {
+            local name="$1" value="${!1}" escaped
+            [[ "${value}" != *$'\n'* && "${value}" != *$'\r'* ]] || fail "o secret ${name} tem quebra de linha."
+            echo "::add-mask::${value}"
+            escaped="${value//\'/\'\\\'\'}"
+            echo "::add-mask::${escaped}"
+            printf "%s='%s'\n" "${name}" "${escaped}" >> "${BLOCK_FILE}"
+          }
+
+          # Formato do hash Argon2id do banco (mesmo CHECK de password_hash); o valor nunca e exibido.
+          check_hash() {
+            [[ "${!1}" =~ ^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$ ]] \
+              || fail "o secret $1 nao esta no formato \$argon2id\$v=19\$m=19456,t=2,p=1\$<sal>\$<hash>."
+          }
+
+          if [[ "${ACAO}" == "aplicar-admin" ]]; then
+            GRUPO=admin
+            [[ -n "${PLATFORM_ADMIN_BOOTSTRAP_EMAIL}" ]] || fail "defina o secret PLATFORM_ADMIN_BOOTSTRAP_EMAIL (gh secret set)."
+            [[ -n "${PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH}" ]] || fail "defina o secret PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH (gh secret set)."
+            [[ "${PLATFORM_ADMIN_BOOTSTRAP_EMAIL}" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || fail "PLATFORM_ADMIN_BOOTSTRAP_EMAIL nao parece um e-mail."
+            check_hash PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH
+            add_var PLATFORM_ADMIN_BOOTSTRAP_EMAIL
+            add_var PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH
+            if [[ -n "${PLATFORM_ADMIN_BOOTSTRAP_NAME}" ]]; then add_var PLATFORM_ADMIN_BOOTSTRAP_NAME; fi
+          else
+            GRUPO=contas
+            for n in 1 2; do
+              present=0
+              for field in CLIENT_ID TENANT_ID ROLE_ID SECRET_HASH; do
+                v="SERVICE_ACCOUNT_BOOTSTRAP_${n}_${field}"
+                if [[ -n "${!v}" ]]; then present=$((present + 1)); fi
+              done
+              if [[ ${present} -eq 0 ]]; then
+                [[ ${n} -ne 1 ]] || fail "defina os 4 secrets SERVICE_ACCOUNT_BOOTSTRAP_1_* (CLIENT_ID, TENANT_ID, ROLE_ID, SECRET_HASH)."
+                continue
+              fi
+              [[ ${present} -eq 4 ]] || fail "SERVICE_ACCOUNT_BOOTSTRAP_${n}_* esta incompleto: defina os 4 secrets (ou nenhum, para n=2)."
+              cid="SERVICE_ACCOUNT_BOOTSTRAP_${n}_CLIENT_ID"; tid="SERVICE_ACCOUNT_BOOTSTRAP_${n}_TENANT_ID"
+              rid="SERVICE_ACCOUNT_BOOTSTRAP_${n}_ROLE_ID"; hid="SERVICE_ACCOUNT_BOOTSTRAP_${n}_SECRET_HASH"
+              [[ "${!cid}" =~ ^[a-z0-9][a-z0-9-]{2,63}$ ]] || fail "${cid} fora do formato (minusculas, digitos e hifen, 3 a 64)."
+              uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+              [[ "${!tid}" =~ ${uuid} ]] || fail "${tid} nao e um UUID."
+              [[ "${!rid}" =~ ${uuid} ]] || fail "${rid} nao e um UUID."
+              check_hash "${hid}"
+              for field in CLIENT_ID TENANT_ID ROLE_ID SECRET_HASH; do add_var "SERVICE_ACCOUNT_BOOTSTRAP_${n}_${field}"; done
+            done
+          fi
+
+          echo "GRUPO=${GRUPO}" >> "${GITHUB_ENV}"
+          echo "BLOCK_FILE=${BLOCK_FILE}" >> "${GITHUB_ENV}"
+          echo "Bloco '${GRUPO}' montado: $(wc -l < "${BLOCK_FILE}") variaveis (valores mascarados)."
+
+      - name: Enviar o comando as instancias via AWS SSM e esperar o resultado
+        env:
+          ACAO: ${{ inputs.acao }}
+        run: |
+          set -euo pipefail
+          SCRIPT_B64=$(base64 -w0 .github/scripts/identity-bootstrap-env.sh)
+
+          case "${ACAO}" in
+            aplicar-admin|aplicar-contas)
+              BLOCK_B64=$(base64 -w0 "${BLOCK_FILE}")
+              ARGS="aplicar ${GRUPO} ${ENV_FILE}"
+              ;;
+            remover-tudo)
+              BLOCK_B64=""
+              ARGS="remover todos ${ENV_FILE}"
+              ;;
+            conferir)
+              BLOCK_B64=""
+              ARGS="conferir ${ENV_FILE}"
+              ;;
+            *)
+              echo "::error::acao desconhecida: ${ACAO}"; exit 1 ;;
+          esac
+
+          # Comando remoto: grava o script e o corpo em diretorio temporario privado, roda e apaga.
+          # Nada imprime valor; o corpo (so em aplicar-*) segue pela entrada padrao do script.
+          REMOTE="set -euo pipefail; umask 077; T=\$(mktemp -d); trap 'rm -rf \"\$T\"' EXIT; echo '${SCRIPT_B64}' | base64 -d > \"\$T/s.sh\"; echo '${BLOCK_B64}' | base64 -d > \"\$T/b.txt\"; bash \"\$T/s.sh\" ${ARGS} < \"\$T/b.txt\""
+          jq -n --arg c "${REMOTE}" '{commands: [$c]}' > "${RUNNER_TEMP}/ssm-params.json"
+          chmod 600 "${RUNNER_TEMP}/ssm-params.json"
+
+          echo "==> Enviando '${ACAO}' para as instancias (Ambiente=${ENVIRONMENT}, Role=Application)..."
+          COMMAND_ID=$(aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --targets "Key=tag:Ambiente,Values=${ENVIRONMENT}" "Key=tag:Role,Values=Application" \
+            --comment "Identity bootstrap env: ${ACAO} (GitHub Actions)" \
+            --parameters "file://${RUNNER_TEMP}/ssm-params.json" \
+            --query "Command.CommandId" \
+            --output text)
+          rm -f "${RUNNER_TEMP}/ssm-params.json"
+          if [[ -n "${BLOCK_FILE:-}" ]]; then rm -f "${BLOCK_FILE}"; fi
+
+          echo "SSM Command ID: ${COMMAND_ID}"
+
+          for i in $(seq 1 36); do
+            STATUSES=$(aws ssm list-command-invocations \
+              --command-id "${COMMAND_ID}" \
+              --query "CommandInvocations[].Status" \
+              --output text)
+            echo "[Tentativa ${i}/36] Status nas EC2: ${STATUSES:-Aguardando...}"
+            if [[ -n "${STATUSES}" ]] && ! echo "${STATUSES}" | grep -qE "Pending|InProgress|Delayed"; then
+              break
+            fi
+            sleep 5
+          done
+
+          FAILED=0
+          INSTANCE_IDS=$(aws ssm list-command-invocations \
+            --command-id "${COMMAND_ID}" \
+            --query "CommandInvocations[].InstanceId" \
+            --output text)
+
+          if [[ -z "${INSTANCE_IDS}" ]]; then
+            echo "::error::Nenhuma instancia encontrada com tags Ambiente=${ENVIRONMENT} e Role=Application."
+            exit 1
+          fi
+
+          for INSTANCE_ID in ${INSTANCE_IDS}; do
+            echo "=================================================================="
+            echo "RESULTADO NA INSTANCIA: ${INSTANCE_ID}"
+            echo "=================================================================="
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" --instance-id "${INSTANCE_ID}" \
+              --query "Status" --output text)
+            echo "Status: ${STATUS}"
+            echo "--- STDOUT ---"
+            aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" --instance-id "${INSTANCE_ID}" \
+              --query "StandardOutputContent" --output text
+            STDERR=$(aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" --instance-id "${INSTANCE_ID}" \
+              --query "StandardErrorContent" --output text)
+            if [[ -n "${STDERR}" && "${STDERR}" != "None" ]]; then
+              echo "--- STDERR ---"
+              echo "${STDERR}"
+            fi
+            if [[ "${STATUS}" != "Success" ]]; then
+              FAILED=1
+            fi
+          done
+
+          if [[ "${FAILED}" -ne 0 ]]; then
+            echo "::error::A acao '${ACAO}' falhou em uma ou mais instancias."
+            exit 1
+          fi
+
+          echo "==> '${ACAO}' concluida em todas as instancias. O servico NAO foi reiniciado: use o workflow Deploy (deploy.yml) para reiniciar."

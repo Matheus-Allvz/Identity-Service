@@ -319,6 +319,342 @@
         }
       }
     },
+    "/api/v1/economic-groups": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "createEconomicGroup",
+        "summary": "Criar grupo econômico",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. O nome é único sem diferenciar maiúsculas e depois do `trim()`. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 160
+                  }
+                }
+              },
+              "example": {
+                "name": "AgroBrasil Participações S.A."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Grupo criado",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "ACTIVE"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "example": {
+                  "group_id": "01900000-0000-7000-8000-000000000501",
+                  "name": "AgroBrasil Participações S.A.",
+                  "status": "ACTIVE",
+                  "created_at": "2026-01-01T12:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` corpo malformado, propriedade desconhecida ou `name` fora de 2 a 160 caracteres"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou token de impersonation (`act`)"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-005` já existe um grupo com esse nome (sem diferenciar maiúsculas e depois do `trim()`)"
+          }
+        }
+      }
+    },
+    "/api/v1/platform/users": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "createPlatformUser",
+        "summary": "Criar conta da equipe da plataforma",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. Cria a conta sem vínculo a tenant, com senha temporária devolvida uma única vez (`Cache-Control: no-store`) e troca obrigatória no primeiro acesso. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "name",
+                  "platform_role"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 320
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 160
+                  },
+                  "platform_role": {
+                    "enum": [
+                      "PLATFORM_ADMIN",
+                      "SUPPORT_AGENT"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "email": "suporte@exemplo.com.br",
+                "name": "Pessoa do Suporte",
+                "platform_role": "SUPPORT_AGENT"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Conta criada",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`/api/v1/platform/users/{user_id}`"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "platform_role": {
+                      "enum": [
+                        "PLATFORM_ADMIN",
+                        "SUPPORT_AGENT"
+                      ]
+                    },
+                    "must_change_password": {
+                      "const": true
+                    },
+                    "temporary_password": {
+                      "type": "string",
+                      "description": "Só nesta resposta; nunca é guardada em claro."
+                    },
+                    "temporary_password_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000601",
+                  "email": "suporte@exemplo.com.br",
+                  "name": "Pessoa do Suporte",
+                  "platform_role": "SUPPORT_AGENT",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` corpo malformado, propriedade desconhecida, `name` fora de 2 a 160 caracteres ou `platform_role` diferente de `PLATFORM_ADMIN` e `SUPPORT_AGENT` (inclui `NONE`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou token de impersonation (`act`)"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` formato de e-mail inválido (5 a 320 caracteres, endereço válido)"
+          }
+        }
+      }
+    },
+    "/api/v1/platform/users/{user_id}/temporary-password": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "reissuePlatformUserTemporaryPassword",
+        "summary": "Reemitir a senha temporária de uma conta da plataforma",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` sem impersonation. O alvo precisa ser conta da plataforma (`platform_role` diferente de `NONE`), sem vínculo a tenant e com troca de senha pendente. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. 403 `ERR-CTX-007`: sem permissão, token `act`, conta sem troca pendente ou suspensa. 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou `platform_role = NONE`. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Senha reemitida",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "must_change_password": {
+                      "const": true
+                    },
+                    "temporary_password": {
+                      "type": "string",
+                      "description": "Só nesta resposta."
+                    },
+                    "temporary_password_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000401",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` `user_id` inválido no path ou corpo diferente de `{}`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, token de impersonation (`act`), conta sem troca pendente ou conta suspensa"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-008` conta inexistente, com vínculo a tenant ou com `platform_role = NONE`"
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
       "post": {
         "tags": ["Governança"],

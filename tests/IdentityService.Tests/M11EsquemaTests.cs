@@ -268,7 +268,8 @@ public class M11EsquemaTests
         psi.Environment["REDIS_CONNECTION_STRING"] = "127.0.0.1:6379";
         psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = "127.0.0.1:9092";
 
-        using var process = Process.Start(psi);
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         Assert.NotNull(process);
 
         var exited = await Task.Run(() => process.WaitForExit(30000));

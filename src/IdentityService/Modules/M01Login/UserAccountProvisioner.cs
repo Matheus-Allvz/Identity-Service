@@ -31,7 +31,7 @@ public class UserAccountProvisioner : IUserAccountProvisioner
         _timeProvider = timeProvider;
     }
 
-    public CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode)
+    public CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode, PlatformRole platformRole = PlatformRole.NONE)
     {
         var password = _generator.Generate(credentialMode);
         var now = _timeProvider.GetUtcNow();
@@ -45,7 +45,7 @@ public class UserAccountProvisioner : IUserAccountProvisioner
             Name = trimmedName,
             PasswordHash = _passwordHasher.HashPassword(password),
             Status = UserStatus.ACTIVE,
-            PlatformRole = PlatformRole.NONE,
+            PlatformRole = platformRole,
             FailedLoginAttempts = 0,
             LockedUntil = null,
             MustChangePassword = true,

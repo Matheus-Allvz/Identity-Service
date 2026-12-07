@@ -214,6 +214,42 @@ curl -s -X POST "$IDENTITY_URL/api/v1/tenants/01900000-0000-7000-8000-0000000000
 
 > Cada cadastro publica o evento `usuario_cadastrado` no Kafka (sem e-mail, nome nem senha). Detalhes em `Alinhamento-Ecossistema-B2B.md` §3.15.
 
+### Passo 9: Montar um Ambiente do Zero pela API (NEW-10: grupo, tenants, usuários e troca de senha)
+Para criar um ambiente novo sem SQL, entre com o **primeiro admin** (conta `PLATFORM_ADMIN` criada na subida a partir das variáveis do `README.md`, seção "Primeiro admin da plataforma"). Use `IDENTITY_URL` e, em `PLATFORM_TOKEN`, o `access_token` do login desse admin (Passo 2, com o e-mail e a senha do admin). Os valores abaixo entre `<...>` são seus; **nada disto vai para arquivo versionado**.
+
+**9.1 Grupo econômico (EP-19):**
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/economic-groups" \
+  -H "Authorization: Bearer $PLATFORM_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"<nome-do-grupo>"}' | jq .
+```
+> `201` com `group_id`. Nome repetido: `409 ERR-CTX-005`. Só `PLATFORM_ADMIN` (outro perfil: `403 ERR-CTX-007`).
+
+**9.2 Tenants (EP-06):** um por empresa, com `group_id` do 9.1, `cnpj` com dígito verificador válido e ainda não usado, `branch_type` (`HQ` ou `BRANCH`) e `scopes` (ex.: `["BUYER","SUPPLIER","TENANT_ADMIN"]`):
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/tenants" \
+  -H "Authorization: Bearer $PLATFORM_TOKEN" -H "Content-Type: application/json" \
+  -d '{"group_id":"<group_id>","cnpj":"<cnpj>","legal_name":"<razao-social>","branch_type":"HQ","geo_lat":-15.79,"geo_lng":-47.88,"scopes":["BUYER","SUPPLIER","TENANT_ADMIN"]}' | jq .
+```
+> `201` com o `id` do tenant e o evento `empresa_cadastrada` com `context_jws` válido.
+
+**9.3 Usuários e vínculos (EP-15 e EP-07):** como no Passo 8.1, com o `role_ids` do papel desejado (os ids dos papéis vêm do catálogo de papéis do ambiente). Quem precisa de dois tenants (o comprador na matriz e na filial) é cadastrado no primeiro e vinculado ao segundo por `POST /api/v1/tenants/{tenant_id}/members` (EP-07; o EP-15 recusa e-mail repetido com `409`).
+
+**9.4 Troca de senha (EP-16):** como no Passo 8.3, para cada usuário, com a `temporary_password` devolvida no cadastro.
+
+**9.5 Conta da plataforma (EP-20) e reemissão (EP-21), opcionais:**
+```bash
+curl -s -X POST "$IDENTITY_URL/api/v1/platform/users" \
+  -H "Authorization: Bearer $PLATFORM_TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"<email>","name":"<nome>","platform_role":"SUPPORT_AGENT"}' | jq .
+
+curl -s -X POST "$IDENTITY_URL/api/v1/platform/users/<user_id>/temporary-password" \
+  -H "Authorization: Bearer $PLATFORM_TOKEN" -H "Content-Type: application/json" -d '{}' | jq .
+```
+> `201` e `200` com `temporary_password` (só nesta resposta). `platform_role`: `PLATFORM_ADMIN` ou `SUPPORT_AGENT`. A reemissão vale só para conta da plataforma que ainda não trocou a senha; sem vínculo a tenant, senão `404 ERR-CTX-008`.
+
+> **Atalho:** a coleção `Docs/postman-carga-contas-teste.json` faz os passos 9.1 a 9.4 e o login de conferência, com **retomada** (cada id fica numa variável; passo com id preenchido é pulado) e parada com mensagem num `409` sem o id. As variáveis (e-mails, senhas, CNPJs, ids de papel) ficam num ambiente local do Postman, vazias no arquivo. As contas de serviço (`order-service`, `catalog-service`) **não** entram nesta carga: são criadas na subida (D-35), conforme a seção das contas de serviço do `README.md`. `produtos:criar` no `BUYER_OPERATOR` fica fora desta UT (D-34 / D-5).
+
 ---
 ## 4-B. Validar o Token no Seu Microsserviço (SDKs)
 

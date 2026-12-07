@@ -19,6 +19,25 @@ x-app-environment: &app-environment
   JWT_KEY_ID: ${JWT_KEY_ID:-key-2026-02}
   TEMP_PASSWORD_TTL_HOURS: ${TEMP_PASSWORD_TTL_HOURS:-72}
   JWT_RSA_PRIVATE_KEY_PEM: ${JWT_RSA_PRIVATE_KEY_PEM:?Defina JWT_RSA_PRIVATE_KEY_PEM no .env}
+  # Primeiro admin da plataforma (NEW-10). Deixe comentado: só o ambiente "integracao" da AWS recebe estas variáveis,
+  # injetadas pela infraestrutura. Em teste local, descomente e defina os valores no .env (fora do Git), depois remova.
+  # O hash tem `$`: no .env use aspas simples (PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$argon2id$...'), senão o
+  # compose interpreta cada `$`. Gere o hash com `docker run --rm -i <imagem> hash-password` (README, "Primeiro admin").
+  # PLATFORM_ADMIN_BOOTSTRAP_EMAIL: ${PLATFORM_ADMIN_BOOTSTRAP_EMAIL}
+  # PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH: ${PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH}
+  # PLATFORM_ADMIN_BOOTSTRAP_NAME: ${PLATFORM_ADMIN_BOOTSTRAP_NAME}
+  # Contas de serviço criadas na subida (NEW-10, D-35; README, "Contas de serviço criadas na subida"). Deixe comentado:
+  # só o ambiente "integracao" da AWS recebe estas variáveis, na rodada 2, com os ids reais de tenant e papel. Aqui o
+  # usuário do contêiner é superusuário e dono das tabelas: a rotina registra "role ignora a RLS" e não cria nada.
+  # O hash tem `$`: no .env use aspas simples (SERVICE_ACCOUNT_BOOTSTRAP_1_SECRET_HASH='$argon2id$...').
+  # SERVICE_ACCOUNT_BOOTSTRAP_1_CLIENT_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_1_CLIENT_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_1_TENANT_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_1_TENANT_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_1_ROLE_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_1_ROLE_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_1_SECRET_HASH: ${SERVICE_ACCOUNT_BOOTSTRAP_1_SECRET_HASH}
+  # SERVICE_ACCOUNT_BOOTSTRAP_2_CLIENT_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_2_CLIENT_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_2_TENANT_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_2_TENANT_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_2_ROLE_ID: ${SERVICE_ACCOUNT_BOOTSTRAP_2_ROLE_ID}
+  # SERVICE_ACCOUNT_BOOTSTRAP_2_SECRET_HASH: ${SERVICE_ACCOUNT_BOOTSTRAP_2_SECRET_HASH}
 
 services:
   identity-service-blue:

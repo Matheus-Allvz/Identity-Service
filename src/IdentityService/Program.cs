@@ -20,6 +20,13 @@ using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M15Docs;
 using IdentityService.Modules.M16ContasServico;
 
+// Subcomando da imagem (T-002): imprime o hash Argon2id da senha lida da entrada padrão e sai, sem subir o servidor.
+if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.HashPasswordCommand.Name)
+{
+    Environment.Exit(IdentityService.Modules.M01Login.HashPasswordCommand.RunWithConsole());
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // PRS-54: Decodificação Latin-1 para headers em Kestrel
@@ -86,6 +93,7 @@ if (!isTesting && !app.Environment.IsDevelopment())
 }
 
 // Migrações no arranque quando connection string está disponível
+var migrationsOk = false;
 if (!string.IsNullOrWhiteSpace(dbConnectionString))
 {
     try
@@ -96,6 +104,7 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
             app.Logger);
         var autoMigrate = IdentityService.Modules.M11Esquema.SchemaMigrator.ResolveAutoMigrate(builder.Configuration);
         await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(dbConnectionString, autoMigrate, app.Logger);
+        migrationsOk = true;
     }
     catch (Exception ex)
     {
@@ -105,6 +114,74 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
             Environment.Exit(1);
             return;
         }
+    }
+}
+
+// NEW-10 (T-004): cria o primeiro PLATFORM_ADMIN a partir das variáveis PLATFORM_ADMIN_BOOTSTRAP_*, depois das migrações
+// e antes de aceitar tráfego. Sem as variáveis, não toca no banco.
+// Só roda se as migrações terminaram bem (com migração pendente e AUTO_MIGRATE=false a subida já falhou antes).
+if (migrationsOk && !string.IsNullOrWhiteSpace(dbConnectionString))
+{
+    // T-005: fora de Development e Testing, configuração inválida ou erro de banco na criação encerram a subida.
+    var strictBootstrap = !isTesting && !app.Environment.IsDevelopment();
+    try
+    {
+        var bootstrap = await IdentityService.Modules.M01Login.PlatformAdminBootstrapper.RunAsync(app.Services, app.Configuration, app.Logger);
+        if (bootstrap.Outcome == IdentityService.Modules.M01Login.PlatformAdminBootstrapOutcome.Invalid)
+        {
+            if (strictBootstrap)
+            {
+                StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Primeiro admin da plataforma inválido: {bootstrap.Detail}");
+                Environment.Exit(1);
+                return;
+            }
+
+            app.Logger.LogWarning("Primeiro admin da plataforma não será criado: {Detail}.", bootstrap.Detail);
+        }
+    }
+    catch (Exception ex)
+    {
+        if (strictBootstrap)
+        {
+            // Só o tipo do erro: a mensagem do banco pode trazer valores.
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup",
+                $"Falha ao criar o primeiro admin da plataforma ({ex.GetType().Name}); nenhuma conta parcial foi gravada.");
+            Environment.Exit(1);
+            return;
+        }
+
+        throw;
+    }
+
+    // T-015 (D-35): contas de serviço de SERVICE_ACCOUNT_BOOTSTRAP_<n>_*, gravadas com a role de login (sem SET ROLE),
+    // limitadas ao tenant de cada conta. Role que ignora a RLS ou sem INSERT: só registra e a subida segue.
+    try
+    {
+        var accounts = await ServiceAccountBootstrapper.RunAsync(dbConnectionString, app.Configuration, app.Logger);
+        if (accounts.Outcome == ServiceAccountBootstrapOutcome.Invalid)
+        {
+            if (strictBootstrap)
+            {
+                StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Contas de serviço inválidas: {accounts.Detail}");
+                Environment.Exit(1);
+                return;
+            }
+
+            app.Logger.LogWarning("Contas de serviço: configuração inválida: {Detail}.", accounts.Detail);
+        }
+    }
+    catch (Exception ex)
+    {
+        if (strictBootstrap)
+        {
+            // Só o tipo do erro: a mensagem do banco pode trazer valores.
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup",
+                $"Falha ao criar as contas de serviço ({ex.GetType().Name}).");
+            Environment.Exit(1);
+            return;
+        }
+
+        throw;
     }
 }
 

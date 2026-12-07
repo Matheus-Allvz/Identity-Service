@@ -16,6 +16,7 @@ public static class ModuleRegistration
     public static IEndpointRouteBuilder MapM04Tenants(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapPost("/api/v1/tenants", CreateTenantEndpoint.HandleAsync);
+        endpoints.MapPost("/api/v1/economic-groups", CreateEconomicGroupEndpoint.HandleAsync);
         return endpoints;
     }
 }
