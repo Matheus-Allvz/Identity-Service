@@ -21,8 +21,11 @@
 #   - O proximo aws-sync-env.sh da infra REESCREVE o .env.usuarios e APAGA o bloco: avise a infra
 #     antes e rode de novo se o sync passar entre a gravacao e o reinicio.
 #   - Este workflow NAO reinicia o servico. O reinicio e o workflow_dispatch do deploy.yml.
-#   - Cada aplicacao faz copia do arquivo antes (.env.usuarios.bak-identity-bootstrap-<data>) e
-#     nao toca nas outras linhas. O script que edita o arquivo e .github/scripts/identity-bootstrap-env.sh.
+#   - Cada aplicacao faz copia do arquivo antes (.env.usuarios.bak-identity-bootstrap-<data>; so a mais
+#     recente fica) e nao toca nas outras linhas. A copia guarda o bloco e o resto do arquivo (segredos da
+#     infra): remover-tudo apaga TODAS as copias .bak-identity-bootstrap-* e nao cria nenhuma.
+#   - ANTES do primeiro aplicar-admin, confirme com a infra como o .env.usuarios e lido: env_file do compose
+#     remove as aspas simples; `docker run --env-file` as mantem literais (o hash chegaria com aspas). O script que edita o arquivo e .github/scripts/identity-bootstrap-env.sh.
 #   - So o ambiente "integracao" recebe estas variaveis. Remova-as depois de confirmar o admin
 #     e as contas (acao remover-tudo, seguida de reinicio).
 # ==============================================================================

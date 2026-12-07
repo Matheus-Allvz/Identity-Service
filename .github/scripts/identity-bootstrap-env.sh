@@ -16,8 +16,10 @@
 #
 # Regras:
 #   - So mexe dentro dos blocos; nenhuma outra linha do arquivo e alterada.
-#   - Aplicar e idempotente: substitui o bloco do grupo se ja existir. Antes de qualquer
-#     mudanca faz copia do arquivo (<arquivo>.bak-identity-bootstrap-<data>).
+#   - Aplicar e idempotente: substitui o bloco do grupo se ja existir. Antes de mudar faz copia
+#     do arquivo (<arquivo>.bak-identity-bootstrap-<data>) e mantem so a copia mais recente.
+#     A copia tem o bloco e as demais linhas do arquivo (segredos de outras equipes): nao e
+#     para ficar. Remover apaga TODAS as copias deste script (e nao cria nenhuma).
 #   - Cada linha do corpo e NOME='valor' (aspas simples por causa do `$` do hash Argon2id;
 #     uma aspa simples dentro do valor vem como '\''). So aceita nomes PLATFORM_ADMIN_BOOTSTRAP_*
 #     e SERVICE_ACCOUNT_BOOTSTRAP_*.
@@ -52,11 +54,25 @@ sem_bloco() {
   ' "$2"
 }
 
+# Copia o arquivo e apaga as copias antigas deste script: sobra so a mais recente.
 copia_de_seguranca() {
-  local dest
+  local dest f
   dest="$1.bak-${PREFIX}-$(date +%Y%m%d%H%M%S)"
   cp -p "$1" "$dest"
-  echo "copia de seguranca: $dest"
+  for f in "$1".bak-${PREFIX}-*; do
+    [[ "$f" == "$dest" ]] || rm -f -- "$f"
+  done
+  echo "copia de seguranca (so a mais recente): $dest"
+}
+
+# Apaga todas as copias deste script ao lado do arquivo (guardam hash e o resto do arquivo).
+apagar_copias() {
+  local f n=0
+  for f in "$1".bak-${PREFIX}-*; do
+    [[ -e "$f" ]] || continue
+    rm -f -- "$f"; n=$((n + 1))
+  done
+  echo "copias de seguranca apagadas: $n"
 }
 
 gravar() { # $1 = arquivo, $2 = conteudo temporario; preserva dono e permissao do arquivo original
@@ -95,13 +111,14 @@ case "$acao" in
     alvo="$grupo"; [[ "$grupo" == "todos" ]] && alvo='*'
     if ! grep -q "^${BEGIN_TAG}" "$arquivo" || { [[ "$alvo" != '*' ]] && ! grep -qx "${BEGIN_TAG}${alvo}" "$arquivo"; }; then
       echo "nada a remover em $arquivo (bloco '${grupo}' ausente)."
+      apagar_copias "$arquivo"
       exit 0
     fi
     tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
-    copia_de_seguranca "$arquivo"
     sem_bloco "$alvo" "$arquivo" > "$tmp"
     gravar "$arquivo" "$tmp"
     echo "bloco '${grupo}' removido de $arquivo."
+    apagar_copias "$arquivo"
     ;;
   conferir)
     arquivo="${2:-}"

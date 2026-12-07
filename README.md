@@ -245,12 +245,13 @@ As variáveis do primeiro admin e das contas de serviço entram no `/opt/portal-
 3. Faça a carga pela API, guarde os ids reais e rode `aplicar-contas` com os secrets das contas; reinicie pelo Deploy e confira com `POST /api/v1/auth/token`.
 4. Rode `remover-tudo`, reinicie pelo Deploy e **apague os secrets** do repositório (`gh secret delete <NOME>`). Use `conferir` antes e depois para ver o estado.
 
-**Como é gravado.** Cada grupo vai num bloco delimitado (`# BEGIN identity-bootstrap:admin` ... `# END identity-bootstrap:admin`, e `contas`), com `NOME='valor'` entre **aspas simples** por causa do `$` do hash. A aplicação é idempotente (substitui o bloco do grupo), faz cópia do arquivo antes (`.env.usuarios.bak-identity-bootstrap-<data>`) e não toca nas outras linhas. Os valores são mascarados no log (`::add-mask::`); o workflow recusa hash fora do formato Argon2id sem mostrá-lo. O script que edita o arquivo é `.github/scripts/identity-bootstrap-env.sh`, testado localmente com arquivo de exemplo.
+**Como é gravado.** Cada grupo vai num bloco delimitado (`# BEGIN identity-bootstrap:admin` ... `# END identity-bootstrap:admin`, e `contas`), com `NOME='valor'` entre **aspas simples** por causa do `$` do hash. A aplicação é idempotente (substitui o bloco do grupo), faz cópia do arquivo antes (`.env.usuarios.bak-identity-bootstrap-<data>`, **só a mais recente fica**) e não toca nas outras linhas. A cópia guarda o bloco e o resto do `.env.usuarios` (segredos da infra), por isso é temporária: **`remover-tudo` (e qualquer remoção) também apaga todas as cópias `*.bak-identity-bootstrap-*`** e não cria nenhuma. Os valores são mascarados no log (`::add-mask::`); o workflow recusa hash fora do formato Argon2id sem mostrá-lo. O script que edita o arquivo é `.github/scripts/identity-bootstrap-env.sh`, testado localmente com arquivo de exemplo.
 
 **Avisos.**
 - O hash vai no comando SSM e **fica no histórico do SSM** (a pessoa aceitou); é hash Argon2id, nunca a senha.
 - O próximo `aws-sync-env.sh` da infra **reescreve o `.env.usuarios` e apaga o bloco**. Avise a infra antes e, se o sync rodar entre a gravação e o reinício, aplique de novo.
 - Só o ambiente "integracao" recebe estas variáveis. Remova-as depois de confirmar o admin e as contas.
+- **Antes do primeiro `aplicar-admin`**, confirme com a infra, no `aws-deploy-service.sh` e no `docker-compose.aws.yml`, como o `.env.usuarios` é lido. O `env_file` do `docker compose` remove as aspas simples; `docker run --env-file` as mantém literais, e então o hash chegaria com aspas, o bootstrap daria configuração inválida e, fora de `Development`, a subida do `usuarios-service` encerraria com saída 1. Se a leitura não for por `env_file` do compose, grave sem aspas (o hash não tem espaço nem aspa) ou escape o `$` como `$$`, conforme o leitor, antes de rodar.
 
 ---
 
