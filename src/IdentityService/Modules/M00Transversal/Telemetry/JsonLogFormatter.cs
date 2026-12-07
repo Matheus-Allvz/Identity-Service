@@ -20,17 +20,6 @@ public sealed class JsonLogFormatter : ConsoleFormatter
         _service = ObservabilitySettings.ServiceLabel(configuration);
     }
 
-    private static string LevelName(LogLevel level) => level switch
-    {
-        LogLevel.Trace => "TRACE",
-        LogLevel.Debug => "DEBUG",
-        LogLevel.Information => "INFO",
-        LogLevel.Warning => "WARN",
-        LogLevel.Error => "ERROR",
-        LogLevel.Critical => "CRITICAL",
-        _ => "INFO"
-    };
-
     public override void Write<TState>(in LogEntry<TState> logEntry, IExternalScopeProvider? scopeProvider, TextWriter textWriter)
     {
         var message = logEntry.Formatter?.Invoke(logEntry.State, logEntry.Exception);
@@ -54,26 +43,43 @@ public sealed class JsonLogFormatter : ConsoleFormatter
             }
         }, 0);
 
+        textWriter.WriteLine(Serialize(LevelName(logEntry.LogLevel), _service, logEntry.Category, message, correlationId, logEntry.Exception));
+    }
+
+    /// <summary>Uma linha JSON no formato do serviço (também usada nas mensagens de subida fora do ILogger).</summary>
+    public static string Serialize(string level, string service, string category, string? message, string? correlationId, Exception? exception)
+    {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
             writer.WriteString("timestamp", DateTimeOffset.UtcNow.ToString("O"));
-            writer.WriteString("level", LevelName(logEntry.LogLevel));
-            writer.WriteString("service", _service);
-            writer.WriteString("category", logEntry.Category);
+            writer.WriteString("level", level);
+            writer.WriteString("service", service);
+            writer.WriteString("category", category);
             writer.WriteString("message", message);
             if (correlationId is not null)
             {
                 writer.WriteString("correlationId", correlationId);
             }
-            if (logEntry.Exception is not null)
+            if (exception is not null)
             {
-                writer.WriteString("exception", $"{logEntry.Exception.GetType().FullName}: {logEntry.Exception.Message}");
+                writer.WriteString("exception", $"{exception.GetType().FullName}: {exception.Message}");
             }
             writer.WriteEndObject();
         }
 
-        textWriter.WriteLine(System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
+
+    public static string LevelName(LogLevel level) => level switch
+    {
+        LogLevel.Trace => "TRACE",
+        LogLevel.Debug => "DEBUG",
+        LogLevel.Information => "INFO",
+        LogLevel.Warning => "WARN",
+        LogLevel.Error => "ERROR",
+        LogLevel.Critical => "CRITICAL",
+        _ => "INFO"
+    };
 }

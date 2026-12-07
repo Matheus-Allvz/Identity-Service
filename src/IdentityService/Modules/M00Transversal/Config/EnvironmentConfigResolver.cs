@@ -56,6 +56,57 @@ public static class EnvironmentConfigResolver
         return null;
     }
 
+    public const int DefaultConnectTimeoutSeconds = 5;
+    public const int DefaultCommandTimeoutSeconds = 10;
+
+    /// <summary>
+    /// Connection string do tempo de execução: a resolvida mais os timeouts de conexão e de comando do Npgsql
+    /// (DB_CONNECT_TIMEOUT_SECONDS, padrão 5; DB_COMMAND_TIMEOUT_SECONDS, padrão 10), para que o banco fora do ar
+    /// vire 503 ERR-SYS-002 em segundos e não depois de um minuto. Timeout ou Command Timeout já escritos na
+    /// própria connection string prevalecem. Valor inválido (não inteiro entre 1 e 600) impede a subida.
+    /// </summary>
+    public static string? ResolveRuntimePostgresConnectionString(IConfiguration configuration)
+    {
+        var resolved = ResolvePostgresConnectionString(configuration);
+        if (string.IsNullOrWhiteSpace(resolved))
+        {
+            return resolved;
+        }
+
+        var connect = ReadSeconds(configuration, "DB_CONNECT_TIMEOUT_SECONDS", DefaultConnectTimeoutSeconds);
+        var command = ReadSeconds(configuration, "DB_COMMAND_TIMEOUT_SECONDS", DefaultCommandTimeoutSeconds);
+
+        // O builder do Npgsql "contém" todas as chaves (com valor padrão); o genérico só as escritas de fato.
+        var written = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = resolved };
+        var builder = new NpgsqlConnectionStringBuilder(resolved);
+        if (!written.ContainsKey("Timeout") && !written.ContainsKey("Connection Timeout"))
+        {
+            builder.Timeout = connect;
+        }
+        if (!written.ContainsKey("Command Timeout") && !written.ContainsKey("CommandTimeout"))
+        {
+            builder.CommandTimeout = command;
+        }
+
+        return builder.ConnectionString;
+    }
+
+    private static int ReadSeconds(IConfiguration configuration, string key, int fallback)
+    {
+        var raw = configuration[key];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return fallback;
+        }
+
+        if (int.TryParse(raw.Trim(), out var value) && value is >= 1 and <= 600)
+        {
+            return value;
+        }
+
+        throw new FormatException($"{key} inválida: use um inteiro de 1 a 600 (segundos).");
+    }
+
     public static string? ResolveRedisConnectionString(IConfiguration configuration)
     {
         var direct = configuration["REDIS_CONNECTION_STRING"];

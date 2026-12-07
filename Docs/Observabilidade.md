@@ -65,6 +65,16 @@ sum by (topic) (increase(identity_outbox_failures_total{final="true"}[1h]))
 sum(rate(identity_jwks_requests_total[5m]))
 ```
 
+Na rota `GET /metrics` (NEW-09, §5) os contadores `identity.*` saem como `counter` com `_total` e sem prefixo do meter (`identity_tokens_issued_total`), e as séries HTTP do guia são `http_requests_total` (counter) e `http_request_duration_seconds` (histograma). As consultas equivalentes a partir do `/metrics`:
+
+```promql
+# Proporção de erros de servidor (5xx)
+sum(rate(http_requests_total{status_code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))
+
+# p95 de latência por rota (path = template da rota)
+histogram_quantile(0.95, sum by (le, path) (rate(http_request_duration_seconds_bucket[5m])))
+```
+
 ### Alertas sugeridos
 
 | Condição | Significado provável |
@@ -126,3 +136,8 @@ Com `LOG_FORMAT=json`, cada linha é um objeto com `timestamp` (ISO 8601 com fus
 ### 5.4 IDs de trace no formato X-Ray
 
 Com a exportação OTLP ativa, os IDs de trace novos começam com o carimbo de tempo em segundos (`OpenTelemetry.Extensions.AWS`). Gerador X-Ray com propagação W3C; o propagador `X-Amzn-Trace-Id` **não** é usado.
+
+### 5.5 Logs de subida e ruído do EF
+
+- Com `LOG_FORMAT=json`, também saem em JSON as mensagens fatais da subida (variáveis obrigatórias ausentes, falha de migração, schema inexistente) e os logs do cliente Kafka (librdkafka), que antes iam em texto para o stderr.
+- As categorias `Microsoft.EntityFrameworkCore.Database.Command` e `IdentityService.Modules.M14Eventos.OutboxPublisherWorker` ficam em `Warning` por padrão: sem isso o EF registra em INFO cada comando do polling da outbox (a cada 500 ms). Erros continuam aparecendo. Para voltar ao detalhe, defina `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Information` (a configuração prevalece sobre o padrão).

@@ -499,3 +499,15 @@ A especificação congelada no Gate 4 (`spec.sha256`) mantém-se intacta. As mel
 | UT-6-08 | NEW-09 Observabilidade no padrão da infraestrutura (`/metrics`, X-Ray, `traceparent`, logs JSON) | M-00, M-14 | EP-18 (`GET /metrics`), header `traceparent` (D-30) | UT-6-06; D-30 | Requisitos propostos (§6B da adenda); desenho e construção pendentes |
 
 Postergadas sem data: EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico). Gates por UT: §8 da adenda.
+
+
+## 13. Divergências conhecidas entre a spec congelada e a implementação
+
+Registo de achados **documentais** do relatório de QA de ponta a ponta (`Docs/Relatorio-QA-E2E-2026-12-06.md`, de 2026-12-06, §A-07 e §A-08). Decisão da pessoa em 2026-12-06: ficam **só registados**, sem mudar código nem os ficheiros congelados (nenhum dos 23 de `spec.sha256` é alterado). Qualquer reconciliação do texto congelado exige CR-nn aprovado pelo PO (§9). Ordem de precedência usada: `10` §1 item 3 (RN do módulo dono e RG; depois CA; depois contratos; depois dados).
+
+| ID | Origem | Spec congelada diz | Implementação atual | Qual vale e porquê | Ação |
+|---|---|---|---|---|---|
+| A-07 | Relatório de QA, 2026-12-06 (Baixa, documental, M-07) | `Cache-Control: public, max-age=300` no EP-10: `40` §1, PRS-44 (D-10), RN-91 e CA-11.1 (`50-modulos/M-07`) | `public, max-age=3600, stale-while-revalidate=86400` em `GET /.well-known/jwks.json` (`M07Chaves/ModuleRegistration.cs`) | **Vale o comportamento implementado, por decisão da pessoa (2026-12-06), e não pela precedência**: a RN-91 (nível 1) e o CA-11.1 concordam em 300 s, então a precedência do `10` §1 item 3 não resolve esta divergência. Justificativa: coerência com o cache local de cerca de 1 h dos SDKs de verificação (RN-QW03.2, `Docs/Especificacao-Melhorias-Pos-MVP.md` §2.2) e com o TTL canónico já comunicado aos consumidores em `Docs/Alinhamento-Ecossistema-B2B.md` (1 h, com tolerância de 24 h se o JWKS cair). O texto congelado de PRS-44, RN-91, CA-11.1 e `40` §1 **não é editado** | Só registo. Sem CR neste momento; se o PO quiser o texto congelado alinhado, abrir CR |
+| A-08 | Relatório de QA, 2026-12-06 (Baixa, documental, M-03) | CA-03.1 (`50-modulos/M-03-troca-contexto`): troca para `MACRO_GROUP` com 50 tenants "…e roles vazio" | `MACRO_GROUP` devolve `roles` e `permissions` = interseção, sobre todos os tenants do conjunto, dos conjuntos da RG-01 (RG-12, `10` §3.5 e §3.6) | **Vale a RG-12**: pela ordem de precedência do `10` §1 item 3, RN/RG (nível 1) prevalece sobre o CA (nível 2). O CA-03.1 tem texto desatualizado; a implementação segue a regra. O CA-03.1 **não é editado** (módulo congelado); o resultado "roles vazio" só ocorre quando a interseção é vazia | Só registo. Ao revisar o texto do CA-03.1 (CR futuro), trocar "roles vazio" por "roles = interseção (RG-12)" |
+
+Nenhum destes dois itens altera código, contrato HTTP, esquema ou teste.

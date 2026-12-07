@@ -2,6 +2,7 @@ using System.Text;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
@@ -32,7 +33,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var isTesting = builder.Environment.IsEnvironment("Testing") || args.Contains("--testing");
-var dbConnectionString = EnvironmentConfigResolver.ResolvePostgresConnectionString(builder.Configuration);
+var dbConnectionString = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(builder.Configuration);
 var redisConnectionString = EnvironmentConfigResolver.ResolveRedisConnectionString(builder.Configuration);
 var kafkaBootstrapServers = builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"];
 
@@ -43,7 +44,7 @@ if (!isTesting)
         string.IsNullOrWhiteSpace(redisConnectionString) ||
         string.IsNullOrWhiteSpace(kafkaBootstrapServers))
     {
-        Console.Error.WriteLine("Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
+        StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", "Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
         Environment.Exit(1);
         return;
     }
@@ -68,6 +69,22 @@ builder.Services.AddM14Eventos(builder.Configuration);
 
 var app = builder.Build();
 
+// A-03: fora de Development e Testing, a chave de assinatura é validada na subida (PEM ilegível, não RSA ou
+// menor que 2048 bits encerra o processo); antes o serviço subia e respondia 500 em todas as rotas.
+if (!isTesting && !app.Environment.IsDevelopment())
+{
+    try
+    {
+        _ = app.Services.GetRequiredService<IdentityService.Modules.M00Transversal.Auth.ISigningKey>();
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Chave de assinatura inválida: {ex.Message}");
+        Environment.Exit(1);
+        return;
+    }
+}
+
 // Migrações no arranque quando connection string está disponível
 if (!string.IsNullOrWhiteSpace(dbConnectionString))
 {
@@ -84,7 +101,7 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
     {
         if (!isTesting)
         {
-            Console.Error.WriteLine($"Falha ao executar migrações: {ex.Message}");
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Falha ao executar migrações: {ex.Message}");
             Environment.Exit(1);
             return;
         }

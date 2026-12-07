@@ -2,6 +2,7 @@ using IdentityService.Modules.M11Esquema.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
 
 namespace IdentityService.Modules.M11Esquema;
 
@@ -13,6 +14,9 @@ namespace IdentityService.Modules.M11Esquema;
 public static class SchemaMigrator
 {
     public const string AutoMigrateVariable = "AUTO_MIGRATE";
+
+    // Chave fixa do pg_advisory_lock que serializa a migração entre processos (sem DDL, sem privilégio extra).
+    private const long MigrationLockKey = 0x1D3A71_0C0A11E5;
 
     /// <summary>Ausente ou vazio → true (comportamento atual). Aceita true/false/1/0; qualquer outro valor falha.</summary>
     public static bool ResolveAutoMigrate(IConfiguration configuration)
@@ -63,7 +67,14 @@ public static class SchemaMigrator
     public static async Task MigrateAsync(string connectionString, bool autoMigrate = true, ILogger? logger = null)
     {
         var optionsBuilder = new DbContextOptionsBuilder<IdentityDbContext>();
-        optionsBuilder.UseNpgsql(connectionString).UseSnakeCaseNamingConvention();
+        // Migrações podem levar mais que o Command Timeout curto do tempo de execução (A-09).
+        var migrationConnection = new NpgsqlConnectionStringBuilder(connectionString);
+        if (migrationConnection.CommandTimeout is > 0 and < 300)
+        {
+            migrationConnection.CommandTimeout = 300;
+        }
+
+        optionsBuilder.UseNpgsql(migrationConnection.ConnectionString).UseSnakeCaseNamingConvention();
         await using var dbContext = new IdentityDbContext(optionsBuilder.Options);
 
         // Somente leitura: o repositório de histórico do EF não cria nada ao consultar.
@@ -89,10 +100,49 @@ public static class SchemaMigrator
             throw new InvalidOperationException(message);
         }
 
-        logger?.LogInformation(
-            "Aplicando {Count} migração(ões) pendente(s): {Pending}. Já aplicadas: {Applied}.",
-            pending.Count, string.Join(", ", pending), applied.Count);
-        await dbContext.Database.MigrateAsync();
-        logger?.LogInformation("Migrações aplicadas: {Pending}.", string.Join(", ", pending));
+        // A-02: o lock só vale quando de fato vai migrar (o caminho só leitura acima nunca o toma). Dois processos
+        // subindo juntos numa base vazia se serializam: o segundo espera e, ao entrar, vê que não há pendências.
+        await using var lockConnection = new NpgsqlConnection(
+            new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
+        await lockConnection.OpenAsync();
+        await using (var lockCommand = new NpgsqlCommand("SELECT pg_advisory_lock(@key)", lockConnection))
+        {
+            lockCommand.Parameters.AddWithValue("key", MigrationLockKey);
+            lockCommand.CommandTimeout = 0; // espera o outro processo terminar de migrar
+            await lockCommand.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            // Relê o histórico já com o lock: outro processo pode ter migrado enquanto esperávamos.
+            var appliedNow = (await history.GetAppliedMigrationsAsync()).Select(h => h.MigrationId).ToList();
+            var pendingNow = known.Except(appliedNow, StringComparer.Ordinal).ToList();
+            if (pendingNow.Count == 0)
+            {
+                logger?.LogInformation(
+                    "Outro processo já aplicou as migrações pendentes ({Applied} no histórico): nada a aplicar.", appliedNow.Count);
+                return;
+            }
+
+            logger?.LogInformation(
+                "Aplicando {Count} migração(ões) pendente(s): {Pending}. Já aplicadas: {Applied}.",
+                pendingNow.Count, string.Join(", ", pendingNow), appliedNow.Count);
+            await dbContext.Database.MigrateAsync();
+            logger?.LogInformation("Migrações aplicadas: {Pending}.", string.Join(", ", pendingNow));
+        }
+        finally
+        {
+            // Fechar a conexão também libera o lock; o unlock explícito só evita esperar o fechamento.
+            try
+            {
+                await using var unlock = new NpgsqlCommand("SELECT pg_advisory_unlock(@key)", lockConnection);
+                unlock.Parameters.AddWithValue("key", MigrationLockKey);
+                await unlock.ExecuteNonQueryAsync();
+            }
+            catch
+            {
+                // a conexão será descartada logo em seguida
+            }
+        }
     }
 }
