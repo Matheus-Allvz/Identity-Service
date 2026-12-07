@@ -79,7 +79,7 @@ if (!isTesting && !app.Environment.IsDevelopment())
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"Chave de assinatura inválida: {ex.Message}");
+        StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Chave de assinatura inválida: {ex.Message}");
         Environment.Exit(1);
         return;
     }

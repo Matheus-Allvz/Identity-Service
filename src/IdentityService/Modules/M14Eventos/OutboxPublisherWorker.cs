@@ -100,47 +100,77 @@ public class OutboxPublisherWorker : BackgroundService
 
         try
         {
+            // A-01: enfileira o lote inteiro no producer e só então espera as confirmações. Antes cada mensagem
+            // esperava a anterior, então um lote de 50 com o broker fora segurava a transação por 50 x timeout.
+            // A ordem por partição é preservada (producer idempotente, uma fila por partição).
+            var inFlight = new List<(OutboxMessage Message, Task<DeliveryResult<string, string>>? Delivery, Exception? EnqueueError)>();
             foreach (var message in messages)
             {
                 if (cancellationToken.IsCancellationRequested)
                     break;
 
-                var kafkaHeaders = new Headers();
-                if (!string.IsNullOrWhiteSpace(message.Headers))
+                try
                 {
-                    var headersDict = JsonSerializer.Deserialize<Dictionary<string, string>>(message.Headers);
-                    if (headersDict != null)
+                    var kafkaHeaders = new Headers();
+                    if (!string.IsNullOrWhiteSpace(message.Headers))
                     {
-                        foreach (var (k, v) in headersDict)
+                        var headersDict = JsonSerializer.Deserialize<Dictionary<string, string>>(message.Headers);
+                        if (headersDict != null)
                         {
-                            kafkaHeaders.Add(k, Encoding.UTF8.GetBytes(v));
+                            foreach (var (k, v) in headersDict)
+                            {
+                                kafkaHeaders.Add(k, Encoding.UTF8.GetBytes(v));
+                            }
                         }
                     }
+
+                    var kafkaMessage = new Message<string, string>
+                    {
+                        Key = message.PartitionKey,
+                        Value = message.Payload,
+                        Headers = kafkaHeaders
+                    };
+
+                    // RN-167: Acks = All e timeout de entrega configurados no produtor
+                    inFlight.Add((message, _producer.ProduceAsync(message.Topic, kafkaMessage, cancellationToken), null));
                 }
-
-                var kafkaMessage = new Message<string, string>
+                catch (Exception ex)
                 {
-                    Key = message.PartitionKey,
-                    Value = message.Payload,
-                    Headers = kafkaHeaders
-                };
+                    inFlight.Add((message, null, ex));
+                }
+            }
 
+            foreach (var (message, delivery, enqueueError) in inFlight)
+            {
                 var now = _timeProvider.GetUtcNow();
 
                 try
                 {
-                    // RN-167: Publicar com Acks = All e timeout 3000 ms configurados no produtor
-                    await _producer.ProduceAsync(message.Topic, kafkaMessage, cancellationToken);
+                    if (enqueueError != null)
+                    {
+                        throw enqueueError;
+                    }
 
-                    // RN-168: Confirmado pelo broker
+                    // RN-168: só a confirmação do broker (relatório de entrega) marca PUBLISHED.
+                    await delivery!;
+
                     message.Status = OutboxStatus.PUBLISHED;
                     message.ProcessedAt = now;
                     publishedCount++;
                     IdentityTelemetry.OutboxPublished(message.Topic);
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Desligamento: não é falha de entrega e não gasta tentativa.
+                    break;
+                }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Falha ao enviar mensagem {EventId} para Kafka.", message.Id);
+                    var possiblyDelivered = ex is ProduceException<string, string> produceException &&
+                                            produceException.DeliveryResult?.Status == PersistenceStatus.PossiblyPersisted;
+                    _logger.LogWarning(ex,
+                        "Falha ao enviar mensagem {EventId} para Kafka (possivelmente entregue: {PossiblyDelivered}).",
+                        message.Id, possiblyDelivered);
 
                     // RN-169: Ciclo de retentativas
                     var nextRetry = message.RetryCount + 1;
@@ -158,13 +188,13 @@ public class OutboxPublisherWorker : BackgroundService
                         message.ProcessedAt = null;
                     }
                 }
-
-                await dbContext.SaveChangesAsync(cancellationToken);
             }
+
+            await dbContext.SaveChangesAsync(CancellationToken.None);
 
             if (transaction != null)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
             }
         }
         finally

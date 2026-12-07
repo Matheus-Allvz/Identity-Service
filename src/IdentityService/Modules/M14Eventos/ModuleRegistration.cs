@@ -15,6 +15,7 @@ public static class ModuleRegistration
         {
             // Falha cedo (antes de subir) se a segurança do Kafka estiver mal configurada.
             KafkaClientSettings.Apply(new ProducerConfig(), configuration);
+            _ = ReadMessageTimeoutMs(configuration);
         }
 
         services.TryAddSingleton<IProducer<string, string>>(sp =>
@@ -26,8 +27,11 @@ public static class ModuleRegistration
             {
                 BootstrapServers = bootstrapServers,
                 Acks = Acks.All,
-                MessageTimeoutMs = 3000,
-                EnableIdempotence = true
+                // A-01: o timeout de entrega cobre as retentativas internas do librdkafka; uma tentativa da outbox
+                // (das 5 da RF-14) só conta como falha quando o producer desistiu de entregar.
+                MessageTimeoutMs = ReadMessageTimeoutMs(config),
+                EnableIdempotence = true,
+                MaxInFlight = 5
             };
 
             KafkaClientSettings.Apply(producerConfig, config);
@@ -56,5 +60,24 @@ public static class ModuleRegistration
         services.AddHostedService<OutboxPublisherWorker>();
 
         return services;
+    }
+
+    public const int DefaultMessageTimeoutMs = 30000;
+
+    /// <summary>KAFKA_MESSAGE_TIMEOUT_MS (1000 a 300000, padrão 30000). Valor inválido impede a subida.</summary>
+    public static int ReadMessageTimeoutMs(IConfiguration configuration)
+    {
+        var raw = configuration["KAFKA_MESSAGE_TIMEOUT_MS"];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return DefaultMessageTimeoutMs;
+        }
+
+        if (int.TryParse(raw.Trim(), out var value) && value is >= 1000 and <= 300000)
+        {
+            return value;
+        }
+
+        throw new InvalidOperationException("KAFKA_MESSAGE_TIMEOUT_MS inválida: use um inteiro de 1000 a 300000 (ms).");
     }
 }

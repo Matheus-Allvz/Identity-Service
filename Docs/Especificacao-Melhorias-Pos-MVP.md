@@ -596,6 +596,29 @@ Detalhadas no `tasks.md` da feature (cartão de tarefas), depois do desenho téc
 
 ---
 
+## 6C. Desvio D-31 — timeout de entrega do produtor Kafka (RN-167 / PRS-63)
+
+> **Estado: decidido e implementado (2026-12-06, D-31).** Origem: achado A-01 do QA E2E (`Docs/Relatorio-QA-E2E-2026-12-06.md`): com o Kafka fora por cerca de 60 s, um evento FAILED chegou duas vezes ao tópico e outro nunca chegou.
+
+**O que o texto congelado diz.** A RN-167 (M-14) e a PRS-63 (`10-nucleo`, linha do produtor Kafka) fixam o produtor Confluent.Kafka com `MessageTimeoutMs = 3000` e `Acks = All`. Essas frases **não são editadas**.
+
+**O desvio.**
+
+| Item | Antes | Agora |
+|---|---|---|
+| `MessageTimeoutMs` | 3000 ms fixo | `KAFKA_MESSAGE_TIMEOUT_MS`, padrão **30000 ms**, inteiro de 1000 a 300000; valor inválido impede a subida; pode voltar a 3000 |
+| `Acks` | `All` | `All` (inalterado) |
+| Idempotência | ligada | ligada, com `MaxInFlight = 5` |
+| Espera do lote | uma mensagem por vez | o lote é enfileirado e as confirmações são aguardadas juntas |
+
+**O que não muda.** A RF-14: até 5 tentativas, `retry_count`, FAILED terminal na quinta falha; o CA-14.8 (o lote inteiro gasta uma tentativa com o broker fora). Só passa a valer que uma tentativa conta como falha quando o produtor desistiu de entregar, e não 3 s depois do envio.
+
+**Semântica de entrega.** *At-least-once*, como já declarado aos consumidores. Se o produtor desistir de uma mensagem que o broker chegou a gravar, o reenvio da outbox pode duplicá-la; consumidores **deduplicam pelo header `event_id`**. Com o padrão de 30 s isso fica bem mais raro. Um evento ainda vai a FAILED se o broker ficar fora por mais que 5 tentativas de `KAFKA_MESSAGE_TIMEOUT_MS`.
+
+**Rastreabilidade.** D-31 (`Etapa2/spec-v2/90-registo.md` §3); testes `QaOutboxTests` (`A01_*`).
+
+---
+
 ## 7. Impacto consolidado nos contratos
 
 | ID | Método e path | Módulo | UT |
