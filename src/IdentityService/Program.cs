@@ -152,6 +152,37 @@ if (migrationsOk && !string.IsNullOrWhiteSpace(dbConnectionString))
 
         throw;
     }
+
+    // T-015 (D-35): contas de serviço de SERVICE_ACCOUNT_BOOTSTRAP_<n>_*, gravadas com a role de login (sem SET ROLE),
+    // limitadas ao tenant de cada conta. Role que ignora a RLS ou sem INSERT: só registra e a subida segue.
+    try
+    {
+        var accounts = await ServiceAccountBootstrapper.RunAsync(dbConnectionString, app.Configuration, app.Logger);
+        if (accounts.Outcome == ServiceAccountBootstrapOutcome.Invalid)
+        {
+            if (strictBootstrap)
+            {
+                StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Contas de serviço inválidas: {accounts.Detail}");
+                Environment.Exit(1);
+                return;
+            }
+
+            app.Logger.LogWarning("Contas de serviço: configuração inválida: {Detail}.", accounts.Detail);
+        }
+    }
+    catch (Exception ex)
+    {
+        if (strictBootstrap)
+        {
+            // Só o tipo do erro: a mensagem do banco pode trazer valores.
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup",
+                $"Falha ao criar as contas de serviço ({ex.GetType().Name}).");
+            Environment.Exit(1);
+            return;
+        }
+
+        throw;
+    }
 }
 
 // Pipeline transversal
