@@ -115,6 +115,13 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
     }
 }
 
+// NEW-10 (T-004): cria o primeiro PLATFORM_ADMIN a partir das variáveis PLATFORM_ADMIN_BOOTSTRAP_*, depois das migrações
+// e antes de aceitar tráfego. Sem as variáveis, não toca no banco.
+if (!string.IsNullOrWhiteSpace(dbConnectionString))
+{
+    await IdentityService.Modules.M01Login.PlatformAdminBootstrapper.RunAsync(app.Services, app.Configuration, app.Logger);
+}
+
 // Pipeline transversal
 app.UseM00Transversal();
 
