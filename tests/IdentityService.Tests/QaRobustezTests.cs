@@ -172,6 +172,39 @@ public class QaRobustezTests
         Assert.DoesNotContain("SEGREDO-NAO-E-UMA-CHAVE-PEM", output);
     }
 
+    [Fact(Timeout = 90000)]
+    public async Task A03_Processo_ComPemInvalidaELogFormatJson_FalhaSaiComoLinhaJson()
+    {
+        var dll = typeof(Program).Assembly.Location;
+        var psi = new ProcessStartInfo("dotnet", $"\"{dll}\"")
+        {
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
+        psi.Environment["ASPNETCORE_ENVIRONMENT"] = RealEnvironment;
+        psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
+        psi.Environment["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
+        psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
+        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
+        psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = "SEGREDO-NAO-E-UMA-CHAVE-PEM";
+        psi.Environment["LOG_FORMAT"] = "json";
+
+        using var process = Process.Start(psi)!;
+        var stderr = process.StandardError.ReadToEndAsync();
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        Assert.True(process.WaitForExit(60000), "o processo deveria encerrar na subida");
+        Assert.Equal(1, process.ExitCode);
+
+        var errorOutput = (await stderr).Trim();
+        await stdout;
+        Assert.DoesNotContain("SEGREDO-NAO-E-UMA-CHAVE-PEM", errorOutput);
+        var line = errorOutput.Split((char)10, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Last();
+        using var doc = System.Text.Json.JsonDocument.Parse(line);
+        Assert.Equal("CRITICAL", doc.RootElement.GetProperty("level").GetString());
+        Assert.Contains("Chave de assinatura inválida", doc.RootElement.GetProperty("message").GetString());
+    }
+
     // ---- A-09 ----
 
     [Fact]
