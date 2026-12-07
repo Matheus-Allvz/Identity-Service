@@ -3,6 +3,7 @@ using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace IdentityService.Modules.M14Eventos;
 
@@ -31,7 +32,24 @@ public static class ModuleRegistration
 
             KafkaClientSettings.Apply(producerConfig, config);
 
-            return new ProducerBuilder<string, string>(producerConfig).Build();
+            // Logs do librdkafka pelo ILogger (senão saem em texto no stderr, fora do formato JSON).
+            var kafkaLogger = sp.GetService<ILoggerFactory>()?.CreateLogger("Confluent.Kafka");
+            var builder = new ProducerBuilder<string, string>(producerConfig);
+            if (kafkaLogger is not null)
+            {
+                builder.SetLogHandler((_, message) => kafkaLogger.Log(
+                    message.Level switch
+                    {
+                        SyslogLevel.Emergency or SyslogLevel.Alert or SyslogLevel.Critical => LogLevel.Critical,
+                        SyslogLevel.Error => LogLevel.Error,
+                        SyslogLevel.Warning => LogLevel.Warning,
+                        SyslogLevel.Notice or SyslogLevel.Info => LogLevel.Information,
+                        _ => LogLevel.Debug
+                    },
+                    "{Facility}: {Message}", message.Facility, message.Message));
+            }
+
+            return builder.Build();
         });
 
         services.AddScoped<IEventOutbox, EventOutbox>();

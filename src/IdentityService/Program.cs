@@ -2,6 +2,7 @@ using System.Text;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
@@ -43,7 +44,7 @@ if (!isTesting)
         string.IsNullOrWhiteSpace(redisConnectionString) ||
         string.IsNullOrWhiteSpace(kafkaBootstrapServers))
     {
-        Console.Error.WriteLine("Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
+        StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", "Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
         Environment.Exit(1);
         return;
     }
@@ -84,7 +85,7 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
     {
         if (!isTesting)
         {
-            Console.Error.WriteLine($"Falha ao executar migrações: {ex.Message}");
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Falha ao executar migrações: {ex.Message}");
             Environment.Exit(1);
             return;
         }

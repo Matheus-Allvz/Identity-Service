@@ -158,7 +158,7 @@ public class Observabilidade09Tests
         Assert.DoesNotContain("path=\"/health", body);
 
         // ADR-14: o meter do serviço aparece como identity_*; sem coletores padrão de processo.
-        Assert.Contains("identity_jwks_requests", body);
+        Assert.Contains("# TYPE identity_jwks_requests_total counter", body);
         Assert.DoesNotContain("process_cpu_seconds_total", body);
         Assert.DoesNotContain("dotnet_", body);
     }
