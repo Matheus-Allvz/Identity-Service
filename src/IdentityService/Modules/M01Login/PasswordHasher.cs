@@ -71,7 +71,7 @@ public class PasswordHasher : IPasswordHasher
     /// <summary>
     /// Analisa o hash no formato do banco (<c>$argon2id$v=19$m=19456,t=2,p=1$&lt;sal&gt;$&lt;hash&gt;</c>) sem calcular nada
     /// com a senha e sem lançar exceção: recusa texto vazio, formato ou parâmetros diferentes e sal ou hash que não
-    /// decodificam (ou vazios).
+    /// decodificam ou não têm o tamanho do `HashPassword` (sal de 16 bytes, hash de 32).
     /// </summary>
     public static bool TryParse(string? passwordHash, out byte[] salt, out byte[] hash)
     {
@@ -95,7 +95,8 @@ public class PasswordHasher : IPasswordHasher
         {
             var decodedSalt = DecodeBase64(parts[4]);
             var decodedHash = DecodeBase64(parts[5]);
-            if (decodedSalt.Length == 0 || decodedHash.Length == 0)
+            // Tamanhos exatos do HashPassword: um hash truncado compararia poucos bytes no Verify (e aceitaria senha errada).
+            if (decodedSalt.Length != SaltSize || decodedHash.Length != HashSize)
             {
                 return false;
             }

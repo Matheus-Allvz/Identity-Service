@@ -45,7 +45,12 @@ public class M01PlatformAdminBootstrapTests
             Phc("***não-é-base64***", goodHash),                                         // sal não decodifica
             Phc(goodSalt, "###"),                                                        // hash não decodifica
             Phc("", goodHash),                                                           // sal vazio
-            Phc(goodSalt, "")                                                            // hash vazio
+            Phc(goodSalt, ""),                                                           // hash vazio
+            Phc(Salt(8), goodHash),                                                      // sal curto (8 bytes)
+            Phc(Salt(17), goodHash),                                                     // sal longo
+            Phc(goodSalt, Convert.ToBase64String(RandomNumberGenerator.GetBytes(1))),    // hash truncado (1 byte)
+            Phc(goodSalt, Convert.ToBase64String(RandomNumberGenerator.GetBytes(31))),   // hash 1 byte mais curto
+            Phc(goodSalt, Convert.ToBase64String(RandomNumberGenerator.GetBytes(33)))    // hash mais longo
         ];
 
         foreach (var candidate in rejected)
@@ -199,6 +204,7 @@ public class M01PlatformAdminBootstrapTests
             (Config((E, new string('a', 320) + "@x.co"), (H, hash)), E),             // longo demais
             (Config((E, secretEmail), (H, "$argon2id$v=19$m=65536,t=2,p=1$c2Fs$aGFzaA")), H),   // parâmetros diferentes
             (Config((E, secretEmail), (H, "texto")), H),
+            (Config((E, secretEmail), (H, "$argon2id$v=19$m=19456,t=2,p=1$" + Salt() + "$" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(1)))), H), // hash truncado
             (Config((E, secretEmail), (H, hash), (N, "x")), N),                      // nome curto
             (Config((E, secretEmail), (H, hash), (N, secretName + new string('y', 160))), N) // nome longo
         };
