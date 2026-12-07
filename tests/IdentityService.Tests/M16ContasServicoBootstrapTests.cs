@@ -179,14 +179,11 @@ public class M16ContasServicoBootstrapTests
             }
         }
 
-        using var process = System.Diagnostics.Process.Start(psi)!;
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(90000))
-        {
-            process.Kill(entireProcessTree: true);
-            Assert.Fail("a subida deveria encerrar sozinha com a configuração inválida");
-        }
+        Assert.True(process.WaitForExit(90000), "a subida deveria encerrar sozinha com a configuração inválida");
 
         return (process.ExitCode, await stdout + await stderr);
     }

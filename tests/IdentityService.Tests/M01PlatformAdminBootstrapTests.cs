@@ -137,7 +137,8 @@ public class M01PlatformAdminBootstrapTests
         // Sem variáveis de banco: se o servidor tentasse subir, falharia com a mensagem de variáveis obrigatórias.
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Testing";
 
-        using var process = Process.Start(psi)!;
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         await process.StandardInput.WriteLineAsync(password);
         process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -604,7 +605,8 @@ public class M01PlatformAdminBootstrapE2ETests
             }
         }
 
-        using var process = System.Diagnostics.Process.Start(psi)!;
+        using var owned = OwnedProcess.Start(psi);
+        var process = owned.Process;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         Assert.True(process.WaitForExit(90000), "a subida deveria encerrar sozinha com a configuração inválida");
