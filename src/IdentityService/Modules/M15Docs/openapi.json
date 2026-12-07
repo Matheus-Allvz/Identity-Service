@@ -319,6 +319,95 @@
         }
       }
     },
+    "/api/v1/economic-groups": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "createEconomicGroup",
+        "summary": "Criar grupo econômico",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. O nome é único sem diferenciar maiúsculas e depois do `trim()`. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 160
+                  }
+                }
+              },
+              "example": {
+                "name": "AgroBrasil Participações S.A."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Grupo criado",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "group_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "ACTIVE"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` permissão insuficiente ou token de impersonation"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-005` nome já registrado"
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
       "post": {
         "tags": ["Governança"],
