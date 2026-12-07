@@ -195,6 +195,41 @@ A coleção `Docs/postman-collection-b2b.json` ganhou a pasta "8. Grupo e Contas
 
 ---
 
+## 🤖 Contas de serviço criadas na subida (NEW-10, D-35)
+
+As contas de serviço da carga (`order-service` e `catalog-service`) **não** têm rota: o próprio serviço as cria **na subida**, a partir de variáveis numeradas, quando o `client_id` ainda não existe. Só o ambiente "integracao" da AWS recebe estas variáveis; os outros ambientes, não. Quem executa é a equipe, depois da confirmação final da pessoa.
+
+| Variável | Descrição |
+|---|---|
+| `SERVICE_ACCOUNT_BOOTSTRAP_<n>_CLIENT_ID` | `client_id` da conta: `^[a-z0-9][a-z0-9-]{2,63}$`. |
+| `SERVICE_ACCOUNT_BOOTSTRAP_<n>_TENANT_ID` | UUID **real** do tenant da conta (só existe depois da carga pela API). |
+| `SERVICE_ACCOUNT_BOOTSTRAP_<n>_ROLE_ID` | UUID do papel (um dos 4 papéis fixos); o escopo do papel precisa estar ativo no tenant. |
+| `SERVICE_ACCOUNT_BOOTSTRAP_<n>_SECRET_HASH` | Hash Argon2id do segredo, no formato `$argon2id$v=19$m=19456,t=2,p=1$<sal>$<hash>`, gerado com `hash-password`. **Nunca o segredo em texto.** |
+
+`<n>` começa em 1 (`SERVICE_ACCOUNT_BOOTSTRAP_1_*`, `SERVICE_ACCOUNT_BOOTSTRAP_2_*`, ...) e a leitura para no primeiro `<n>` sem nenhuma das quatro; um `<n>` com só parte delas é inválido. O segredo é aleatório e longo, gerado pela equipe e guardado só num arquivo local fora do repositório; o hash sai do mesmo subcomando do primeiro admin (`docker run --rm -i <imagem> hash-password`, segredo pela entrada padrão). Valores com `$` vão **entre aspas simples**.
+
+**Procedimento em duas rodadas (ambiente "integracao" da AWS):**
+1. **Rodada 1, admin:** injetar as variáveis do primeiro admin (seção acima) e subir o serviço; conferir o login do admin.
+2. **Rodada 1, carga pela API:** rodar a carga das personas (coleção `Docs/postman-carga-contas-teste.json`) e **guardar os ids reais** de grupo e tenants que ela devolve, no arquivo local de estado, fora do Git.
+3. **Rodada 2, contas de serviço:** injetar `SERVICE_ACCOUNT_BOOTSTRAP_1_*` e `SERVICE_ACCOUNT_BOOTSTRAP_2_*` com os ids **reais** de tenant e de papel e reiniciar o serviço. O log deve mostrar `Conta de serviço <client_id>: criada.` para cada conta.
+4. **Conferência:** `POST /api/v1/auth/token` (`grant_type=client_credentials`) com o `client_id` e o segredo de cada conta deve emitir token.
+5. **Remover todas as variáveis** de bootstrap (admin e contas) e confirmar que o serviço sobe sem elas.
+6. **Pedido aos DBAs** (pedido único, que não trava a entrega): `REVOKE INSERT, UPDATE ON usuarios.service_account FROM svc_usuarios`.
+
+**Como a rotina grava.** Com a conexão da própria role de login (`svc_usuarios` na AWS), sem `SET ROLE identity_app`, numa transação por conta que libera só o tenant da conta (`app.allowed_tenants` e `app.write_tenants`; nunca `app.auth_flow`). Grava a conta `ACTIVE` e uma auditoria `USER_CREATED` com `metadata = {"origin":"bootstrap","entity":"service_account","client_id":"<valor>"}`. Nenhum evento, rota ou migração.
+
+**Desfechos no log (só o `client_id` e o desfecho, nunca o hash):**
+- `criada`: a conta foi criada agora.
+- `já existe`: o `client_id` já existe no tenant; nada é alterado, nem em reinício.
+- `client_id já existe, possivelmente noutro tenant; nada alterado`: o `client_id` pertence a outro tenant; nada muda. Confira os ids antes de seguir.
+- `sem permissão; nada criado`: a role não tem `INSERT` (por exemplo depois do `REVOKE`). É só um erro no log e **o serviço sobe**.
+- `role ignora a RLS; contas de serviço não criadas`: a role é superusuária, tem `BYPASSRLS` ou é dona de `service_account`, como o usuário do contêiner na **VPS e no `docker-compose` local**. Nada é gravado e **o serviço sobe**. Por isso as contas só nascem na AWS.
+- Configuração inválida (formato errado, `<n>` incompleto, tenant inexistente ou suspenso, grupo suspenso, escopo do papel inativo): fora de `Development` e `Testing` a subida falha (saída 1) citando só o nome da variável; nesses dois, só alerta. Com várias contas, as válidas processadas antes da inválida já ficam criadas; depois de corrigir, o reinício as trata como `já existe`.
+
+**O que as outras equipes recebem:** o `client_id` e o tenant de cada conta (publicados em `Docs/Alinhamento-Respostas-Equipes.md` §3.6). **Nunca o segredo nem o hash**: eles ficam só no arquivo local da equipe, fora do repositório, e não vão para arquivo versionado, issue ou mensagem.
+
+---
+
 ## 🚀 Como Apresentar o Projeto
 
 Para apresentar a metodologia, a arquitetura do processo e o template modular a equipas técnicas e executivas, utilize o documento mestre:
