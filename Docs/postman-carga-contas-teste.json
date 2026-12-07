@@ -1,0 +1,1501 @@
+{
+  "info": {
+    "_postman_id": "28dc290a-501d-4a06-925d-121702361961",
+    "name": "Identity Service - Carga das personas de teste (NEW-10)",
+    "description": "Carga das personas de teste pela API (NEW-10), na ordem: login do primeiro admin, grupo (EP-19), tenants (EP-06), usuários (EP-15), vínculo do comprador na filial (EP-07), troca de senha (EP-16) e login de conferência. Não contém SQL, senha, hash, token nem id do seed: tudo entra por variável local vazia.\n\nComo usar: crie um ambiente local do Postman (não versionado) e preencha baseUrl, adminEmail, adminPassword, groupName, os três CNPJs (dígito verificador válido e ainda não usados), os e-mails e as senhas definitivas das quatro personas e os quatro ids de papel (roleIdGroupManager, roleIdSupplierSales, roleIdBuyerOperator, roleIdCarrierDispatcher). As variáveis de coleção ou de ambiente com o mesmo nome valem igual; guarde os valores só no ambiente local.\n\nRetomada: cada id capturado (groupId, matrizTenantId, filialTenantId, transportadoraTenantId, *UserId, compradorFilialMemberId) e cada marca senhaTrocada* ficam em variável; o script de pré-requisição pula o passo cujo id já está preenchido. Se uma rota responder 409 e a variável do id estiver vazia, a execução para com a mensagem dizendo qual variável preencher (não existe rota de consulta de grupo, tenant ou usuário: copie o id de quem criou). A senha temporária devolvida pelo EP-15 fica só em variável local da execução, é usada no EP-16 e apagada; nunca é impressa. Se uma rodada parar depois do EP-15 e antes do EP-16, o passo EP-17 reemite a senha temporária na rodada seguinte.\n\nRequer Postman com pm.execution.skipRequest (versões recentes). SUPPORT não faz parte da carga: só o SUPPLIER_SALES. Depois do uso, limpe as variáveis do ambiente (senhas e token).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "groupName",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "matrizCnpj",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "matrizLegalName",
+      "value": "Matriz da carga",
+      "type": "string"
+    },
+    {
+      "key": "filialCnpj",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "filialLegalName",
+      "value": "Filial da carga",
+      "type": "string"
+    },
+    {
+      "key": "transportadoraCnpj",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transportadoraLegalName",
+      "value": "Transportadora da carga",
+      "type": "string"
+    },
+    {
+      "key": "emailAdministrador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaAdministrador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "emailFornecedor",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaFornecedor",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "emailComprador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaComprador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "emailTransportador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaTransportador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "roleIdGroupManager",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "roleIdSupplierSales",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "roleIdBuyerOperator",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "roleIdCarrierDispatcher",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "groupId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "matrizTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "filialTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transportadoraTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "administradorUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fornecedorUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "compradorUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transportadorUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "compradorFilialMemberId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaTrocadaAdministrador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaTrocadaFornecedor",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaTrocadaComprador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "senhaTrocadaTransportador",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminBearerToken",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Login do primeiro admin (criado na subida)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Entra com o PLATFORM_ADMIN criado pela subida do serviço. O token fica só na variável adminBearerToken (vazia no arquivo) e vale cerca de 15 minutos: se a carga demorar, rode este passo de novo.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('baseUrl')) { throw new Error('Preencha a variável baseUrl antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminEmail')) { throw new Error('Preencha a variável adminEmail antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminPassword')) { throw new Error('Preencha a variável adminPassword antes de rodar a carga.'); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "var json = pm.response.json();",
+              "pm.test('Devolve access_token', function () { pm.expect(json.access_token).to.be.a('string'); });",
+              "pm.collectionVariables.set('adminBearerToken', json.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Criar grupo econômico (EP-19)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/economic-groups",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "economic-groups"
+          ]
+        },
+        "description": "Cria o grupo. Pulado quando groupId já está preenchido. Um 409 (nome já existe) sem groupId interrompe a execução.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{groupName}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('groupName')) { throw new Error('Preencha a variável groupName antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('groupId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o grupo econômico: já existe, mas a variável groupId está vazia. Não há rota de consulta: preencha groupId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('groupId', pm.response.json().group_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Criar tenant Matriz (EP-06)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants"
+          ]
+        },
+        "description": "Cria o tenant. O CNPJ precisa ter dígito verificador válido e ser novo (variável matrizCnpj). Pulado quando matrizTenantId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"group_id\": \"{{groupId}}\",\n  \"cnpj\": \"{{matrizCnpj}}\",\n  \"legal_name\": \"{{matrizLegalName}}\",\n  \"branch_type\": \"HQ\",\n  \"geo_lat\": -15.79,\n  \"geo_lng\": -47.88,\n  \"scopes\": [\n    \"BUYER\",\n    \"SUPPLIER\",\n    \"TENANT_ADMIN\"\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('groupId')) { throw new Error('Preencha a variável groupId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('matrizCnpj')) { throw new Error('Preencha a variável matrizCnpj antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('matrizLegalName')) { throw new Error('Preencha a variável matrizLegalName antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('matrizTenantId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o tenant Matriz: já existe, mas a variável matrizTenantId está vazia. Não há rota de consulta: preencha matrizTenantId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('matrizTenantId', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Criar tenant Filial (EP-06)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants"
+          ]
+        },
+        "description": "Cria o tenant. O CNPJ precisa ter dígito verificador válido e ser novo (variável filialCnpj). Pulado quando filialTenantId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"group_id\": \"{{groupId}}\",\n  \"cnpj\": \"{{filialCnpj}}\",\n  \"legal_name\": \"{{filialLegalName}}\",\n  \"branch_type\": \"BRANCH\",\n  \"geo_lat\": -15.79,\n  \"geo_lng\": -47.88,\n  \"scopes\": [\n    \"BUYER\"\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('groupId')) { throw new Error('Preencha a variável groupId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('filialCnpj')) { throw new Error('Preencha a variável filialCnpj antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('filialLegalName')) { throw new Error('Preencha a variável filialLegalName antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('filialTenantId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o tenant Filial: já existe, mas a variável filialTenantId está vazia. Não há rota de consulta: preencha filialTenantId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('filialTenantId', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Criar tenant Transportadora (EP-06)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants"
+          ]
+        },
+        "description": "Cria o tenant. O CNPJ precisa ter dígito verificador válido e ser novo (variável transportadoraCnpj). Pulado quando transportadoraTenantId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"group_id\": \"{{groupId}}\",\n  \"cnpj\": \"{{transportadoraCnpj}}\",\n  \"legal_name\": \"{{transportadoraLegalName}}\",\n  \"branch_type\": \"HQ\",\n  \"geo_lat\": -15.79,\n  \"geo_lng\": -47.88,\n  \"scopes\": [\n    \"CARRIER\"\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('groupId')) { throw new Error('Preencha a variável groupId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('transportadoraCnpj')) { throw new Error('Preencha a variável transportadoraCnpj antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('transportadoraLegalName')) { throw new Error('Preencha a variável transportadoraLegalName antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('transportadoraTenantId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o tenant Transportadora: já existe, mas a variável transportadoraTenantId está vazia. Não há rota de consulta: preencha transportadoraTenantId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('transportadoraTenantId', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cadastrar Administrador do grupo (EP-15)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users"
+          ]
+        },
+        "description": "Cadastra a pessoa com senha temporária. A senha temporária fica só em variável local da execução (tempPasswordAdministrador), é usada na troca (EP-16) e apagada em seguida; nunca é impressa. Pulado quando administradorUserId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailAdministrador}}\",\n  \"name\": \"Administrador do Grupo\",\n  \"credential_mode\": \"TEMPORARY_PASSWORD\",\n  \"role_ids\": [\n    \"{{roleIdGroupManager}}\"\n  ],\n  \"is_owner\": true,\n  \"can_view_group\": true\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('emailAdministrador')) { throw new Error('Preencha a variável emailAdministrador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('roleIdGroupManager')) { throw new Error('Preencha a variável roleIdGroupManager antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('administradorUserId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o usuário administrador: já existe, mas a variável administradorUserId está vazia. Não há rota de consulta: preencha administradorUserId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "var json = pm.response.json();",
+              "pm.collectionVariables.set('administradorUserId', json.user_id);",
+              "pm.variables.set('tempPasswordAdministrador', json.temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Reemitir senha temporária de administrador (EP-17, só na retomada)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users/{{administradorUserId}}/temporary-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users",
+            "{{administradorUserId}}",
+            "temporary-password"
+          ]
+        },
+        "description": "Só roda quando o usuário já existe de uma rodada anterior e a senha ainda não foi trocada (não há senha temporária na execução). Nas demais situações é pulado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('administradorUserId')) { throw new Error('Preencha a variável administradorUserId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaAdministrador') || pm.variables.get('tempPasswordAdministrador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.variables.set('tempPasswordAdministrador', pm.response.json().temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trocar a senha de administrador (EP-16)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/change-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "change-password"
+          ]
+        },
+        "description": "Troca a senha temporária pela definitiva (variável senhaAdministrador). Rota anônima; 204 sem corpo. Marca senhaTrocadaAdministrador e apaga a senha temporária da execução. Pulado quando a troca já foi feita.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailAdministrador}}\",\n  \"current_password\": \"{{tempPasswordAdministrador}}\",\n  \"new_password\": \"{{senhaAdministrador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailAdministrador')) { throw new Error('Preencha a variável emailAdministrador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaAdministrador')) { throw new Error('Preencha a variável senhaAdministrador antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaAdministrador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 204', function () { pm.response.to.have.status(204); });",
+              "pm.collectionVariables.set('senhaTrocadaAdministrador', 'true');",
+              "pm.variables.unset('tempPasswordAdministrador');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cadastrar Fornecedor (EP-15)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users"
+          ]
+        },
+        "description": "Cadastra a pessoa com senha temporária. A senha temporária fica só em variável local da execução (tempPasswordFornecedor), é usada na troca (EP-16) e apagada em seguida; nunca é impressa. Pulado quando fornecedorUserId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailFornecedor}}\",\n  \"name\": \"Fornecedor\",\n  \"credential_mode\": \"TEMPORARY_PASSWORD\",\n  \"role_ids\": [\n    \"{{roleIdSupplierSales}}\"\n  ],\n  \"is_owner\": false,\n  \"can_view_group\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('emailFornecedor')) { throw new Error('Preencha a variável emailFornecedor antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('roleIdSupplierSales')) { throw new Error('Preencha a variável roleIdSupplierSales antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('fornecedorUserId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o usuário fornecedor: já existe, mas a variável fornecedorUserId está vazia. Não há rota de consulta: preencha fornecedorUserId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "var json = pm.response.json();",
+              "pm.collectionVariables.set('fornecedorUserId', json.user_id);",
+              "pm.variables.set('tempPasswordFornecedor', json.temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Reemitir senha temporária de fornecedor (EP-17, só na retomada)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users/{{fornecedorUserId}}/temporary-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users",
+            "{{fornecedorUserId}}",
+            "temporary-password"
+          ]
+        },
+        "description": "Só roda quando o usuário já existe de uma rodada anterior e a senha ainda não foi trocada (não há senha temporária na execução). Nas demais situações é pulado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('fornecedorUserId')) { throw new Error('Preencha a variável fornecedorUserId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaFornecedor') || pm.variables.get('tempPasswordFornecedor')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.variables.set('tempPasswordFornecedor', pm.response.json().temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trocar a senha de fornecedor (EP-16)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/change-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "change-password"
+          ]
+        },
+        "description": "Troca a senha temporária pela definitiva (variável senhaFornecedor). Rota anônima; 204 sem corpo. Marca senhaTrocadaFornecedor e apaga a senha temporária da execução. Pulado quando a troca já foi feita.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailFornecedor}}\",\n  \"current_password\": \"{{tempPasswordFornecedor}}\",\n  \"new_password\": \"{{senhaFornecedor}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailFornecedor')) { throw new Error('Preencha a variável emailFornecedor antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaFornecedor')) { throw new Error('Preencha a variável senhaFornecedor antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaFornecedor')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 204', function () { pm.response.to.have.status(204); });",
+              "pm.collectionVariables.set('senhaTrocadaFornecedor', 'true');",
+              "pm.variables.unset('tempPasswordFornecedor');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cadastrar Comprador (matriz e filial) (EP-15)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users"
+          ]
+        },
+        "description": "Cadastra a pessoa com senha temporária. A senha temporária fica só em variável local da execução (tempPasswordComprador), é usada na troca (EP-16) e apagada em seguida; nunca é impressa. Pulado quando compradorUserId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailComprador}}\",\n  \"name\": \"Comprador\",\n  \"credential_mode\": \"TEMPORARY_PASSWORD\",\n  \"role_ids\": [\n    \"{{roleIdBuyerOperator}}\"\n  ],\n  \"is_owner\": false,\n  \"can_view_group\": true\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('emailComprador')) { throw new Error('Preencha a variável emailComprador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('roleIdBuyerOperator')) { throw new Error('Preencha a variável roleIdBuyerOperator antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('compradorUserId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o usuário comprador: já existe, mas a variável compradorUserId está vazia. Não há rota de consulta: preencha compradorUserId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "var json = pm.response.json();",
+              "pm.collectionVariables.set('compradorUserId', json.user_id);",
+              "pm.variables.set('tempPasswordComprador', json.temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Vincular comprador à filial (EP-07)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{filialTenantId}}/members",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{filialTenantId}}",
+            "members"
+          ]
+        },
+        "description": "Segundo vínculo do comprador, agora na filial. Pulado quando compradorFilialMemberId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_id\": \"{{compradorUserId}}\",\n  \"is_owner\": false,\n  \"can_view_group\": true,\n  \"role_ids\": [\n    \"{{roleIdBuyerOperator}}\"\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('filialTenantId')) { throw new Error('Preencha a variável filialTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('compradorUserId')) { throw new Error('Preencha a variável compradorUserId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('roleIdBuyerOperator')) { throw new Error('Preencha a variável roleIdBuyerOperator antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('compradorFilialMemberId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o vínculo do comprador na filial: já existe, mas a variável compradorFilialMemberId está vazia. Não há rota de consulta: preencha compradorFilialMemberId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('compradorFilialMemberId', pm.response.json().member_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Reemitir senha temporária de comprador (EP-17, só na retomada)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{matrizTenantId}}/users/{{compradorUserId}}/temporary-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{matrizTenantId}}",
+            "users",
+            "{{compradorUserId}}",
+            "temporary-password"
+          ]
+        },
+        "description": "Só roda quando o usuário já existe de uma rodada anterior e a senha ainda não foi trocada (não há senha temporária na execução). Nas demais situações é pulado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('matrizTenantId')) { throw new Error('Preencha a variável matrizTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('compradorUserId')) { throw new Error('Preencha a variável compradorUserId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaComprador') || pm.variables.get('tempPasswordComprador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.variables.set('tempPasswordComprador', pm.response.json().temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trocar a senha de comprador (EP-16)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/change-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "change-password"
+          ]
+        },
+        "description": "Troca a senha temporária pela definitiva (variável senhaComprador). Rota anônima; 204 sem corpo. Marca senhaTrocadaComprador e apaga a senha temporária da execução. Pulado quando a troca já foi feita.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailComprador}}\",\n  \"current_password\": \"{{tempPasswordComprador}}\",\n  \"new_password\": \"{{senhaComprador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailComprador')) { throw new Error('Preencha a variável emailComprador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaComprador')) { throw new Error('Preencha a variável senhaComprador antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaComprador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 204', function () { pm.response.to.have.status(204); });",
+              "pm.collectionVariables.set('senhaTrocadaComprador', 'true');",
+              "pm.variables.unset('tempPasswordComprador');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cadastrar Transportador (EP-15)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{transportadoraTenantId}}/users",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{transportadoraTenantId}}",
+            "users"
+          ]
+        },
+        "description": "Cadastra a pessoa com senha temporária. A senha temporária fica só em variável local da execução (tempPasswordTransportador), é usada na troca (EP-16) e apagada em seguida; nunca é impressa. Pulado quando transportadorUserId já está preenchido.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailTransportador}}\",\n  \"name\": \"Transportador\",\n  \"credential_mode\": \"TEMPORARY_PASSWORD\",\n  \"role_ids\": [\n    \"{{roleIdCarrierDispatcher}}\"\n  ],\n  \"is_owner\": false,\n  \"can_view_group\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('transportadoraTenantId')) { throw new Error('Preencha a variável transportadoraTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('emailTransportador')) { throw new Error('Preencha a variável emailTransportador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('roleIdCarrierDispatcher')) { throw new Error('Preencha a variável roleIdCarrierDispatcher antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('transportadorUserId')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 409) {",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.expect.fail('409 ao criar o usuário transportador: já existe, mas a variável transportadorUserId está vazia. Não há rota de consulta: preencha transportadorUserId com o id existente e rode de novo.');",
+              "}",
+              "pm.test('Status code é 201', function () { pm.response.to.have.status(201); });",
+              "var json = pm.response.json();",
+              "pm.collectionVariables.set('transportadorUserId', json.user_id);",
+              "pm.variables.set('tempPasswordTransportador', json.temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Reemitir senha temporária de transportador (EP-17, só na retomada)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminBearerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/tenants/{{transportadoraTenantId}}/users/{{transportadorUserId}}/temporary-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "tenants",
+            "{{transportadoraTenantId}}",
+            "users",
+            "{{transportadorUserId}}",
+            "temporary-password"
+          ]
+        },
+        "description": "Só roda quando o usuário já existe de uma rodada anterior e a senha ainda não foi trocada (não há senha temporária na execução). Nas demais situações é pulado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('transportadoraTenantId')) { throw new Error('Preencha a variável transportadoraTenantId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('transportadorUserId')) { throw new Error('Preencha a variável transportadorUserId antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('adminBearerToken')) { throw new Error('Preencha a variável adminBearerToken antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaTransportador') || pm.variables.get('tempPasswordTransportador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.variables.set('tempPasswordTransportador', pm.response.json().temporary_password);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Trocar a senha de transportador (EP-16)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/change-password",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "change-password"
+          ]
+        },
+        "description": "Troca a senha temporária pela definitiva (variável senhaTransportador). Rota anônima; 204 sem corpo. Marca senhaTrocadaTransportador e apaga a senha temporária da execução. Pulado quando a troca já foi feita.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailTransportador}}\",\n  \"current_password\": \"{{tempPasswordTransportador}}\",\n  \"new_password\": \"{{senhaTransportador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailTransportador')) { throw new Error('Preencha a variável emailTransportador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaTransportador')) { throw new Error('Preencha a variável senhaTransportador antes de rodar a carga.'); }",
+              "if (pm.collectionVariables.get('senhaTrocadaTransportador')) {",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 204', function () { pm.response.to.have.status(204); });",
+              "pm.collectionVariables.set('senhaTrocadaTransportador', 'true');",
+              "pm.variables.unset('tempPasswordTransportador');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Login de administrador (conferência)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Confere que a persona entra com a senha definitiva. O token não é guardado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailAdministrador}}\",\n  \"password\": \"{{senhaAdministrador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailAdministrador')) { throw new Error('Preencha a variável emailAdministrador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaAdministrador')) { throw new Error('Preencha a variável senhaAdministrador antes de rodar a carga.'); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Devolve access_token', function () { pm.expect(pm.response.json().access_token).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Login de fornecedor (conferência)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Confere que a persona entra com a senha definitiva. O token não é guardado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailFornecedor}}\",\n  \"password\": \"{{senhaFornecedor}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailFornecedor')) { throw new Error('Preencha a variável emailFornecedor antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaFornecedor')) { throw new Error('Preencha a variável senhaFornecedor antes de rodar a carga.'); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Devolve access_token', function () { pm.expect(pm.response.json().access_token).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Login de comprador (conferência)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Confere que a persona entra com a senha definitiva. O token não é guardado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailComprador}}\",\n  \"password\": \"{{senhaComprador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailComprador')) { throw new Error('Preencha a variável emailComprador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaComprador')) { throw new Error('Preencha a variável senhaComprador antes de rodar a carga.'); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Devolve access_token', function () { pm.expect(pm.response.json().access_token).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Login de transportador (conferência)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Confere que a persona entra com a senha definitiva. O token não é guardado.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{emailTransportador}}\",\n  \"password\": \"{{senhaTransportador}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('emailTransportador')) { throw new Error('Preencha a variável emailTransportador antes de rodar a carga.'); }",
+              "if (!pm.collectionVariables.get('senhaTransportador')) { throw new Error('Preencha a variável senhaTransportador antes de rodar a carga.'); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code é 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Devolve access_token', function () { pm.expect(pm.response.json().access_token).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
