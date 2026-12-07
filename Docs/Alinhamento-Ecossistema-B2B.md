@@ -659,6 +659,51 @@ Publicado pela Outbox, na mesma transação do cadastro, no tópico **`usuario_c
 - **Efeito do rollback de código:** se a versão anterior voltar com o esquema novo, a versão antiga ignora a troca pendente: uma conta cadastrada com senha temporária **entra normalmente, sem troca forçada**. Evite reverter o código depois de cadastrar pessoas, ou reemita as senhas depois.
 - **Pendência de infraestrutura:** o Nginx já encaminha `/api/v1/auth`, `/api/v1/tenants` e `/api/v1/users` (§3.1). A regra do ALB da AWS para `/api/v1/tenants/*` **não está neste repositório** e precisa ser confirmada pela infraestrutura, porque o `POST /api/v1/tenants/{tenant_id}/users` está sob esse prefixo.
 
+### 3.16. D-ECO-16: Primeiro Admin da Plataforma, Grupo Econômico e Contas da Plataforma (NEW-10)
+
+Até aqui não havia forma de criar um grupo econômico nem uma conta `PLATFORM_ADMIN` pela API. A NEW-10 acrescenta **três rotas**, todas só para `PLATFORM_ADMIN`, e a criação do **primeiro admin na subida do serviço**. Nenhuma publica evento (EV-01 a EV-05 inalterados) e nenhuma exige migração. Contratos completos em `GET /openapi.json`.
+
+| Endpoint | Quem chama | Resumo |
+|---|---|---|
+| `POST /api/v1/economic-groups` (EP-19) | `PLATFORM_ADMIN` | Cria o grupo (`name`, 2 a 160 caracteres). `201` com `group_id`. Nome repetido (sem diferenciar maiúsculas): `409 ERR-CTX-005` |
+| `POST /api/v1/platform/users` (EP-20) | `PLATFORM_ADMIN` | Cria uma conta `PLATFORM_ADMIN` ou `SUPPORT_AGENT`, sem tenant, com senha temporária devolvida **uma única vez** (`201`, `no-store`). E-mail repetido: `409 ERR-CTX-005`; formato inválido: `422 ERR-VAL-003` |
+| `POST /api/v1/platform/users/{user_id}/temporary-password` (EP-21) | `PLATFORM_ADMIN` | Reemite a senha temporária de conta da plataforma que ainda não trocou a senha (`200`, `no-store`). `404 ERR-CTX-008` se a conta não existe ou tem vínculo a tenant; `403 ERR-CTX-007` se já trocou ou está suspensa |
+
+- **Quem pode chamar:** token de `PLATFORM_ADMIN` sem `act`. `SUPPORT_AGENT`, usuário comum e token de impersonation recebem `403 ERR-CTX-007`; sem token, `401 ERR-AUTH-002`. A troca da senha temporária de conta da plataforma usa o EP-16, que não depende de tenant.
+- **Primeiro admin:** criado na subida a partir de variáveis de ambiente (e-mail e hash Argon2id da senha), só quando não há nenhum `PLATFORM_ADMIN` e só no ambiente "integracao" da AWS. As variáveis são removidas depois. Detalhes e comando de geração do hash em `README.md` ("Primeiro admin da plataforma").
+- **Modelo de operação (D-33):** o admin geral cria a equipe da plataforma (EP-20), os grupos (EP-19) e os tenants (EP-06); em cada tenant cria o primeiro usuário com `GROUP_MANAGER` (EP-15), e daí o próprio tenant cadastra os seus.
+- **Fora desta UT:** `produtos:criar` no papel `BUYER_OPERATOR` (D-34 / D-5, decidido pela pessoa; nenhum papel muda); evento de grupo; editar, suspender ou listar grupos; promover conta existente.
+- **Contas de serviço da carga (D-35):** não há rota; são criadas pelo próprio serviço na subida, só no ambiente "integracao" da AWS. O procedimento em duas rodadas fica na documentação própria das contas de serviço (T-017).
+
+**Pendência de infraestrutura (prefixos novos).** `/api/v1/economic-groups` e `/api/v1/platform/` não estão nas regras atuais do Nginx (§3.1) nem do ALB ou gateway da AWS. Sem a regra, as rotas novas não chegam ao serviço fora do contêiner. Bloco de exemplo para o `gateway/common_routes.conf`, no mesmo padrão do §3.1.B:
+
+```nginx
+# 5. Grupos econômicos e equipe da plataforma (NEW-10, só PLATFORM_ADMIN)
+location /api/v1/economic-groups {
+    proxy_pass http://usuarios_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Correlation-Id $correlation_id;
+    proxy_set_header Authorization $http_authorization;
+}
+
+location /api/v1/platform/ {
+    proxy_pass http://usuarios_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Correlation-Id $correlation_id;
+    proxy_set_header Authorization $http_authorization;
+}
+```
+
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras
 
@@ -668,6 +713,7 @@ Publicado pela Outbox, na mesma transação do cadastro, no tópico **`usuario_c
 - [ ] Adicionar os 5 tópicos do `Identity-Service` (inclui `usuario_cadastrado`) em `scripts/init_topics.sh` (§3.5, §3.15).
 - [ ] Confirmar que a regra de roteamento do ALB da AWS encaminha `/api/v1/tenants/*` (inclui o novo `/api/v1/tenants/{tenant_id}/users`); a regra não está neste repositório (§3.15).
 - [ ] Aplicar `ALTER DEFAULT PRIVILEGES` no `database/01-init.sql` para corrigir o bug K1 (§3.6).
+- [ ] Criar a regra de roteamento dos prefixos novos `/api/v1/economic-groups` e `/api/v1/platform/` no Nginx da VPS e no ALB ou gateway da AWS (§3.16).
 
 ### 4.2. Grupo 2 (`Sistema-MicServ-SD` — Produtos e Fornecimentos)
 - [ ] Atualizar `services/common/auth.py` para validar tokens via RS256 consultando `http://gateway:8080/.well-known/jwks.json` com o snippet disponibilizado (§3.3).

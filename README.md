@@ -155,6 +155,46 @@ O script de banco da migração `AddUserProvisioning` para ambientes onde os DBA
 
 ---
 
+## 🔑 Primeiro admin da plataforma e carga das contas de teste (NEW-10)
+
+Sem nenhuma conta `PLATFORM_ADMIN` não há quem chame `POST /api/v1/economic-groups` (EP-19), `POST /api/v1/platform/users` (EP-20) e as demais rotas administrativas. Por isso, **na subida**, se não existir nenhuma conta `PLATFORM_ADMIN` e as variáveis abaixo estiverem definidas, o serviço cria **uma** conta `PLATFORM_ADMIN`, ativa, sem tenant e sem troca obrigatória de senha. O resto da carga usa só a API (EP-19, EP-06, EP-15, EP-07 e EP-16), de modo que o evento `empresa_cadastrada` sai com `context_jws` válido.
+
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` | sim, junto com o hash | E-mail do primeiro admin (5 a 320 caracteres, endereço válido). |
+| `PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH` | sim, junto com o e-mail | Hash Argon2id no formato `$argon2id$v=19$m=19456,t=2,p=1$<sal>$<hash>`. **Nunca a senha em texto.** |
+| `PLATFORM_ADMIN_BOOTSTRAP_NAME` | não | Nome da conta (2 a 160 caracteres). Padrão: `Administrador da plataforma`. |
+
+**Gerar o hash (a senha nunca vai em argumento, variável de ambiente nem log).** O subcomando `hash-password` da imagem lê a senha da entrada padrão e imprime só o hash, sem subir o servidor:
+
+```bash
+# Com terminal: pede a senha sem eco.
+docker run --rm -i <imagem> hash-password
+
+# Por pipe (docker run -i): lê uma linha da entrada padrão.
+read -rs SENHA && printf '%s\n' "$SENHA" | docker run --rm -i <imagem> hash-password; unset SENHA
+```
+
+Guarde a senha só num arquivo local fora do repositório e o hash só na variável do ambiente. Valores com `$` vão **entre aspas simples** (`'$argon2id$v=19$...'`); sem aspas, o shell e o `docker compose` interpretam cada `$` e o hash fica corrompido (a subida acusa o formato inválido, sem mostrar o valor).
+
+**Onde ficam as variáveis, por ambiente:**
+- **AWS, ambiente "integracao" (o único que liga o primeiro admin):** a infraestrutura as injeta no bloco do `usuarios-service` (mecanismo a confirmar, Q-185). Os outros ambientes **não** recebem estas variáveis.
+- **VPS e `docker-compose` local:** `.env` do servidor, **fora do Git**, com acesso restrito ao usuário do deploy. O `docker-compose.yml` traz as variáveis comentadas e sem valor.
+
+**Remova as variáveis depois de confirmar o admin.** A conta já existe e as variáveis não servem mais; enquanto estiverem definidas, cada subida registra o alerta `variáveis do primeiro admin ainda definidas; remova-as`. Com a configuração inválida e **sem** admin, a subida falha (saída 1) citando só o nome da variável e a regra, fora de `Development` e `Testing`; com admin já existente, não falha. O e-mail de uma conta que já existe nunca é elevado a admin. O log e a auditoria nunca trazem e-mail, nome nem hash.
+
+**Carga das contas de teste pela API.** A coleção [`Docs/postman-carga-contas-teste.json`](Docs/postman-carga-contas-teste.json) cria a partir do primeiro admin: grupo (EP-19), matriz, filial e transportadora (EP-06), os usuários administrador do grupo, fornecedor, comprador (também na filial, EP-07) e transportador (EP-15) e a troca das senhas temporárias (EP-16), terminando com o login de cada persona. Passo a passo:
+1. Crie um ambiente local do Postman (fora do Git) e preencha as variáveis vazias: `baseUrl`, `adminEmail`, `adminPassword`, `groupName`, os três CNPJs (dígito verificador válido e ainda não usados), e-mail e senha definitiva de cada persona e os quatro ids de papel. O arquivo versionado não traz nenhum valor sensível.
+2. Rode a coleção na ordem (Collection Runner). Cada id devolvido (grupo, tenants, usuários, vínculo) é gravado numa variável do ambiente, e a senha temporária do EP-15 fica só em variável local da execução, é usada na troca e apagada, sem ser impressa.
+3. **Retomada:** se a execução parar no meio, rode de novo. O script de pré-requisição pula todo passo cujo id já está preenchido. Um `409` sem o id correspondente (o recurso existe, mas a variável está vazia) interrompe a execução com a mensagem dizendo qual variável preencher; como não há rota de consulta de grupo, tenant ou usuário, copie o id de quem criou.
+4. Ao terminar, limpe as senhas e o token do ambiente do Postman.
+
+A coleção `Docs/postman-collection-b2b.json` ganhou a pasta "8. Grupo e Contas de Plataforma (NEW-10)" para as rotas EP-19, EP-20 e EP-21.
+
+**Decisões.** D-33: as rotas de grupo econômico e de equipe da plataforma (EP-19 a EP-21) são só do `PLATFORM_ADMIN`. D-34 / D-5: a permissão `produtos:criar` no papel `BUYER_OPERATOR` **fica fora desta UT**, decidido pela pessoa; nenhum papel muda. D-35: as contas de serviço da carga **não** passam pela API: são criadas pelo próprio serviço na subida, só no ambiente "integracao" da AWS, com um `REVOKE` pedido aos DBAs depois (revê a D-2 da D-34). O procedimento completo em duas rodadas e as variáveis `SERVICE_ACCOUNT_BOOTSTRAP_<n>_*` ficam na seção das contas de serviço na subida (T-017), ao lado desta; aqui não se repete. Fora da carga: contas de suporte (`SUPPORT_AGENT`), editar, suspender ou listar grupos, promover conta existente e editar ou remover usuários; o fornecedor entra só como `SUPPLIER_SALES`.
+
+---
+
 ## 🚀 Como Apresentar o Projeto
 
 Para apresentar a metodologia, a arquitetura do processo e o template modular a equipas técnicas e executivas, utilize o documento mestre:

@@ -253,6 +253,57 @@ export const ENDPOINT_CATALOG = [
     body: {},
     summary: 'Troque o user_id do caminho pelo devolvido na A18. Reemite a senha de quem ainda não trocou (a anterior deixa de valer). 403 ERR-CTX-007 se o alvo já trocou a senha, está suspenso, ou tem vínculo em outro grupo.'
   },
+  {
+    id: 'a21-create-economic-group',
+    code: 'A21',
+    category: 'Governança de Organizações',
+    name: 'Criar Grupo Econômico (/api/v1/economic-groups)',
+    method: 'POST',
+    path: '/api/v1/economic-groups',
+    authRequired: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer {{token}}'
+    },
+    body: {
+      name: 'Grupo de Teste'
+    },
+    summary: 'Só PLATFORM_ADMIN (use o token do admin da plataforma). Cria o grupo e devolve o group_id para a criação de tenants (A09). Nome repetido: 409 ERR-CTX-005. Não publica evento.'
+  },
+  {
+    id: 'a22-create-platform-user',
+    code: 'A22',
+    category: 'Governança de Organizações',
+    name: 'Criar Conta da Plataforma (/api/v1/platform/users)',
+    method: 'POST',
+    path: '/api/v1/platform/users',
+    authRequired: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer {{token}}'
+    },
+    body: {
+      email: 'suporte@exemplo.test',
+      name: 'Suporte da Plataforma',
+      platform_role: 'SUPPORT_AGENT'
+    },
+    summary: 'Só PLATFORM_ADMIN. Cria uma conta PLATFORM_ADMIN ou SUPPORT_AGENT, sem tenant, com senha temporária devolvida uma única vez (troca pelo A19). E-mail repetido: 409 ERR-CTX-005. Não publica evento.'
+  },
+  {
+    id: 'a23-reissue-platform-user-password',
+    code: 'A23',
+    category: 'Governança de Organizações',
+    name: 'Reemitir Senha da Conta da Plataforma (/api/v1/platform/users/{user_id}/temporary-password)',
+    method: 'POST',
+    path: '/api/v1/platform/users/<user_id>/temporary-password',
+    authRequired: true,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer {{token}}'
+    },
+    body: {},
+    summary: 'Troque o user_id do caminho pelo devolvido na A22. Só PLATFORM_ADMIN; reemite a senha de conta da plataforma que ainda não trocou a senha (a anterior deixa de valer). 404 ERR-CTX-008 se a conta não existe ou tem vínculo a tenant; 403 ERR-CTX-007 se já trocou a senha ou está suspensa.'
+  },
   // --- GOVERNANÇA DE TENANTS & MEMBROS ---
   {
     id: 'a09-create-tenant',
