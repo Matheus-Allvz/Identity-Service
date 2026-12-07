@@ -533,6 +533,106 @@
         }
       }
     },
+    "/api/v1/platform/users/{user_id}/temporary-password": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "reissuePlatformUserTemporaryPassword",
+        "summary": "Reemitir a senha temporária de uma conta da plataforma",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` sem impersonation. O alvo precisa ser conta da plataforma (`platform_role` diferente de `NONE`), sem vínculo a tenant e com troca de senha pendente. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. 403 `ERR-CTX-007`: sem permissão, token `act`, conta sem troca pendente ou suspensa. 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou `platform_role = NONE`. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Senha reemitida",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "must_change_password": {
+                      "const": true
+                    },
+                    "temporary_password": {
+                      "type": "string",
+                      "description": "Só nesta resposta."
+                    },
+                    "temporary_password_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000401",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` UUID inválido no path ou corpo diferente de `{}`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo (outro tenant ou grupo), conta sem troca pendente ou suspensa, ou token `act`"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-008` tenant ou vínculo inexistente (só `PLATFORM_ADMIN`)"
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
       "post": {
         "tags": ["Governança"],

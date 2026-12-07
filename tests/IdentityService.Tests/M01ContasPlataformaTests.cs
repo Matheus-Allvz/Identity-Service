@@ -351,4 +351,186 @@ public class M01ContasPlataformaTests
         // Nenhum evento (o EV-05 é de cadastro em tenant).
         Assert.False(await db.OutboxMessages.AnyAsync());
     }
+
+    // ---- T-008: EP-21 reemissão da senha temporária de conta da plataforma ----
+
+    private static Task<HttpResponseMessage> ReissueAsync(HttpClient client, object userId, string body = "{}") =>
+        client.PostAsync($"/api/v1/platform/users/{userId}/temporary-password", Raw(body));
+
+    private static async Task<(Guid UserId, string Password)> CreateAccountAsync(HttpClient admin, string email, string role = "SUPPORT_AGENT")
+    {
+        var response = await CreateAsync(admin, Body(email, "Conta Da Plataforma", role));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return (Guid.Parse(doc.RootElement.GetProperty("user_id").GetString()!), doc.RootElement.GetProperty("temporary_password").GetString()!);
+    }
+
+    private async Task<string> HashOfAsync(Guid userId)
+    {
+        await using var db = _fixture.CreateDbContext();
+        return (await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId)).PasswordHash;
+    }
+
+    private static Task<HttpResponseMessage> LoginAsync(HttpClient client, string email, string password) =>
+        client.PostAsync("/api/v1/auth/login", Json(new { email, password }));
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_013_1_Reemissao_ContaDaPlataforma200ENovaSenhaInvalidaAAnterior()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var admin = ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN));
+
+        foreach (var role in new[] { "SUPPORT_AGENT", "PLATFORM_ADMIN" })
+        {
+            var email = $"reemissao.{role.ToLowerInvariant()}@example.test";
+            var (userId, oldPassword) = await CreateAccountAsync(admin, email, role);
+
+            var response = await ReissueAsync(admin, userId);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
+            Assert.Contains("no-cache", response.Headers.Pragma.ToString());
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(userId.ToString("D"), doc.RootElement.GetProperty("user_id").GetString());
+            Assert.True(doc.RootElement.GetProperty("must_change_password").GetBoolean());
+            var newPassword = doc.RootElement.GetProperty("temporary_password").GetString()!;
+            Assert.NotEqual(oldPassword, newPassword);
+            var expiresAt = DateTimeOffset.Parse(doc.RootElement.GetProperty("temporary_password_expires_at").GetString()!);
+            Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), expiresAt, TimeSpan.FromSeconds(2));
+
+            // A senha anterior deixa de valer; a nova entra no fluxo de troca pendente (403 ERR-AUTH-011).
+            var anonymous = app.GetTestClient();
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(anonymous, email, oldPassword)).StatusCode);
+            var withNew = await LoginAsync(anonymous, email, newPassword);
+            Assert.Equal(HttpStatusCode.Forbidden, withNew.StatusCode);
+            Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(withNew));
+
+            // Auditoria sem a senha e sem tenant nem grupo.
+            await using var db = _fixture.CreateDbContext();
+            var audit = await db.AuthAuditLogs.AsNoTracking().SingleAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED && a.UserId == userId);
+            Assert.Equal(seed.PlatformAdminId, audit.ActorUserId);
+            Assert.Null(audit.TenantId);
+            Assert.Null(audit.GroupId);
+            Assert.DoesNotContain(newPassword, audit.Metadata);
+            Assert.DoesNotContain(email, audit.Metadata);
+        }
+
+        // Nenhum evento.
+        await using var check = _fixture.CreateDbContext();
+        Assert.False(await check.OutboxMessages.AnyAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_013_2_ContaInexistenteComTenantOuNone_404NadaMuda()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var admin = ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN));
+
+        // Conta da plataforma com vínculo a tenant (mesmo suspenso): fora do escopo da rota.
+        var (linkedId, _) = await CreateAccountAsync(admin, "com.vinculo@example.test");
+        var now = _timeProvider.GetUtcNow();
+        var groupId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = "Grupo Vinculo", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.Tenants.Add(new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000188", LegalName = "Tenant Vinculo", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.TenantMembers.Add(new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = linkedId, IsOwner = false, CanViewGroup = false, Status = EntityStatus.SUSPENDED, CreatedAt = now, UpdatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        // Conta NONE com troca pendente: também fora do escopo.
+        var noneId = Guid.NewGuid();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.UserAccounts.Add(new UserAccount
+            {
+                Id = noneId, Email = "none.pendente@example.test", PasswordHash = FakeHash, Name = "Conta Comum", PlatformRole = PlatformRole.NONE,
+                MustChangePassword = true, TemporaryPasswordExpiresAt = now.AddHours(10), CreatedAt = now, UpdatedAt = now
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var linkedHash = await HashOfAsync(linkedId);
+        foreach (var target in new[] { Guid.NewGuid(), linkedId, noneId })
+        {
+            var response = await ReissueAsync(admin, target);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(response));
+        }
+
+        // Nada mudou.
+        Assert.Equal(linkedHash, await HashOfAsync(linkedId));
+        Assert.Equal(FakeHash, await HashOfAsync(noneId));
+        await using var verify = _fixture.CreateDbContext();
+        Assert.False(await verify.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+
+        // Pedido malformado, corpo diferente de {} e autorização (act primeiro; só PLATFORM_ADMIN; 401 sem token).
+        var (okTarget, _) = await CreateAccountAsync(admin, "alvo.valido@example.test");
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsync("/api/v1/platform/users/nao-e-uuid/temporary-password", Raw("{}"))).StatusCode);
+        foreach (var body in new[] { "", "[]", "{\"x\":1}", "não é json" })
+        {
+            var bad = await ReissueAsync(admin, okTarget, body);
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(bad));
+        }
+
+        foreach (var forbidden in new[]
+        {
+            await ReissueAsync(ClientWith(app, TokenFor(seed.SupportAgentId, PlatformRole.SUPPORT_AGENT)), okTarget),
+            await ReissueAsync(ClientWith(app, TokenFor(seed.RegularUserId, PlatformRole.NONE)), okTarget),
+            await ReissueAsync(ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN, new ActorClaim(seed.PlatformAdminId, "TCK-9"))), okTarget)
+        })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(forbidden));
+        }
+
+        var anonymous = await ReissueAsync(ClientWith(app, null), okTarget);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_013_3_SemTrocaPendenteOuSuspensa_403NadaMuda()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var admin = ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN));
+        var anonymous = app.GetTestClient();
+
+        // Sem troca pendente: a conta já trocou a senha pelo EP-16.
+        var (changedId, temp) = await CreateAccountAsync(admin, "ja.trocou@example.test");
+        var change = await anonymous.PostAsync("/api/v1/auth/change-password",
+            Json(new { email = "ja.trocou@example.test", current_password = temp, new_password = NewPassword }));
+        Assert.True(change.IsSuccessStatusCode);
+
+        // Suspensa, com troca ainda pendente.
+        var (suspendedId, _) = await CreateAccountAsync(admin, "suspensa@example.test");
+        await using (var db = _fixture.CreateDbContext())
+        {
+            await db.UserAccounts.Where(u => u.Id == suspendedId).ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, UserStatus.SUSPENDED));
+        }
+
+        var changedHash = await HashOfAsync(changedId);
+        var suspendedHash = await HashOfAsync(suspendedId);
+
+        foreach (var target in new[] { changedId, suspendedId })
+        {
+            var response = await ReissueAsync(admin, target);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(response));
+        }
+
+        // Nada mudou e nenhuma auditoria de reemissão.
+        Assert.Equal(changedHash, await HashOfAsync(changedId));
+        Assert.Equal(suspendedHash, await HashOfAsync(suspendedId));
+        await using var verify = _fixture.CreateDbContext();
+        Assert.False(await verify.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+        Assert.Equal(UserStatus.SUSPENDED, (await verify.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == suspendedId)).Status);
+    }
 }
