@@ -408,6 +408,131 @@
         }
       }
     },
+    "/api/v1/platform/users": {
+      "post": {
+        "tags": [
+          "Governança"
+        ],
+        "operationId": "createPlatformUser",
+        "summary": "Criar conta da equipe da plataforma",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. Cria a conta sem vínculo a tenant, com senha temporária devolvida uma única vez (`Cache-Control: no-store`) e troca obrigatória no primeiro acesso. Não publica evento.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "name",
+                  "platform_role"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 320
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 160
+                  },
+                  "platform_role": {
+                    "enum": [
+                      "PLATFORM_ADMIN",
+                      "SUPPORT_AGENT"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "email": "suporte@exemplo.com.br",
+                "name": "Pessoa do Suporte",
+                "platform_role": "SUPPORT_AGENT"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Conta criada",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "platform_role": {
+                      "enum": [
+                        "PLATFORM_ADMIN",
+                        "SUPPORT_AGENT"
+                      ]
+                    },
+                    "must_change_password": {
+                      "const": true
+                    },
+                    "temporary_password": {
+                      "type": "string"
+                    },
+                    "temporary_password_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001`"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-002`"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-007` permissão insuficiente ou token de impersonation"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-CTX-005` e-mail já registrado"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` formato de e-mail inválido"
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
       "post": {
         "tags": ["Governança"],

@@ -1,3 +1,5 @@
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+
 namespace IdentityService.Modules.M01Login.Interface;
 
 /// <summary>Resultado da criação de conta (IF-02.2). A senha em claro existe só em memória.</summary>
@@ -21,7 +23,8 @@ public interface IUserAccountProvisioner
     /// IF-02.2: adiciona um user_account ao contexto da transação do chamador, sem gravar nem fazer commit.
     /// E-mail já normalizado e nome já aparado. <paramref name="credentialMode"/> desconhecido lança <see cref="ArgumentException"/>.
     /// </summary>
-    CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode);
+    /// <param name="platformRole">Papel de plataforma da conta (NEW-10, EP-20). O cadastro em tenant (EP-15) segue com <see cref="PlatformRole.NONE"/>.</param>
+    CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode, PlatformRole platformRole = PlatformRole.NONE);
 
     /// <summary>
     /// IF-02.3: reemite a senha temporária por atualização condicional (compare-and-set), na transação do chamador.

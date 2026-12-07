@@ -211,6 +211,8 @@ public partial class AuthContextMiddleware
             return true;
         if (path.Equals("/api/v1/economic-groups", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
             return true;
+        if (path.Equals("/api/v1/platform/users", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
+            return true;
         if (path.StartsWith("/api/v1/tenants/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/members", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
             return true;
         if (path.StartsWith("/api/v1/tenants/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/status", StringComparison.OrdinalIgnoreCase) && method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
