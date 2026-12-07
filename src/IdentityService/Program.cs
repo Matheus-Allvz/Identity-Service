@@ -93,6 +93,7 @@ if (!isTesting && !app.Environment.IsDevelopment())
 }
 
 // Migrações no arranque quando connection string está disponível
+var migrationsOk = false;
 if (!string.IsNullOrWhiteSpace(dbConnectionString))
 {
     try
@@ -103,6 +104,7 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
             app.Logger);
         var autoMigrate = IdentityService.Modules.M11Esquema.SchemaMigrator.ResolveAutoMigrate(builder.Configuration);
         await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(dbConnectionString, autoMigrate, app.Logger);
+        migrationsOk = true;
     }
     catch (Exception ex)
     {
@@ -117,9 +119,39 @@ if (!string.IsNullOrWhiteSpace(dbConnectionString))
 
 // NEW-10 (T-004): cria o primeiro PLATFORM_ADMIN a partir das variáveis PLATFORM_ADMIN_BOOTSTRAP_*, depois das migrações
 // e antes de aceitar tráfego. Sem as variáveis, não toca no banco.
-if (!string.IsNullOrWhiteSpace(dbConnectionString))
+// Só roda se as migrações terminaram bem (com migração pendente e AUTO_MIGRATE=false a subida já falhou antes).
+if (migrationsOk && !string.IsNullOrWhiteSpace(dbConnectionString))
 {
-    await IdentityService.Modules.M01Login.PlatformAdminBootstrapper.RunAsync(app.Services, app.Configuration, app.Logger);
+    // T-005: fora de Development e Testing, configuração inválida ou erro de banco na criação encerram a subida.
+    var strictBootstrap = !isTesting && !app.Environment.IsDevelopment();
+    try
+    {
+        var bootstrap = await IdentityService.Modules.M01Login.PlatformAdminBootstrapper.RunAsync(app.Services, app.Configuration, app.Logger);
+        if (bootstrap.Outcome == IdentityService.Modules.M01Login.PlatformAdminBootstrapOutcome.Invalid)
+        {
+            if (strictBootstrap)
+            {
+                StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Primeiro admin da plataforma inválido: {bootstrap.Detail}");
+                Environment.Exit(1);
+                return;
+            }
+
+            app.Logger.LogWarning("Primeiro admin da plataforma não será criado: {Detail}.", bootstrap.Detail);
+        }
+    }
+    catch (Exception ex)
+    {
+        if (strictBootstrap)
+        {
+            // Só o tipo do erro: a mensagem do banco pode trazer valores.
+            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup",
+                $"Falha ao criar o primeiro admin da plataforma ({ex.GetType().Name}); nenhuma conta parcial foi gravada.");
+            Environment.Exit(1);
+            return;
+        }
+
+        throw;
+    }
 }
 
 // Pipeline transversal

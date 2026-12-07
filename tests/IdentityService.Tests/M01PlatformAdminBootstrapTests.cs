@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -263,7 +264,7 @@ public class M01PlatformAdminBootstrapE2ETests
         var master = _fixture.GetConnectionString();
         var name = $"identity_boot_{Guid.NewGuid():N}";
         await ExecAsync(master, $"CREATE DATABASE \"{name}\"");
-        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
+        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name, Pooling = false }.ConnectionString;
         await SchemaMigrator.MigrateAsync(cs);
         return cs;
     }
@@ -550,6 +551,246 @@ public class M01PlatformAdminBootstrapE2ETests
 
         Assert.Equal(PlatformAdminBootstrapOutcome.Created, result.Outcome);
         Assert.Equal("1", await AdminCount(adminCs));
+    }
+
+    // ---- T-005: configuração inválida e logs sem segredo ----
+
+    // Ambiente "de verdade" (nem Development nem Testing): a configuração inválida encerra a subida.
+    private const string RealEnvironment = "Prod" + "uction";
+
+    private sealed class CaptureProvider : Microsoft.Extensions.Logging.ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(Microsoft.Extensions.Logging.LogLevel Level, string Text)> Entries { get; } = new();
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => new CaptureLogger(Entries);
+        public void Dispose() { }
+
+        private sealed class CaptureLogger(System.Collections.Concurrent.ConcurrentQueue<(Microsoft.Extensions.Logging.LogLevel, string)> entries) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+            public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+                => entries.Enqueue((logLevel, formatter(state, exception) + (exception is null ? "" : " " + exception)));
+        }
+    }
+
+    private WebApplicationFactory<Program> CreateFactoryWithLogs(CaptureProvider capture, string environment, string connectionString, params (string Key, string? Value)[] settings) =>
+        CreateFactory(connectionString, settings).WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(environment);
+            builder.ConfigureLogging(logging => logging.AddProvider(capture));
+        });
+
+    // Processo real do serviço (fora de Development e Testing): devolve o código de saída e a saída (stdout + stderr).
+    private async Task<(int ExitCode, string Output)> RunServiceAsync(string connectionString, params (string Key, string? Value)[] settings)
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var psi = new System.Diagnostics.ProcessStartInfo("dotnet", $"\"{typeof(Program).Assembly.Location}\"")
+        {
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
+        psi.Environment["ASPNETCORE_ENVIRONMENT"] = RealEnvironment;
+        psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
+        psi.Environment["DB_CONNECTION_STRING"] = connectionString;
+        psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
+        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
+        psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = rsa.ExportPkcs8PrivateKeyPem();
+        foreach (var (key, value) in settings)
+        {
+            if (value is not null)
+            {
+                psi.Environment[key] = value;
+            }
+        }
+
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        Assert.True(process.WaitForExit(90000), "a subida deveria encerrar sozinha com a configuração inválida");
+        return (process.ExitCode, await stdout + await stderr);
+    }
+
+    private static async Task InsertUserAsync(string cs, string email, string platformRole = "NONE")
+    {
+        await ExecAsync(cs,
+            "INSERT INTO user_account (id, email, password_hash, name, status, platform_role, failed_login_attempts, must_change_password, created_at, updated_at) " +
+            $"VALUES (gen_random_uuid(), '{email}', '{new PasswordHasher().HashPassword(NewPassword())}', 'Conta Existente', 'ACTIVE', '{platformRole}', 0, false, now(), now())");
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_3_EmailDeOutraConta_NaoEleva()
+    {
+        var cs = await NewDatabaseAsync();
+        await InsertUserAsync(cs, "outra.conta@exemplo.test");
+        await using var factory = CreateFactory(cs, (E, "outra.conta@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
+        _ = factory.CreateClient(); // em Testing só alerta
+
+        Assert.Equal("0", await AdminCount(cs));
+        Assert.Equal("NONE", await ScalarAsync(cs, "SELECT platform_role FROM user_account WHERE email = 'outra.conta@exemplo.test'"));
+        Assert.Equal("1", await ScalarAsync(cs, "SELECT count(*) FROM user_account"));
+    }
+
+    [Fact(Timeout = 180000)]
+    public async Task AC_004_1_Subida_NaoLogaHashSenhaNemEmail()
+    {
+        const string email = "log.sigiloso@exemplo.test";
+        const string name = "Nome Sigiloso Do Log";
+        var password = NewPassword();
+        var hash = new PasswordHasher().HashPassword(password);
+        var cs = await NewDatabaseAsync();
+        var capture = new CaptureProvider();
+
+        // 1) criação; 2) reinício com admin existente; 3) configuração inválida sem admin (banco novo).
+        await using (var first = CreateFactoryWithLogs(capture, "Testing", cs, (E, email), (H, hash), (N, name))) { _ = first.CreateClient(); }
+        await using (var again = CreateFactoryWithLogs(capture, "Testing", cs, (E, email), (H, hash), (N, name))) { _ = again.CreateClient(); }
+        var csInvalid = await NewDatabaseAsync();
+        await using (var invalid = CreateFactoryWithLogs(capture, "Testing", csInvalid, (E, email), (H, "$argon2id$v=19$m=19456,t=2,p=1$" + hash.Split('$')[^2] + "$curto"), (N, name))) { _ = invalid.CreateClient(); }
+
+        var everything = string.Join('\n', capture.Entries.Select(e => e.Text));
+        Assert.Contains("Primeiro admin da plataforma", everything); // os desfechos foram logados
+        Assert.DoesNotContain(email, everything);
+        Assert.DoesNotContain(name, everything);
+        Assert.DoesNotContain(hash, everything);
+        Assert.DoesNotContain(hash.Split('$')[^1], everything);
+        Assert.DoesNotContain(password, everything);
+        Assert.DoesNotContain(hash.Split('$')[^2], everything); // nem o sal (a mensagem só descreve o formato esperado)
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_3_MigracaoPendenteAutoMigrateFalse_NaoCriaEMantemMensagem()
+    {
+        // Banco vazio: todas as migrações pendentes e nenhuma conta possível.
+        var master = _fixture.GetConnectionString();
+        var name = $"identity_boot_{Guid.NewGuid():N}";
+        await ExecAsync(master, $"CREATE DATABASE \"{name}\"");
+        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
+
+        var (exitCode, output) = await RunServiceAsync(cs, ("AUTO_MIGRATE", "false"),
+            (E, "pendente@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("AUTO_MIGRATE=false", output); // a mensagem de hoje continua a mesma
+        Assert.DoesNotContain("pendente@exemplo.test", output);
+        Assert.Equal("", await ScalarAsync(cs, "SELECT coalesce(to_regclass('user_account')::text, '')"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_4_ErroDeBanco_FalhaESemContaParcial()
+    {
+        var adminCs = await NewDatabaseAsync();
+        // Usuário que lê o histórico (as migrações passam) mas não é membro de identity_app: o SET ROLE da criação falha.
+        var role = $"semrole_{Guid.NewGuid():N}";
+        await ExecAsync(adminCs,
+            $"CREATE ROLE {role} LOGIN PASSWORD 'probe-test-pwd' NOSUPERUSER NOBYPASSRLS; GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT ON \"__EFMigrationsHistory\" TO {role};");
+        var badCs = new NpgsqlConnectionStringBuilder(adminCs) { Username = role, Password = "probe-test-pwd", Pooling = false }.ConnectionString;
+        const string email = "erro.banco@exemplo.test";
+
+        var (exitCode, output) = await RunServiceAsync(badCs, ("AUTO_MIGRATE", "false"),
+            (E, email), (H, new PasswordHasher().HashPassword(NewPassword())));
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("primeiro admin", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(email, output);
+        Assert.Equal("0", await ScalarAsync(adminCs, "SELECT count(*) FROM user_account"));
+        Assert.Equal("0", await ScalarAsync(adminCs, "SELECT count(*) FROM auth_audit_log"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_006_1_HashInvalido_ForaDeDev_FalhaSemVazarOHash()
+    {
+        var cs = await NewDatabaseAsync();
+        const string badHash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaC10cnVuY2Fkby1zZWNyZXRv";
+        const string email = "hash.invalido@exemplo.test";
+
+        var (exitCode, output) = await RunServiceAsync(cs, ("LOG_FORMAT", "json"), (E, email), (H, badHash));
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(H, output);
+        Assert.DoesNotContain(badHash, output);
+        Assert.DoesNotContain("aGFzaC10cnVuY2Fkby1zZWNyZXRv", output);
+        Assert.DoesNotContain(email, output);
+        // Com LOG_FORMAT=json a falha sai como linha JSON CRITICAL.
+        var line = output.Split((char)10, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Last(l => l.StartsWith('{'));
+        using var doc = JsonDocument.Parse(line);
+        Assert.Equal("CRITICAL", doc.RootElement.GetProperty("level").GetString());
+        Assert.Equal("0", await AdminCount(cs));
+    }
+
+    [Fact(Timeout = 240000)]
+    public async Task AC_006_2_UmaVariavelOuEmailInvalido_ForaDeDev_Falha()
+    {
+        var hash = new PasswordHasher().HashPassword(NewPassword());
+        const string otherEmail = "dona.do.email@exemplo.test";
+        var cs = await NewDatabaseAsync();
+        await InsertUserAsync(cs, otherEmail);
+
+        (string Variable, (string Key, string? Value)[] Settings)[] cases =
+        [
+            (E, [(H, hash)]),                                        // só o hash
+            (H, [(E, "so.email@exemplo.test")]),                     // só o e-mail
+            (E, [(E, "isto-nao-e-email"), (H, hash)]),               // e-mail inválido
+            (N, [(E, "nome.longo@exemplo.test"), (H, hash), (N, new string('n', 161))]), // nome fora do tamanho
+            (E, [(E, otherEmail), (H, hash)])                        // e-mail de conta que não é admin
+        ];
+
+        foreach (var (variable, settings) in cases)
+        {
+            var (exitCode, output) = await RunServiceAsync(cs, settings);
+            Assert.Equal(1, exitCode);
+            Assert.Contains(variable, output);
+            Assert.DoesNotContain(hash, output);
+            Assert.DoesNotContain("isto-nao-e-email", output);
+            Assert.DoesNotContain(otherEmail, output);
+        }
+
+        // A conta que tinha o e-mail não foi elevada.
+        Assert.Equal("0", await AdminCount(cs));
+        Assert.Equal("NONE", await ScalarAsync(cs, $"SELECT platform_role FROM user_account WHERE email = '{otherEmail}'"));
+    }
+
+    [Fact(Timeout = 180000)]
+    public async Task AC_006_3_ConfigInvalidaEmDevOuTesting_SobeSemCriarEAlerta()
+    {
+        const string email = "dev.invalido@exemplo.test";
+        foreach (var environment in new[] { "Testing", "Development" })
+        {
+            var cs = await NewDatabaseAsync();
+            var capture = new CaptureProvider();
+            await using var factory = CreateFactoryWithLogs(capture, environment, cs, (E, email), (H, "texto-que-nao-e-hash"));
+            var client = factory.CreateClient(); // sobe
+
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/.well-known/jwks.json")).StatusCode);
+            Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM user_account"));
+
+            var alerts = capture.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Text.Contains(H)).ToList();
+            Assert.Single(alerts);
+            Assert.DoesNotContain("texto-que-nao-e-hash", alerts[0].Text);
+            Assert.DoesNotContain(email, alerts[0].Text);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_006_4_ComAdminExistente_ConfigInvalidaNaoImpedeASubida()
+    {
+        var cs = await NewDatabaseAsync();
+        await InsertUserAsync(cs, "admin.existente@exemplo.test", "PLATFORM_ADMIN");
+        const string email = "ainda.definido@exemplo.test";
+
+        // A decisão de falhar a subida só vem de um desfecho Invalid: com admin existente o desfecho é "já existe".
+        var result = await PlatformAdminBootstrapper.RunAsync(
+            BuildServices(cs), Configuration((E, email), (H, "texto-que-nao-e-hash")), NullLogger.Instance);
+        Assert.Equal(PlatformAdminBootstrapOutcome.AlreadyExists, result.Outcome);
+
+        // Sobe de verdade, com um único alerta pedindo para remover as variáveis.
+        var capture = new CaptureProvider();
+        await using var factory = CreateFactoryWithLogs(capture, "Testing", cs, (E, email), (H, "texto-que-nao-e-hash"));
+        Assert.Equal(HttpStatusCode.OK, (await factory.CreateClient().GetAsync("/.well-known/jwks.json")).StatusCode);
+
+        var alerts = capture.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Text.Contains("remova-as")).ToList();
+        Assert.Single(alerts);
+        Assert.DoesNotContain(email, alerts[0].Text);
+        Assert.Equal("1", await ScalarAsync(cs, "SELECT count(*) FROM user_account"));
     }
 
     private static Microsoft.Extensions.Configuration.IConfiguration Configuration(params (string Key, string? Value)[] values)

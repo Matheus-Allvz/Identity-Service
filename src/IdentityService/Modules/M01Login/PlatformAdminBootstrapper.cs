@@ -54,6 +54,13 @@ public static class PlatformAdminBootstrapper
 
         if (settings.Status == PlatformAdminBootstrapStatus.Invalid)
         {
+            // Com admin já existente a configuração inválida não impede a subida (só o alerta de remover as variáveis).
+            if (await AdminExistsAsync(services, cancellationToken))
+            {
+                LogStillDefined(logger);
+                return new PlatformAdminBootstrapResult(PlatformAdminBootstrapOutcome.AlreadyExists, null, null);
+            }
+
             return new PlatformAdminBootstrapResult(PlatformAdminBootstrapOutcome.Invalid, null, settings.Describe());
         }
 
@@ -80,14 +87,36 @@ public static class PlatformAdminBootstrapper
                 logger.LogInformation("Primeiro admin da plataforma: criado (user_id {UserId}).", result.UserId);
                 break;
             case PlatformAdminBootstrapOutcome.AlreadyExists:
-                logger.LogInformation("Primeiro admin da plataforma: já existe.");
-                break;
-            case PlatformAdminBootstrapOutcome.Invalid:
-                logger.LogWarning("Primeiro admin da plataforma: inválido ({Detail}).", result.Detail);
+                LogStillDefined(logger);
                 break;
         }
 
         return result;
+    }
+
+    // Alerta único (por subida): as variáveis seguem definidas com o admin já criado.
+    private static void LogStillDefined(ILogger logger) =>
+        logger.LogWarning("Primeiro admin da plataforma: variáveis do primeiro admin ainda definidas; remova-as.");
+
+    // Leitura simples, no mesmo contexto da subida (identity_app, sem bypass), sem trava nem escrita.
+    private static async Task<bool> AdminExistsAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        using var scope = services.CreateScope();
+        ConfigureStartupContext(scope.ServiceProvider);
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+        return await db.UserAccounts.AsNoTracking().AnyAsync(u => u.PlatformRole == PlatformRole.PLATFORM_ADMIN, cancellationToken);
+    }
+
+    private static void ConfigureStartupContext(IServiceProvider provider)
+    {
+        // Contexto explícito da subida: sem tenants e sem bypass, para o RlsConnectionInterceptor aplicar
+        // SET ROLE identity_app e app.auth_flow = false. Não depende do fallback do IdentityDbContext (que faz bypass).
+        var authContext = (AuthContext)provider.GetRequiredService<IAuthContext>();
+        authContext.BypassTenantFilter = false;
+        authContext.IsAuthenticated = false;
+        authContext.AllowedTenants = [];
+        authContext.CorrelationId = Guid.CreateVersion7();
+        authContext.IpAddress = "0.0.0.0";
     }
 
     private static async Task<PlatformAdminBootstrapResult> TryCreateAsync(
@@ -99,14 +128,7 @@ public static class PlatformAdminBootstrapper
         using var scope = services.CreateScope();
         var provider = scope.ServiceProvider;
 
-        // Contexto explícito da subida: sem tenants e sem bypass, para o RlsConnectionInterceptor aplicar
-        // SET ROLE identity_app e app.auth_flow = false. Não depende do fallback do IdentityDbContext (que faz bypass).
-        var authContext = (AuthContext)provider.GetRequiredService<IAuthContext>();
-        authContext.BypassTenantFilter = false;
-        authContext.IsAuthenticated = false;
-        authContext.AllowedTenants = [];
-        authContext.CorrelationId = Guid.CreateVersion7();
-        authContext.IpAddress = "0.0.0.0";
+        ConfigureStartupContext(provider);
 
         var db = provider.GetRequiredService<IdentityDbContext>();
         var timeProvider = provider.GetRequiredService<TimeProvider>();
