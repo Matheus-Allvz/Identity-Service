@@ -110,7 +110,7 @@ jobs:
 
           # Formato do hash Argon2id do banco (mesmo CHECK de password_hash); o valor nunca e exibido.
           check_hash() {
-            [[ "${!1}" =~ ^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$ ]] \
+            [[ "${!1}" =~ ^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]+=*\$[A-Za-z0-9+/]+=*$ ]] \
               || fail "o secret $1 nao esta no formato \$argon2id\$v=19\$m=19456,t=2,p=1\$<sal>\$<hash>."
           }
 
