@@ -385,13 +385,19 @@
                       "format": "date-time"
                     }
                   }
+                },
+                "example": {
+                  "group_id": "01900000-0000-7000-8000-000000000501",
+                  "name": "AgroBrasil Participações S.A.",
+                  "status": "ACTIVE",
+                  "created_at": "2026-01-01T12:00:00Z"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001`"
+            "description": "`ERR-VAL-001` corpo malformado, propriedade desconhecida ou `name` fora de 2 a 160 caracteres"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
@@ -399,11 +405,11 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` permissão insuficiente ou token de impersonation"
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou token de impersonation (`act`)"
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-005` nome já registrado"
+            "description": "`ERR-CTX-005` já existe um grupo com esse nome (sem diferenciar maiúsculas e depois do `trim()`)"
           }
         }
       }
@@ -467,11 +473,17 @@
               "Location": {
                 "schema": {
                   "type": "string"
-                }
+                },
+                "description": "`/api/v1/platform/users/{user_id}`"
               },
               "Cache-Control": {
                 "schema": {
                   "const": "no-store"
+                }
+              },
+              "Pragma": {
+                "schema": {
+                  "const": "no-cache"
                 }
               }
             },
@@ -499,20 +511,30 @@
                       "const": true
                     },
                     "temporary_password": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Só nesta resposta; nunca é guardada em claro."
                     },
                     "temporary_password_expires_at": {
                       "type": "string",
                       "format": "date-time"
                     }
                   }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000601",
+                  "email": "suporte@exemplo.com.br",
+                  "name": "Pessoa do Suporte",
+                  "platform_role": "SUPPORT_AGENT",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001`"
+            "description": "`ERR-VAL-001` corpo malformado, propriedade desconhecida, `name` fora de 2 a 160 caracteres ou `platform_role` diferente de `PLATFORM_ADMIN` e `SUPPORT_AGENT` (inclui `NONE`)"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
@@ -520,15 +542,15 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` permissão insuficiente ou token de impersonation"
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou token de impersonation (`act`)"
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-005` e-mail já registrado"
+            "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida"
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` formato de e-mail inválido"
+            "description": "`ERR-VAL-003` formato de e-mail inválido (5 a 320 caracteres, endereço válido)"
           }
         }
       }
@@ -616,7 +638,7 @@
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` UUID inválido no path ou corpo diferente de `{}`"
+            "description": "`ERR-VAL-001` `user_id` inválido no path ou corpo diferente de `{}`"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
@@ -624,11 +646,11 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo (outro tenant ou grupo), conta sem troca pendente ou suspensa, ou token `act`"
+            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, token de impersonation (`act`), conta sem troca pendente ou conta suspensa"
           },
           "404": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-008` tenant ou vínculo inexistente (só `PLATFORM_ADMIN`)"
+            "description": "`ERR-CTX-008` conta inexistente, com vínculo a tenant ou com `platform_role = NONE`"
           }
         }
       }
