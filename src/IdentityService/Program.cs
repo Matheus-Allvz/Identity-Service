@@ -33,7 +33,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var isTesting = builder.Environment.IsEnvironment("Testing") || args.Contains("--testing");
-var dbConnectionString = EnvironmentConfigResolver.ResolvePostgresConnectionString(builder.Configuration);
+var dbConnectionString = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(builder.Configuration);
 var redisConnectionString = EnvironmentConfigResolver.ResolveRedisConnectionString(builder.Configuration);
 var kafkaBootstrapServers = builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"];
 
@@ -68,6 +68,22 @@ builder.Services.AddM13Isolamento();
 builder.Services.AddM14Eventos(builder.Configuration);
 
 var app = builder.Build();
+
+// A-03: fora de Development e Testing, a chave de assinatura é validada na subida (PEM ilegível, não RSA ou
+// menor que 2048 bits encerra o processo); antes o serviço subia e respondia 500 em todas as rotas.
+if (!isTesting && !app.Environment.IsDevelopment())
+{
+    try
+    {
+        _ = app.Services.GetRequiredService<IdentityService.Modules.M00Transversal.Auth.ISigningKey>();
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Chave de assinatura inválida: {ex.Message}");
+        Environment.Exit(1);
+        return;
+    }
+}
 
 // Migrações no arranque quando connection string está disponível
 if (!string.IsNullOrWhiteSpace(dbConnectionString))
