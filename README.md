@@ -228,6 +228,30 @@ As contas de serviço da carga (`order-service` e `catalog-service`) **não** t�
 
 **O que as outras equipes recebem:** o `client_id` e o tenant de cada conta (publicados em `Docs/Alinhamento-Respostas-Equipes.md` §3.6). **Nunca o segredo nem o hash**: eles ficam só no arquivo local da equipe, fora do repositório, e não vão para arquivo versionado, issue ou mensagem.
 
+### Escrever e remover as variáveis na AWS (workflow manual, NEW-10)
+
+As variáveis do primeiro admin e das contas de serviço entram no `/opt/portal-b2b/.env.usuarios` das instâncias da AWS (`Ambiente=integracao`, `Role=Application`) pelo workflow manual [`.github/workflows/identity-bootstrap-env.yml`](.github/workflows/identity-bootstrap-env.yml), pelo mesmo canal SSM do `deploy.yml`. **Quem roda é a equipe, só depois da confirmação final da pessoa, e a infraestrutura é avisada antes.**
+
+| Ação (`acao`) | O que faz |
+|---|---|
+| `aplicar-admin` | Grava o bloco `admin` (`PLATFORM_ADMIN_BOOTSTRAP_EMAIL`, `_PASSWORD_HASH`, e `_NAME` se definido). |
+| `aplicar-contas` | Grava o bloco `contas` (`SERVICE_ACCOUNT_BOOTSTRAP_1_*` e, se definidas, `_2_*`). |
+| `remover-tudo` | Apaga os dois blocos e só eles. |
+| `conferir` | Mostra só os **nomes** das variáveis presentes nos blocos, nunca os valores. |
+
+**Como usar, na ordem do procedimento acima:**
+1. Defina os secrets do repositório com os **mesmos nomes das variáveis**, na hora da operação (`gh secret set PLATFORM_ADMIN_BOOTSTRAP_EMAIL`, e assim por diante; o valor sai da entrada padrão ou de arquivo local, nunca de argumento). Valor nenhum entra como input do workflow, porque input aparece no log. Os secrets `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` são os do `deploy.yml`.
+2. Rode `aplicar-admin`, depois o **workflow Deploy** (`deploy.yml`, `workflow_dispatch`) para reiniciar o serviço. Este workflow **não reinicia**. Confira o login do admin.
+3. Faça a carga pela API, guarde os ids reais e rode `aplicar-contas` com os secrets das contas; reinicie pelo Deploy e confira com `POST /api/v1/auth/token`.
+4. Rode `remover-tudo`, reinicie pelo Deploy e **apague os secrets** do repositório (`gh secret delete <NOME>`). Use `conferir` antes e depois para ver o estado.
+
+**Como é gravado.** Cada grupo vai num bloco delimitado (`# BEGIN identity-bootstrap:admin` ... `# END identity-bootstrap:admin`, e `contas`), com `NOME='valor'` entre **aspas simples** por causa do `$` do hash. A aplicação é idempotente (substitui o bloco do grupo), faz cópia do arquivo antes (`.env.usuarios.bak-identity-bootstrap-<data>`) e não toca nas outras linhas. Os valores são mascarados no log (`::add-mask::`); o workflow recusa hash fora do formato Argon2id sem mostrá-lo. O script que edita o arquivo é `.github/scripts/identity-bootstrap-env.sh`, testado localmente com arquivo de exemplo.
+
+**Avisos.**
+- O hash vai no comando SSM e **fica no histórico do SSM** (a pessoa aceitou); é hash Argon2id, nunca a senha.
+- O próximo `aws-sync-env.sh` da infra **reescreve o `.env.usuarios` e apaga o bloco**. Avise a infra antes e, se o sync rodar entre a gravação e o reinício, aplique de novo.
+- Só o ambiente "integracao" recebe estas variáveis. Remova-as depois de confirmar o admin e as contas.
+
 ---
 
 ## 🚀 Como Apresentar o Projeto
