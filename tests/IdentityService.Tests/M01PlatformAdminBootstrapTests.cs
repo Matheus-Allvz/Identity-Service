@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using IdentityService.Modules.M01Login;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace IdentityService.Tests;
@@ -129,5 +130,93 @@ public class M01PlatformAdminBootstrapTests
         Assert.True(new PasswordHasher().VerifyPassword(password, hash));
         Assert.DoesNotContain(password, hash);
         Assert.DoesNotContain(password, await stderr);
+    }
+
+    // ---- T-003: leitura e validação das variáveis ----
+
+    private static Microsoft.Extensions.Configuration.IConfiguration Config(params (string Key, string? Value)[] values)
+        => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(values.ToDictionary(v => v.Key, v => v.Value)).Build();
+
+    private static string NewHash() => new PasswordHasher().HashPassword("Senha#Teste-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void AC_001_4_Email_NormalizadoEmMinusculasSemEspacos()
+    {
+        var result = PlatformAdminBootstrapSettings.Resolve(Config(
+            (PlatformAdminBootstrapSettings.EmailVariable, "  Admin.Plataforma@Exemplo.COM.br \t"),
+            (PlatformAdminBootstrapSettings.PasswordHashVariable, NewHash())));
+
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, result.Status);
+        Assert.Equal("admin.plataforma@exemplo.com.br", result.Email);
+        // Sem nome: valor padrão (AC-001.5).
+        Assert.Equal("Administrador da plataforma", result.Name);
+    }
+
+    [Fact]
+    public void T003_Configuracao_ClassificaSemVariaveisValidaEInvalida()
+    {
+        var hash = NewHash();
+        const string E = PlatformAdminBootstrapSettings.EmailVariable;
+        const string H = PlatformAdminBootstrapSettings.PasswordHashVariable;
+        const string N = PlatformAdminBootstrapSettings.NameVariable;
+
+        // Sem as variáveis obrigatórias: "sem variáveis", sem erro (o nome sozinho não conta; branco = ausente).
+        foreach (var config in new[]
+        {
+            Config(),
+            Config((N, "Alguém")),
+            Config((E, ""), (H, "  ")),
+            Config((E, null), (H, null))
+        })
+        {
+            var result = PlatformAdminBootstrapSettings.Resolve(config);
+            Assert.Equal(PlatformAdminBootstrapStatus.NotConfigured, result.Status);
+            Assert.Empty(result.Problems);
+            Assert.False(result.IsValid);
+        }
+
+        // Válida, com nome informado (trim aplicado).
+        var valid = PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, "  Fulana de Tal  ")));
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, valid.Status);
+        Assert.Equal("Fulana de Tal", valid.Name);
+        Assert.Equal(hash, valid.PasswordHash);
+        Assert.True(valid.IsValid);
+
+        // Nome nos limites (2 e 160 após o trim) é aceito.
+        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, " ab "))).IsValid);
+        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, new string('x', 160)))).IsValid);
+
+        // Inválidas: cada caso cita o NOME da variável e nunca o valor.
+        const string secretEmail = "pessoa.sigilosa@exemplo.test";
+        const string secretName = "Nome Sigiloso Da Pessoa";
+        var cases = new (Microsoft.Extensions.Configuration.IConfiguration Config, string Variable)[]
+        {
+            (Config((E, "a@b.co")), H),                                              // só o e-mail
+            (Config((H, hash)), E),                                                  // só o hash
+            (Config((E, "isto-nao-e-email"), (H, hash)), E),
+            (Config((E, "a@b"), (H, hash)), E),                                      // curto demais (4)
+            (Config((E, new string('a', 320) + "@x.co"), (H, hash)), E),             // longo demais
+            (Config((E, secretEmail), (H, "$argon2id$v=19$m=65536,t=2,p=1$c2Fs$aGFzaA")), H),   // parâmetros diferentes
+            (Config((E, secretEmail), (H, "texto")), H),
+            (Config((E, secretEmail), (H, hash), (N, "x")), N),                      // nome curto
+            (Config((E, secretEmail), (H, hash), (N, secretName + new string('y', 160))), N) // nome longo
+        };
+
+        foreach (var (config, variable) in cases)
+        {
+            var result = PlatformAdminBootstrapSettings.Resolve(config);
+            Assert.Equal(PlatformAdminBootstrapStatus.Invalid, result.Status);
+            Assert.Contains(result.Problems, p => p.Variable == variable);
+            Assert.Null(result.Email);
+            Assert.Null(result.PasswordHash);
+
+            var text = result.Describe();
+            Assert.Contains(variable, text);
+            Assert.DoesNotContain(secretEmail, text);
+            Assert.DoesNotContain(secretName, text);
+            Assert.DoesNotContain("argon2id$v=19$m=65536", text);
+            Assert.DoesNotContain(hash, text);
+        }
     }
 }
