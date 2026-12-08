@@ -5,6 +5,7 @@
  */
 
 import { executeRequest, fetchJwks } from './api.js';
+import { getCredentials, wrongPassword } from './credentials.js';
 import { verifyTokenSignature, parseJwt } from './crypto.js';
 
 export const TEST_STEPS = [
@@ -23,7 +24,7 @@ export const TEST_STEPS = [
     id: 'j02',
     code: 'J-02',
     title: 'Autenticação B2B & Context Switch',
-    description: 'Login com Admin AgroBrasil e emissão de token contextualizado com escopo TENANT_ADMIN.',
+    description: 'Login com as credenciais preenchidas na página e emissão de token contextualizado com escopo TENANT_ADMIN.',
     endpoint: 'POST /api/v1/auth/login -> /switch-context',
     status: 'PENDING',
     latencyMs: 0,
@@ -200,8 +201,8 @@ export class TestSuiteRunner {
       method: 'POST',
       path: '/api/v1/auth/login',
       body: {
-        email: 'admin@agrobrasil.com.br',
-        password: 'SenhaForte@2026!'
+        email: getCredentials().email,
+        password: getCredentials().password
       }
     });
 
@@ -369,8 +370,8 @@ export class TestSuiteRunner {
       method: 'POST',
       path: '/api/v1/auth/login',
       body: {
-        email: 'comprador@agrobrasil.com.br',
-        password: 'SenhaForte@2026!'
+        email: getCredentials().email,
+        password: getCredentials().password
       }
     });
 
@@ -433,8 +434,8 @@ export class TestSuiteRunner {
       method: 'POST',
       path: '/api/v1/auth/login',
       body: {
-        email: 'admin@agrobrasil.com.br',
-        password: 'SenhaForte@2026!'
+        email: getCredentials().email,
+        password: getCredentials().password
       }
     });
 
@@ -502,8 +503,8 @@ export class TestSuiteRunner {
       method: 'POST',
       path: '/api/v1/auth/login',
       body: {
-        email: 'fornecedor@agrobrasil.com.br',
-        password: 'SenhaIncorreta@999!'
+        email: getCredentials().email,
+        password: wrongPassword()
       }
     });
 
