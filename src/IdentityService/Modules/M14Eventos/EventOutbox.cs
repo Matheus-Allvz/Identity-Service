@@ -98,7 +98,7 @@ public class EventOutbox : IEventOutbox
     }
 
     /// <summary>
-    /// IF-07.6 do ADR-17 (EV-06): grava na outbox o EV-06 <c>empresa_atualizada</c> com o estado completo do tenant, na
+    /// IF-07.7 do ADR-17 (EV-06): grava na outbox o EV-06 <c>empresa_atualizada</c> com o estado completo do tenant, na
     /// transação corrente (quem chama faz o <c>SaveChanges</c>). Chave da mensagem = <c>tenant_id</c>; cabeçalhos e
     /// <c>context_jws</c> iguais aos do EV-01 (nenhum cabeçalho novo). <paramref name="payload"/> deve vir do banco
     /// (<c>GetTenantStateAsync</c>): <c>updated_at</c> é o valor dele, e <c>occurred_at</c> é o instante desta gravação.

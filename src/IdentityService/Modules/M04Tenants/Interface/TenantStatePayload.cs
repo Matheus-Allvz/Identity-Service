@@ -9,7 +9,7 @@ public sealed record TenantStateScope(OperationalScope Scope, bool IsActive);
 /// NEW-12 (ADR-17 §2): estado completo do tenant para o EV-06 <c>empresa_atualizada</c>. Sempre lido do banco depois
 /// do <c>SaveChanges</c> da mudança (IF-10.x), nunca montado da entidade em memória: <see cref="UpdatedAt"/> é a versão
 /// do estado com a precisão gravada no banco (microssegundos). <c>schema_version</c> e <c>occurred_at</c> são postos na
-/// gravação (IF-07.6). <see cref="LegalName"/> vai completa, sem corte. Sem dado de usuário, senha ou token.
+/// gravação (IF-07.7). <see cref="LegalName"/> vai completa, sem corte. Sem dado de usuário, senha ou token.
 /// Contrato das duas trilhas: não muda sem aviso.
 /// </summary>
 public sealed record TenantStatePayload(

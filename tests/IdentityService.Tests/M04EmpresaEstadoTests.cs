@@ -227,7 +227,7 @@ public class M04EmpresaEstadoStartupTests
 }
 
 /// <summary>
-/// NEW-12 (T-004, trilha A): leitura do estado completo do tenant (IF-10.x) e gravação do EV-06 na outbox (IF-07.6 do
+/// NEW-12 (T-004, trilha A): leitura do estado completo do tenant (IF-10.x) e gravação do EV-06 na outbox (IF-07.7 do
 /// ADR-17). Sem Kafka: a mensagem é lida de <c>outbox_message</c> depois do <c>SaveChanges</c>.
 /// </summary>
 [Trait("Fase", "NEW12")]
