@@ -4,9 +4,9 @@
  * and Redis denylist revocation checks.
  */
 
-import { executeRequest, fetchJwks } from './api.js';
-import { getCredentials, wrongPassword } from './credentials.js';
-import { tamperTokenPayload, verifyTokenSignature } from './crypto.js';
+import { executeRequest, fetchJwks } from './api.js?v=20261208c';
+import { getCredentials, wrongPassword } from './credentials.js?v=20261208c';
+import { tamperTokenPayload, verifyTokenSignature } from './crypto.js?v=20261208c';
 
 export async function runChaosRevokedToken(activeToken, onLog) {
   onLog('Iniciando Teste de Token Revogado (Redis Denylist)...', 'info');
