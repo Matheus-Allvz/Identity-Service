@@ -36,6 +36,7 @@ public static class PasswordResetRegistration
         }
 
         app.MapPost(RequestPasswordResetEndpoint.Path, RequestPasswordResetEndpoint.HandleAsync).AllowAnonymous();
+        app.MapPost(ConfirmPasswordResetEndpoint.Path, ConfirmPasswordResetEndpoint.HandleAsync).AllowAnonymous();
         return app;
     }
 }

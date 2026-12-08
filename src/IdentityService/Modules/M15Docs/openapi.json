@@ -246,6 +246,53 @@
         }
       }
     },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "confirmPasswordReset",
+        "summary": "Redefinir a senha com o código recebido por e-mail (NEW-13, EP-25)",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível e funcionalidade desligada respondem todos o mesmo 401. No sucesso, as sessões do usuário são revogadas e os tokens de acesso já emitidos deixam de valer.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email", "code", "new_password"],
+                "properties": {
+                  "email": { "type": "string", "minLength": 5, "maxLength": 320 },
+                  "code": { "type": "string", "description": "Código `XXXX-XXXX` do e-mail; hífen, espaços e minúsculas são aceitos." },
+                  "new_password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "description": "12 a 128 caracteres com maiúscula, minúscula, dígito e especial; diferente da atual."
+                  }
+                }
+              },
+              "example": { "email": "pessoa@exemplo.com.br", "code": "ABCD-1234", "new_password": "<nova-senha-forte>" }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Senha redefinida; sem corpo" },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-001` código ou conta inválidos (resposta única, sem dizer o caso)"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` e-mail malformado, senha fora da política ou igual à atual"
+          }
+        }
+      }
+    },
     "/api/v1/auth/impersonate": {
       "post": {
         "tags": ["Autenticação"],
