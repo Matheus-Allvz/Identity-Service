@@ -1,8 +1,10 @@
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -25,6 +27,19 @@ public static class ModuleRegistration
         services.AddScoped<IUserAccountProvisioner, UserAccountProvisioner>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IUserAccountStatusWriter, UserAccountStatusWriter>();
+        return services;
+    }
+
+    /// <summary>
+    /// NEW-13 (ADR-18): configuração da recuperação de senha e os contratos entre as trilhas, com implementações padrão
+    /// inertes (<c>TryAdd</c>: a trilha B registra as reais antes ou no lugar). Nenhuma rota nesta etapa.
+    /// </summary>
+    public static IServiceCollection AddM01PasswordReset(this IServiceCollection services, PasswordResetSettings settings)
+    {
+        services.AddSingleton(settings);
+        services.TryAddSingleton<IPasswordResetMailer, NoopPasswordResetMailer>();
+        services.TryAddSingleton<IPasswordChangedNotifier, NoopPasswordChangedNotifier>();
+        services.TryAddSingleton<IPasswordResetMetrics, NoopPasswordResetMetrics>();
         return services;
     }
 
