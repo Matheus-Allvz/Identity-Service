@@ -666,6 +666,29 @@ Em resposta formal à consulta técnica de Daniel Junio (@dev-danielJunio) sobre
 
    As contas foram criadas pela rotina da subida (log `criada` nos dois `client_id`) e conferidas com um token de 900 s (`token_use=service`, sem refresh token). As variáveis de bootstrap (admin e contas) já foram removidas do ambiente e o serviço sobe sem elas. Os e-mails de função das personas de teste (administrador, vendedor, comprador e transportador) existem no grupo acima, com senha definitiva guardada só com a equipe; a empresa em `public.empresa` segue na #40.
 
+### 3.7 Empresas para os outros serviços por evento de estado completo (NEW-12, EV-06 `empresa_atualizada`)
+**Origem:** Identity#40 e BDSD#25/#27: os serviços com FK para `public.empresa` precisam da empresa, e a tabela está vazia.
+
+**Resposta:**
+1. **Decisão (D-37, revoga a D-36):** o `Identity-Service` **não escreve no schema de nenhum outro serviço**. A sincronização para `public.empresa` (feature 003, ADR-16) foi abandonada sem publicação; o `REVOKE` do `GRANT` da migration 015 foi pedido na BDSD#27.
+2. **O que o Identity entrega:** o evento **EV-06 `empresa_atualizada`**, com o estado completo do tenant (id, grupo, CNPJ, razão social completa, tipo, coordenadas, status e todos os escopos com `is_active`), publicado na criação, na suspensão e na **reativação** (que antes não tinha evento), e uma **carga inicial** com um evento por tenant existente. Contrato completo, regras de consumo (upsert por `tenant_id`, versão por `updated_at`, deduplicação por `event_id`, ordem não garantida, `context_jws` de 300 s tratado como estado) e o mapeamento sugerido para `empresa`/`empresa_perfil` em `Alinhamento-Ecossistema-B2B.md` §3.17.
+3. **Quem forma a cópia:** um serviço consumidor, do lado de quem tem o schema `public`. A escolha do consumidor dono está perguntada na BDSD#27; o Identity não cria consumidor. EV-01 e EV-02 seguem iguais para quem já os consome.
+4. **Operação:** executada pela equipe do Identity, só no ambiente "integracao" da AWS e só depois da confirmação final da pessoa (D-35), na ordem obrigatória: (1) DDL dos DBAs; (2) imagem nova com `EMPRESA_EVENT_ENABLED` desligado; (3) tópico compactado criado pela infraestrutura; (4) `EMPRESA_EVENT_ENABLED=true`; (5) carga inicial uma vez (`EMPRESA_EVENT_INITIAL_LOAD=true`) e remoção da variável.
+
+**Texto-base do pedido à infraestrutura** (issue do kit de infraestrutura; publicar só depois da confirmação final da pessoa):
+
+> O `Identity-Service` vai publicar um evento novo, `empresa_atualizada` (EV-06), com o estado completo de cada empresa, chave `tenant_id`. Pedimos a criação do tópico **compactado por chave**, nos ambientes onde o Identity publica (AWS "integracao" primeiro), **antes** de ligarmos a publicação:
+>
+> ```bash
+> rpk topic create empresa_atualizada -p 3 -r 3 -c cleanup.policy=compact
+> ```
+>
+> (No ambiente local de uma réplica, `-r 1`.) Se o tópico não existir quando ligarmos, o broker pode criá-lo sozinho **sem** compactação, e um consumidor novo deixaria de ver o último estado de cada empresa. Por favor, também acrescentem a linha ao `scripts/init_topics.sh`. Avisem nesta issue quando estiver criado; só então ligamos o evento.
+
+**Texto-base do pedido aos DBAs** (BDSD; publicar só depois da confirmação final da pessoa):
+
+> Pedimos a aplicação do script `Docs/DDL-AWS-AddEmpresaAtualizadaTopic.sql` do `Identity-Service` no schema `usuarios` da AWS "integracao", **antes** do deploy da versão nova (com `AUTO_MIGRATE=false`, uma migração pendente impede a subida). O script é idempotente e roda numa transação: só troca a restrição `ck_outbox_message_topic` da tabela `outbox_message` para aceitar o tópico `empresa_atualizada` (6 valores no total) e registra a migração `AddEmpresaAtualizadaTopic` no `__EFMigrationsHistory`. Nenhuma tabela, coluna ou privilégio novo; rodar duas vezes é seguro. Avisem quando aplicado.
+
 ### 3.3 Observação de Execução da Suíte de Testes (QA §4.2)
 
 - **Requisitos para `dotnet test --configuration Release`:** A suíte de testes de integração e aceitação utiliza **Testcontainers** (PostgreSQL e Redis), exigindo o CLI `docker` acessível no `PATH` e o daemon Docker ativo.
