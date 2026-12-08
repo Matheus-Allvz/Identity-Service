@@ -7,9 +7,11 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M04Tenants.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityService.Modules.M12EstadoTenant;
 
@@ -109,6 +111,7 @@ public static class TenantStatusEndpoint
                 });
 
             await dbContext.SaveChangesAsync(cancellationToken);
+            await EnqueueEmpresaStateIfChangedAsync(httpContext, dbContext, eventOutbox, tenantId, statusChange.Previous, targetStatus, cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
         else // ACTIVE
@@ -128,6 +131,7 @@ public static class TenantStatusEndpoint
                 });
 
             await dbContext.SaveChangesAsync(cancellationToken);
+            await EnqueueEmpresaStateIfChangedAsync(httpContext, dbContext, eventOutbox, tenantId, statusChange.Previous, targetStatus, cancellationToken);
             await tx.CommitAsync(cancellationToken);
 
             // DEL denylist:tenant:{id} in Redis ONLY IF Previous == SUSPENDED (PRS-15, RN-143)
@@ -150,6 +154,34 @@ public static class TenantStatusEndpoint
             status = targetStatus.ToString(),
             updated_at = statusChange.UpdatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ")
         });
+    }
+
+    /// <summary>
+    /// NEW-12 (EV-06, ADR-17 §2): com o interruptor ligado e só quando o status MUDA de fato (<c>Previous != alvo</c>: a
+    /// suspensão de um tenant ACTIVE ou a reativação de um SUSPENDED), grava o estado completo do tenant na outbox, na
+    /// mesma transação. Chamado depois do <c>SaveChanges</c> da mudança: lê do banco (nunca da entidade em memória),
+    /// enfileira e faz o segundo <c>SaveChanges</c>; quem chama faz o <c>Commit</c> em seguida. Repetir o status não gera
+    /// EV-06 (o EV-02 repetido da suspensão não muda). Com o interruptor ausente, vazio ou desligado nada roda.
+    /// </summary>
+    private static async Task EnqueueEmpresaStateIfChangedAsync(
+        HttpContext httpContext,
+        IdentityDbContext dbContext,
+        IEventOutbox eventOutbox,
+        Guid tenantId,
+        EntityStatus previous,
+        EntityStatus target,
+        CancellationToken cancellationToken)
+    {
+        if (previous == target || httpContext.RequestServices.GetService<EmpresaEventSettings>()?.Enabled != true)
+        {
+            return;
+        }
+
+        var state = await httpContext.RequestServices.GetRequiredService<ITenantStateReader>()
+            .GetTenantStateAsync(tenantId, cancellationToken)
+            ?? throw new InvalidOperationException("Tenant não encontrado para o EV-06.");
+        eventOutbox.EnqueueTenantState(state);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task<(EntityStatus Status, string Reason)> ReadAndValidateRequestAsync(
