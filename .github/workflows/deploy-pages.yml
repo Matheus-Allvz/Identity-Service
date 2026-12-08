@@ -1,7 +1,9 @@
-name: Publicar playground de testes (pages/)
+name: Testes do playground (pages/)
 
-# Publica só a pasta pages/ na pasta estática servida pelo Caddy em
-# pages-identity.matheus-alves.dev. Não toca no serviço nem na configuração do Caddy.
+# A publicação de pages/ é feita pelo deploy.sh da VPS (passo "Sincronizando pages/"),
+# executado pelo workflow "Deploy Identity-Service (VPS)" a cada push na main.
+# A chave SSH do CI só executa o deploy.sh (comando forçado), por isso este workflow
+# não faz rsync: ele só roda os testes do playground.
 
 on:
   push:
@@ -9,70 +11,19 @@ on:
     paths:
       - "pages/**"
       - ".github/workflows/deploy-pages.yml"
+  pull_request:
+    paths:
+      - "pages/**"
   workflow_dispatch:
 
-concurrency:
-  group: deploy-pages
-  cancel-in-progress: false
-
-env:
-  # Pasta servida (root do site no Caddyfile da VPS). Não é segredo.
-  PAGES_DIR: /home/deploy/identity-service-pages
-  PAGES_URL: https://pages-identity.matheus-alves.dev
 
 jobs:
   test:
-    name: Testes do playground
+    name: Testes unitários do playground
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Testes unitários do playground
-        run: node --test pages/tests/playground.test.mjs
-
-  deploy:
-    name: Publicar pages/ na VPS
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Publicar com rsync
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_USER: ${{ secrets.SSH_USER || 'deploy' }}
-          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-        run: |
-          missing=""
-          [ -z "$SSH_KEY" ] && missing="$missing SSH_PRIVATE_KEY"
-          [ -z "$SSH_HOST" ] && missing="$missing SSH_HOST"
-          [ -z "$SSH_PORT" ] && missing="$missing SSH_PORT"
-          [ -z "$SSH_KNOWN_HOSTS" ] && missing="$missing SSH_KNOWN_HOSTS"
-          if [ -n "$missing" ]; then
-            echo "::error::Publicação abortada: secrets ausentes:$missing"
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-          # --delete só dentro de PAGES_DIR; tests/ não é publicado.
-          rsync -rlptv --delete --exclude 'tests/' \
-            -e "ssh -i ~/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts" \
-            pages/ "$SSH_USER@$SSH_HOST:$PAGES_DIR/"
-
-      - name: Conferir a página publicada
-        run: |
-          for i in 1 2 3; do
-            code=$(curl -s -o /tmp/index.html -w "%{http_code}" "$PAGES_URL/" || echo 000)
-            [ "$code" = "200" ] && break
-            sleep 5
-          done
-          echo "HTTP $code"
-          [ "$code" = "200" ] || { echo "::error::A página não respondeu 200"; exit 1; }
-          grep -q 'js/app.js' /tmp/index.html || { echo "::error::index.html publicado não é o novo"; exit 1; }
+      - run: node --test pages/tests/playground.test.mjs
