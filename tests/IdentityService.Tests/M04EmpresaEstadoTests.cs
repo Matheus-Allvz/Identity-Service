@@ -1,8 +1,22 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M13Isolamento.Interface;
+using IdentityService.Modules.M11Esquema;
+using IdentityService.Modules.M09Logout;
+using IdentityService.Modules.M08Acessos;
+using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M07Chaves;
+using IdentityService.Modules.M06Impersonation;
+using IdentityService.Modules.M05Membros;
+using IdentityService.Modules.M03Contexto;
+using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M04Tenants.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
@@ -12,6 +26,8 @@ using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using IdentityService.Tests.Fixtures;
@@ -508,5 +524,406 @@ public class M04EmpresaEstadoPayloadTests : IAsyncLifetime
         var state = await new TenantStateReader(_fixture.CreateDbContext(new AuthContext { BypassTenantFilter = true }), new TenantIsolation())
             .GetTenantStateAsync(seed.TenantId);
         Assert.Equal(longName, state!.LegalName);
+    }
+}
+
+/// <summary>
+/// NEW-12 (T-005, trilha A): o EP-06 <c>POST /api/v1/tenants</c> grava o EV-06 na mesma transação, só com o interruptor
+/// ligado. Sem Kafka: as mensagens são lidas de <c>outbox_message</c>.
+/// </summary>
+[Trait("Fase", "NEW12")]
+[Collection("SharedContainers")]
+public class M04EmpresaEstadoEp06Tests : IAsyncLifetime
+{
+    private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
+    private const string SixTopics =
+        "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')";
+    private const string FiveTopics =
+        "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado')";
+
+    private readonly TestcontainersFixture _fixture;
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+    private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 12, 8, 14, 0, 0, TimeSpan.Zero));
+
+    public M04EmpresaEstadoEp06Tests(TestcontainersFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    // O banco é compartilhado: restaura a restrição de 6 tópicos (se um teste a trocou) e limpa as linhas deste teste, para
+    // não deixar nenhum EV-06 que o teste de subida do tronco não espera.
+    public async Task DisposeAsync()
+    {
+        await ExecAsync("ALTER TABLE outbox_message DROP CONSTRAINT IF EXISTS ck_outbox_message_topic");
+        await _fixture.CleanDatabaseAsync();
+        await ExecAsync($"ALTER TABLE outbox_message ADD CONSTRAINT ck_outbox_message_topic CHECK ({SixTopics})");
+    }
+
+    private sealed class FailOnEv06Interceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<OutboxMessage>().Any(e => e.Entity.Topic == "empresa_atualizada") == true)
+            {
+                throw new InvalidOperationException("Falha simulada depois do EV-06");
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    // Observa o momento em que o EV-06 vai ser gravado: dentro da transação do pedido, com o tenant ainda INVISÍVEL para
+    // outra conexão (a mudança não foi confirmada). (O xmin não serve: o EF cria um savepoint por SaveChanges.)
+    private sealed class ObserveEv06Interceptor(string connectionString) : SaveChangesInterceptor
+    {
+        public bool SawEv06 { get; private set; }
+        public bool InsideTransaction { get; private set; }
+        public long TenantsVisibleToOthers { get; private set; } = -1;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var context = eventData.Context;
+            if (context?.ChangeTracker.Entries<OutboxMessage>().Any(e => e.Entity.Topic == "empresa_atualizada") == true)
+            {
+                SawEv06 = true;
+                InsideTransaction = context.Database.CurrentTransaction is not null;
+                await using var other = new NpgsqlConnection(connectionString);
+                await other.OpenAsync(cancellationToken);
+                await using var cmd = new NpgsqlCommand("SELECT count(*) FROM tenant", other);
+                TenantsVisibleToOthers = (long)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            }
+
+            return await base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    // enabled: null = interruptor não registrado (como nos apps de teste anteriores à NEW-12); senão o valor lido por Resolve.
+    private WebApplication CreateApp(string? enabledSetting, bool registerSettings = true, bool failOnEv06 = false, SaveChangesInterceptor? observer = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRouting();
+
+        builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
+        builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
+        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
+        if (enabledSetting is not null)
+        {
+            builder.Configuration[EmpresaEventSettings.EnabledVariable] = enabledSetting;
+        }
+
+        builder.Services.AddSingleton<ISigningKey>(_signingKey);
+        builder.Services.AddSingleton<TimeProvider>(_timeProvider);
+        if (registerSettings)
+        {
+            builder.Services.AddSingleton(EmpresaEventSettings.Resolve(builder.Configuration));
+        }
+
+        builder.Services.AddM00Transversal(builder.Configuration);
+        builder.Services.AddM01Login();
+        builder.Services.AddM02Refresh();
+        builder.Services.AddM03Contexto();
+        builder.Services.AddM04Tenants();
+        builder.Services.AddM05Membros();
+        builder.Services.AddM06Impersonation();
+        builder.Services.AddM07Chaves();
+        builder.Services.AddM08Acessos();
+        builder.Services.AddM09Logout();
+        builder.Services.AddDbContext<IdentityDbContext>((sp, options) =>
+        {
+            var isolation = sp.GetRequiredService<ITenantIsolation>();
+            options.UseNpgsql(builder.Configuration["DB_CONNECTION_STRING"])
+                .UseSnakeCaseNamingConvention()
+                .AddInterceptors(isolation.CreateInterceptors(sp));
+            foreach (var interceptor in sp.GetServices<IInterceptor>())
+            {
+                options.AddInterceptors(interceptor);
+            }
+
+            if (failOnEv06)
+            {
+                options.AddInterceptors(new FailOnEv06Interceptor());
+            }
+
+            if (observer is not null)
+            {
+                options.AddInterceptors(observer);
+            }
+        });
+        builder.Services.AddM13Isolamento();
+        builder.Services.AddM14Eventos(builder.Configuration);
+
+        var app = builder.Build();
+        app.UseM00Transversal();
+        app.MapM01Login();
+        app.MapM02Refresh();
+        app.MapM03Contexto();
+        app.MapM04Tenants();
+        app.MapM05Membros();
+        app.MapM06Impersonation();
+        app.MapM07Chaves();
+        app.MapM09Logout();
+        return app;
+    }
+
+    private sealed record Scenario(Guid GroupId, string Token);
+
+    private async Task<Scenario> SeedAsync()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+        var adminId = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = $"Grupo {groupId:N}", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.UserAccounts.Add(new UserAccount
+            {
+                Id = adminId, Email = $"platform-{adminId:N}@example.test", PasswordHash = FakeHash, Name = "Platform Teste",
+                PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var token = new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: adminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+        return new Scenario(groupId, token);
+    }
+
+    // CNPJ com os dois dígitos verificadores corretos, gerado na hora.
+    private static string NewCnpj()
+    {
+        int[] w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        int[] w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        var digits = new List<int>();
+        for (var i = 0; i < 8; i++)
+        {
+            digits.Add(Random.Shared.Next(1, 10));
+        }
+
+        digits.AddRange([0, 0, 0, 1]);
+        foreach (var w in new[] { w1, w2 })
+        {
+            var sum = digits.Select((d, i) => d * w[i]).Sum();
+            var r = sum % 11;
+            digits.Add(r < 2 ? 0 : 11 - r);
+        }
+
+        var cnpj = string.Concat(digits);
+        Assert.True(CnpjValidator.IsValid(cnpj));
+        return cnpj;
+    }
+
+    private static async Task<HttpResponseMessage> PostTenantAsync(WebApplication app, Scenario sc, string cnpj, string[] scopes)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sc.Token);
+        var body = JsonSerializer.Serialize(new
+        {
+            group_id = sc.GroupId.ToString("D"), cnpj, legal_name = "Empresa Gerada de Teste", branch_type = "HQ",
+            geo_lat = -23.55052m, geo_lng = -46.633308m, scopes
+        });
+        return await client.PostAsync("/api/v1/tenants", new StringContent(body, Encoding.UTF8, "application/json"));
+    }
+
+    private async Task ExecAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private async Task<string> ScalarAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return Convert.ToString(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture) ?? "";
+    }
+
+    private async Task<(JsonElement Payload, Dictionary<string, string> Headers, string Key)?> OutboxAsync(string topic)
+    {
+        await using var db = _fixture.CreateDbContext(new AuthContext { BypassTenantFilter = true });
+        var row = await db.OutboxMessages.AsNoTracking().Where(m => m.Topic == topic).OrderBy(m => m.CreatedAt).FirstOrDefaultAsync();
+        if (row is null)
+        {
+            return null;
+        }
+
+        return (JsonDocument.Parse(row.Payload).RootElement.Clone(), JsonSerializer.Deserialize<Dictionary<string, string>>(row.Headers)!, row.PartitionKey);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_1_CadastroDeTenant_GravaEv06ActiveComEscopos()
+    {
+        var sc = await SeedAsync();
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        var cnpj = NewCnpj();
+        var response = await PostTenantAsync(app, sc, cnpj, ["BUYER", "SUPPLIER"]);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var tenantId = Guid.Parse(JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!);
+
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_atualizada'"));
+        var ev06 = await OutboxAsync("empresa_atualizada");
+        Assert.NotNull(ev06);
+        var p = ev06!.Value.Payload;
+        Assert.Equal(tenantId.ToString("D"), ev06.Value.Key);
+        Assert.Equal("ACTIVE", p.GetProperty("status").GetString());
+        Assert.Equal(cnpj, p.GetProperty("cnpj").GetString());
+        Assert.Equal(new[] { "BUYER", "SUPPLIER" }, p.GetProperty("scopes").EnumerateArray().Select(x => x.GetProperty("scope").GetString()!).ToArray());
+        Assert.All(p.GetProperty("scopes").EnumerateArray(), x => Assert.True(x.GetProperty("is_active").GetBoolean()));
+
+        // updated_at do evento = created_at do tenant como gravado no banco.
+        var dbCreated = DateTime.SpecifyKind((DateTime)await ScalarObjectAsync($"SELECT created_at FROM tenant WHERE id = '{tenantId}'"), DateTimeKind.Utc);
+        var updated = DateTimeOffset.Parse(p.GetProperty("updated_at").GetString()!, null, System.Globalization.DateTimeStyles.RoundtripKind);
+        Assert.Equal(new DateTimeOffset(dbCreated), updated);
+    }
+
+    private async Task<object> ScalarObjectAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return (await cmd.ExecuteScalarAsync())!;
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_4_TransacaoDesfeita_NaoDeixaEvento()
+    {
+        var sc = await SeedAsync();
+        await using var app = CreateApp("true", failOnEv06: true);
+        await app.StartAsync();
+
+        var cnpj = NewCnpj();
+        var response = await PostTenantAsync(app, sc, cnpj, ["BUYER"]);
+        Assert.False(response.IsSuccessStatusCode);
+
+        // Falha forçada depois do EV-06: nada ficou (nem tenant, escopos, EV-01, EV-06 ou auditoria).
+        Assert.Equal("0", await ScalarAsync($"SELECT count(*) FROM tenant WHERE cnpj = '{cnpj}'"));
+        Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM tenant_scope"));
+        Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM outbox_message"));
+        Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type = 'TENANT_CREATED'"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_5_Evento_NaMesmaTransacaoDaMudanca()
+    {
+        var sc = await SeedAsync();
+        var observer = new ObserveEv06Interceptor(_fixture.GetConnectionString());
+        await using var app = CreateApp("true", observer: observer);
+        await app.StartAsync();
+
+        var response = await PostTenantAsync(app, sc, NewCnpj(), ["CARRIER"]);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        // O EV-06 foi gravado dentro da transação do pedido, quando o tenant ainda não era visível a outra conexão:
+        // a mensagem não foi gravada depois do commit nem em outra transação.
+        Assert.True(observer.SawEv06);
+        Assert.True(observer.InsideTransaction);
+        Assert.Equal(0, observer.TenantsVisibleToOthers);
+
+        // Depois do commit, o tenant e as duas mensagens existem juntos.
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM tenant"));
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_cadastrada'"));
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_atualizada'"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_003_1_Ep06_Ev01Inalterado()
+    {
+        // O EV-01 é o mesmo com o interruptor ligado e desligado: tópico, chave, cabeçalhos e conjunto de campos.
+        var results = new List<(string Topic, string Key, string TenantId, JsonElement Payload, Dictionary<string, string> Headers)>();
+        foreach (var setting in new[] { "false", "true" })
+        {
+            var sc = await SeedAsync();
+            await using var app = CreateApp(setting);
+            await app.StartAsync();
+            var response = await PostTenantAsync(app, sc, NewCnpj(), ["BUYER", "SUPPLIER"]);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var tenantId = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+            var ev01 = await OutboxAsync("empresa_cadastrada");
+            Assert.NotNull(ev01);
+            results.Add(("empresa_cadastrada", ev01!.Value.Key, tenantId, ev01.Value.Payload, ev01.Value.Headers));
+        }
+
+        var (off, on) = (results[0], results[1]);
+        Assert.Equal(off.TenantId, off.Key);
+        Assert.Equal(on.TenantId, on.Key);
+        Assert.Equal(off.Headers.Keys.OrderBy(k => k), on.Headers.Keys.OrderBy(k => k));
+        Assert.Equal(off.Payload.EnumerateObject().Select(o => o.Name).OrderBy(n => n), on.Payload.EnumerateObject().Select(o => o.Name).OrderBy(n => n));
+        Assert.Equal("empresa_cadastrada", on.Payload.GetProperty("eventType").GetString());
+        Assert.Equal("ACTIVE", on.Payload.GetProperty("status").GetString());
+        Assert.Equal(new[] { "BUYER", "SUPPLIER" }, on.Payload.GetProperty("scopes").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.True(on.Payload.TryGetProperty("createdAt", out _));
+        Assert.False(on.Payload.TryGetProperty("updatedAt", out _)); // campo do EV-06; o EV-01 não o ganha
+        Assert.False(on.Payload.TryGetProperty("schemaVersion", out _));
+        // Só há um EV-01 e o EV-06 só existe quando ligado (a última rodada é a ligada).
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_cadastrada'"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_003_4_Ep06_RespostaHttpInalterada()
+    {
+        var shapes = new List<(HttpStatusCode Status, string[] HeaderNames, string[] BodyKeys, string ContentType, string LocationShape)>();
+        foreach (var setting in new[] { "false", "true" })
+        {
+            var sc = await SeedAsync();
+            await using var app = CreateApp(setting);
+            await app.StartAsync();
+            var response = await PostTenantAsync(app, sc, NewCnpj(), ["BUYER"]);
+            var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+            Assert.Matches(@"^/api/v1/tenants/[0-9a-f-]{36}$", response.Headers.Location!.ToString());
+            shapes.Add((
+                response.StatusCode,
+                response.Headers.Select(h => h.Key).Concat(response.Content.Headers.Select(h => h.Key))
+                    .Where(h => !h.Equals("Date", StringComparison.OrdinalIgnoreCase)).OrderBy(h => h, StringComparer.OrdinalIgnoreCase).ToArray(),
+                body.EnumerateObject().Select(o => o.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray(),
+                response.Content.Headers.ContentType!.ToString(),
+                "location"));
+        }
+
+        Assert.Equal(HttpStatusCode.Created, shapes[1].Status);
+        Assert.Equal(shapes[0].Status, shapes[1].Status);
+        Assert.Equal(shapes[0].HeaderNames, shapes[1].HeaderNames);
+        Assert.Equal(shapes[0].BodyKeys, shapes[1].BodyKeys);
+        Assert.Equal(shapes[0].ContentType, shapes[1].ContentType);
+        Assert.Equal(["branch_type", "cnpj", "created_at", "geo_lat", "geo_lng", "group_id", "id", "legal_name", "scopes", "status"], shapes[1].BodyKeys);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_1_InterruptorDesligado_NaoGravaEvento_NemComBancoSemOTopico()
+    {
+        // O banco ainda NÃO tem o tópico novo: restaura a lista antiga de 5 tópicos (o Dispose repõe os 6).
+        await ExecAsync("ALTER TABLE outbox_message DROP CONSTRAINT IF EXISTS ck_outbox_message_topic");
+        await ExecAsync($"ALTER TABLE outbox_message ADD CONSTRAINT ck_outbox_message_topic CHECK ({FiveTopics})");
+
+        // Ausente (nem registrado), vazio, falso e zero: nenhum EV-06, e o cadastro funciona como antes.
+        var variants = new (string? Setting, bool Registered)[] { (null, false), (null, true), ("", true), ("false", true), ("0", true) };
+        foreach (var (setting, registered) in variants)
+        {
+            var sc = await SeedAsync();
+            await using var app = CreateApp(setting, registered);
+            await app.StartAsync();
+
+            var response = await PostTenantAsync(app, sc, NewCnpj(), ["BUYER", "TENANT_ADMIN"]);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_atualizada'"));
+            Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM outbox_message WHERE topic = 'empresa_cadastrada'"));
+            Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM tenant"));
+        }
+
+        // Prova de que a restrição antiga está valendo: o banco recusaria o tópico novo.
+        await Assert.ThrowsAsync<PostgresException>(() => ExecAsync(
+            "INSERT INTO outbox_message (id, topic, partition_key, headers, payload, status, retry_count, created_at) " +
+            $"VALUES ('{Guid.NewGuid()}', 'empresa_atualizada', '{Guid.NewGuid()}', '{{}}'::jsonb, '{{}}'::jsonb, 'PENDING', 0, now())"));
     }
 }
