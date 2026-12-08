@@ -5,6 +5,7 @@
  */
 
 import { executeRequest, fetchJwks } from './api.js';
+import { getCredentials, wrongPassword } from './credentials.js';
 import { tamperTokenPayload, verifyTokenSignature } from './crypto.js';
 
 export async function runChaosRevokedToken(activeToken, onLog) {
@@ -16,7 +17,8 @@ export async function runChaosRevokedToken(activeToken, onLog) {
     const loginRes = await executeRequest({
       method: 'POST',
       path: '/api/v1/auth/login',
-      body: { email: 'admin@agrobrasil.com.br', password: 'SenhaForte@2026!' }
+      body: { email: getCredentials().email,
+        password: getCredentials().password }
     });
     token = loginRes.data?.access_token;
   }
@@ -63,7 +65,8 @@ export async function runChaosRefreshTokenReuse(activeRefreshToken, onLog) {
     const loginRes = await executeRequest({
       method: 'POST',
       path: '/api/v1/auth/login',
-      body: { email: 'admin@agrobrasil.com.br', password: 'SenhaForte@2026!' }
+      body: { email: getCredentials().email,
+        password: getCredentials().password }
     });
     rt = loginRes.data?.refresh_token;
   }
@@ -105,7 +108,8 @@ export async function runChaosTamperedSignature(activeToken, onLog) {
     const loginRes = await executeRequest({
       method: 'POST',
       path: '/api/v1/auth/login',
-      body: { email: 'admin@agrobrasil.com.br', password: 'SenhaForte@2026!' }
+      body: { email: getCredentials().email,
+        password: getCredentials().password }
     });
     token = loginRes.data?.access_token;
   }
@@ -132,7 +136,11 @@ export async function runChaosTamperedSignature(activeToken, onLog) {
 export async function runChaosBruteForce(onLog) {
   onLog('Iniciando Simulação de Tentativas Múltiplas com Senha Incorreta...', 'info');
 
-  const email = 'fornecedor@agrobrasil.com.br';
+  const email = getCredentials().email;
+  if (!email) {
+    onLog('Preencha o e-mail em Credenciais antes.', 'error');
+    return;
+  }
   for (let i = 1; i <= 5; i++) {
     onLog(`Disparando tentativa ${i}/5 com senha incorreta...`, 'warn');
     const res = await executeRequest({
@@ -140,7 +148,7 @@ export async function runChaosBruteForce(onLog) {
       path: '/api/v1/auth/login',
       body: {
         email,
-        password: `SenhaIncorreta@${i}${i}${i}!`
+        password: wrongPassword(i)
       }
     });
 

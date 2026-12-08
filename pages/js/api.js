@@ -4,14 +4,27 @@
  * RFC 9457 parsing, and cURL generation.
  */
 
+import { AWS_BASE_URL } from './config.js';
+import { maskHeaderValue, maskSecrets } from './credentials.js';
+
 export const ENVIRONMENTS = {
-  PRD: {
-    id: 'PRD',
-    name: 'Produção (PRD)',
+  AWS: {
+    id: 'AWS',
+    name: 'AWS (integração)',
+    baseUrl: AWS_BASE_URL,
+    badge: 'AWS integração',
+    badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+    description: 'Ambiente de integração na AWS (balanceador com certificado autoassinado, endereço provisório).',
+    selfSignedCert: true
+  },
+  VPS: {
+    id: 'VPS',
+    name: 'VPS (dados reais)',
     baseUrl: 'https://identity.matheus-alves.dev',
-    badge: 'Prod Live',
-    badgeClass: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-    description: 'Ambiente de Produção (VPS Privada / Caddy TLS 1.3)'
+    badge: 'VPS dados reais',
+    badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+    description: 'VPS privada com dados reais (Caddy TLS 1.3). Ações de escrita alteram dados reais.',
+    realData: true
   },
   STG: {
     id: 'STG',
@@ -39,7 +52,7 @@ export const ENVIRONMENTS = {
   }
 };
 
-let currentEnv = ENVIRONMENTS.PRD;
+let currentEnv = ENVIRONMENTS.AWS;
 
 export function getCurrentEnv() {
   return currentEnv;
@@ -78,8 +91,22 @@ export function generateCorrelationId() {
 /**
  * Execute HTTP Request with high-resolution performance timer
  */
+/** AC-001.6: o token só vai para a base do ambiente selecionado. */
+export function isAuthSafe(fullUrl, headers, baseUrl) {
+  const hasAuth = Object.keys(headers || {}).some((k) => k.toLowerCase() === 'authorization' && headers[k]);
+  if (!hasAuth) return true;
+  return fullUrl === baseUrl || fullUrl.startsWith(baseUrl + '/');
+}
+
 export async function executeRequest({ method = 'GET', path = '', url = null, headers = {}, body = null }) {
   const fullUrl = url || `${currentEnv.baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
+  if (!isAuthSafe(fullUrl, headers, currentEnv.baseUrl)) {
+    return {
+      success: false, status: 0, statusText: 'Token não enviado: a URL não pertence ao ambiente selecionado.',
+      headers: {}, data: null, rawText: '', latencyMs: 0, correlationId: headers['X-Correlation-Id'] || '',
+      isProblemDetails: false, problemDetails: null, error: new Error('auth-base-mismatch')
+    };
+  }
   const correlationId = headers['X-Correlation-Id'] || generateCorrelationId();
 
   const finalHeaders = {
@@ -223,12 +250,12 @@ export function generateCurl({ method = 'GET', url, headers = {}, body = null })
 
   for (const [key, val] of Object.entries(headers)) {
     if (val !== undefined && val !== null && val !== '') {
-      cmd += ` \\\n  -H "${key}: ${val}"`;
+      cmd += ` \\\n  -H "${key}: ${maskHeaderValue(key, val)}"`;
     }
   }
 
   if (body && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
-    const bodyStr = typeof body === 'string' ? body : JSON.stringify(body, null, 2);
+    const bodyStr = typeof body === 'string' ? body : JSON.stringify(maskSecrets(body), null, 2);
     // Escape single quotes for bash
     const escaped = bodyStr.replace(/'/g, "'\\''");
     cmd += ` \\\n  -d '${escaped}'`;

@@ -20,8 +20,19 @@ import {
   jwkToPemPreview
 } from './crypto.js';
 
-import { PERSONAS, getPersonaById } from './personas.js';
-import { ENDPOINT_CATALOG, getEndpointById } from './catalog.js';
+import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js';
+import {
+  getCredentials, setCredentials, persistCredentials, loadCredentials, clearCredentials,
+  fillCredentialPlaceholders, wrongPassword
+} from './credentials.js';
+import { runDiagnosis, describeDiagnosis } from './diagnostics.js';
+import { PASSWORD_RECOVERY_DEFAULT } from './config.js';
+import {
+  isFirstAccessRequired, describeLoginFailure, buildChangePasswordRequest, checkPasswordPolicy,
+  classifyExpected, EXPECTED_ERRORS, collectIds, stripTemporaryPassword, missingScope,
+  generateCnpj, generateTestEmail, normalizeResetCode, isValidResetCode, describeRecoveryResponse, visibleCatalog
+} from './flow.js';
+import { createGuided } from './guided.js';
 import { TestSuiteRunner } from './runner.js';
 import {
   runChaosRevokedToken,
@@ -37,6 +48,8 @@ const state = {
   bearerToken: null,
   refreshToken: null,
   activePersonaId: null,
+  ids: {},
+  recoveryOn: false,
   availableContexts: [],
   selectedTenantId: null,
   selectedScope: 'TENANT_ADMIN',
@@ -57,13 +70,15 @@ const state = {
 document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
   setupEnvironmentSelector();
-  renderPersonas();
+  renderCredentials();
   setupEndpointSelector();
   setupEventListeners();
   setupKeyboardShortcuts();
 
   // Load session from sessionStorage if present
   loadSessionFromStorage();
+
+  setupAwsUi();
 
   // Initial Health Ping & JWKS Cache
   await updateHealthBadge();
@@ -124,6 +139,8 @@ function setupEnvironmentSelector() {
 
   select.addEventListener('change', async (e) => {
     state.env = setCurrentEnv(e.target.value);
+    resetSessionState(); // AC-001.5: descarta tokens e contexto do ambiente anterior
+    updateEnvNotice();
     await updateHealthBadge();
     await loadJwks();
     showToast(`Ambiente alterado para ${state.env.name}`, 'info');
@@ -151,6 +168,7 @@ async function updateHealthBadge() {
     text.className = 'text-xs font-mono font-medium text-red-400';
     badge.title = `Serviço inacessível: ${res.error || 'Timeout'}`;
   }
+  await refreshDiagnosis(res.healthy);
 }
 
 // --- JWKS MANAGEMENT ---
@@ -161,148 +179,371 @@ async function loadJwks() {
   }
 }
 
-// --- RENDER PERSONAS ---
-function renderPersonas() {
-  const container = document.getElementById('personas-container');
-  if (!container) return;
+// --- CREDENCIAIS (digitadas pela pessoa) ---
+function renderCredentials() {
+  const saved = loadCredentials();
+  const remember = !!saved;
+  const f = (id) => document.getElementById(id);
+  const c = getCredentials();
+  if (f('cred-email')) f('cred-email').value = c.email;
+  if (f('cred-password')) f('cred-password').value = c.password;
+  if (f('cred-client-id')) f('cred-client-id').value = c.clientId;
+  if (f('cred-client-secret')) f('cred-client-secret').value = c.clientSecret;
+  if (f('cred-remember')) f('cred-remember').checked = remember;
 
-  container.innerHTML = PERSONAS.map((p) => {
-    const isActive = state.activePersonaId === p.id;
-    return `
-      <div class="persona-card p-3 rounded-lg border transition-all cursor-pointer ${
-        isActive
-          ? 'bg-indigo-950/30 border-indigo-500 shadow-glow-indigo'
-          : 'bg-slate-900/60 hover:bg-slate-800/80 border-white/10 hover:border-indigo-500/50'
-      }" data-persona-id="${p.id}">
-        <div class="flex items-start justify-between gap-2 mb-1.5">
-          <div class="flex items-center gap-2">
-            <span class="text-xl">${p.icon}</span>
-            <div>
-              <div class="flex items-center gap-1.5">
-                <span class="text-xs font-semibold text-slate-100">${p.name}</span>
-                <span class="text-[10px] px-1.5 py-0.5 rounded border ${p.badgeClass}">${p.badge}</span>
-              </div>
-              <p class="text-[11px] text-slate-400 font-mono">${p.email}</p>
-            </div>
-          </div>
-          ${isActive ? '<span class="text-[10px] text-emerald-400 font-mono font-semibold flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>Ativo</span>' : ''}
-        </div>
-        <p class="text-[11px] text-slate-400 mb-2 truncate">${p.company}</p>
-        <div class="flex items-center gap-1.5 mt-1">
-          <button class="btn-fill-persona text-[11px] px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10 flex-1 font-mono transition" data-persona-id="${p.id}">
-            Preencher
-          </button>
-          <button class="btn-login-persona text-[11px] px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex-1 transition flex items-center justify-center gap-1 shadow-sm" data-persona-id="${p.id}">
-            ⚡ Login
-          </button>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  // Bind clicks
-  container.querySelectorAll('.btn-fill-persona').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const p = getPersonaById(btn.dataset.personaId);
-      if (p) fillPersonaToConsole(p);
+  const sync = () => {
+    setCredentials({
+      email: f('cred-email').value.trim(),
+      password: f('cred-password').value,
+      clientId: f('cred-client-id').value.trim(),
+      clientSecret: f('cred-client-secret').value
     });
+    persistCredentials(f('cred-remember').checked);
+  };
+  ['cred-email', 'cred-password', 'cred-client-id', 'cred-client-secret', 'cred-remember'].forEach((id) =>
+    f(id)?.addEventListener('input', sync)
+  );
+  f('cred-remember')?.addEventListener('change', sync);
+  f('cred-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    sync();
+    await executeCredentialLogin();
   });
-
-  container.querySelectorAll('.btn-login-persona').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const p = getPersonaById(btn.dataset.personaId);
-      if (p) await executePersonaLogin(p);
-    });
-  });
-
-  container.querySelectorAll('.persona-card').forEach((card) => {
-    card.addEventListener('click', () => {
-      const p = getPersonaById(card.dataset.personaId);
-      if (p) fillPersonaToConsole(p);
-    });
+  f('btn-cred-clear')?.addEventListener('click', () => {
+    clearCredentials();
+    ['cred-email', 'cred-password', 'cred-client-id', 'cred-client-secret'].forEach((id) => f(id) && (f(id).value = ''));
+    if (f('cred-remember')) f('cred-remember').checked = false;
+    showToast('Credenciais apagadas.', 'info');
   });
 }
 
-function fillPersonaToConsole(persona) {
-  selectEndpoint(getEndpointById('a04-login')); // Login
-  const bodyEditor = document.getElementById('request-body');
-  if (bodyEditor) {
-    bodyEditor.value = JSON.stringify(
-      {
-        email: persona.email,
-        password: persona.password
-      },
-      null,
-      2
-    );
+async function executeCredentialLogin() {
+  const { email, password } = getCredentials();
+  if (!email || !password) {
+    showToast('Preencha e-mail e senha.', 'warn');
+    return;
   }
-  showToast(`Credenciais de ${persona.name} preenchidas no console`, 'info');
-}
-
-async function executePersonaLogin(persona) {
-  showToast(`Autenticando 1-clique como ${persona.name}...`, 'info');
-  fillPersonaToConsole(persona);
-
-  const res = await executeRequest({
-    method: 'POST',
-    path: '/api/v1/auth/login',
-    body: {
-      email: persona.email,
-      password: persona.password
-    }
-  });
-
+  const res = await executeRequest({ method: 'POST', path: '/api/v1/auth/login', body: { email, password } });
   renderResponse(res);
-
+  if (isFirstAccessRequired(res)) {
+    openFirstAccess(() => executeCredentialLogin());
+    showToast(describeLoginFailure(res), 'warn');
+    return;
+  }
   if (res.status === 200 && res.data?.access_token) {
-    state.activePersonaId = persona.id;
-    state.tempToken = res.data.access_token;
-    state.refreshToken = res.data.refresh_token;
-    state.activeToken = res.data.access_token;
-    state.availableContexts = res.data.available_contexts || [];
-
-    // Automatically perform switch-context if contexts available
+    await applyLogin(res);
     if (state.availableContexts.length > 0) {
-      const firstCtx = state.availableContexts[0];
-      state.selectedTenantId = firstCtx.tenant_id;
-      const targetScope = firstCtx.available_scopes?.[0] || 'TENANT_ADMIN';
-      state.selectedScope = targetScope;
-
-      const switchRes = await executeRequest({
+      const first = state.availableContexts[0];
+      const scope = first.available_scopes?.[0] || 'TENANT_ADMIN';
+      const sw = await executeRequest({
         method: 'POST',
         path: '/api/v1/auth/switch-context',
-        headers: {
-          Authorization: `Bearer ${state.tempToken}`
-        },
-        body: {
-          target_tenant_id: firstCtx.tenant_id,
-          target_scope: targetScope,
-          view_mode: state.selectedViewMode
-        }
+        headers: { Authorization: `Bearer ${state.tempToken}` },
+        body: { target_tenant_id: first.tenant_id, target_scope: scope, view_mode: state.selectedViewMode }
       });
-
-      if (switchRes.status === 200 && switchRes.data?.access_token) {
-        state.tempToken = null;
-        state.bearerToken = switchRes.data.access_token;
-        state.activeToken = switchRes.data.access_token;
-        if (switchRes.data.refresh_token) {
-          state.refreshToken = switchRes.data.refresh_token;
-        }
-        showToast(`Sessão estabelecida: ${firstCtx.legal_name || 'Matriz'} (${targetScope})`, 'success');
+      if (sw.status === 200 && sw.data?.access_token) {
+        state.selectedTenantId = first.tenant_id;
+        state.selectedScope = scope;
+        await applyTokens(sw);
+        showToast(`Sessão estabelecida: ${first.legal_name || first.tenant_id} (${scope})`, 'success');
       }
     }
-
-    saveSessionToStorage();
-    renderPersonas();
-    updateSessionWidget();
-    renderContextSwitcher();
-    await updateJwtInspector(state.activeToken);
   } else {
-    showToast(`Falha no login: ${res.data?.code || res.statusText}`, 'error');
+    showToast(describeLoginFailure(res), 'error');
   }
 }
+
+async function applyLogin(res) {
+  state.tempToken = res.data.access_token;
+  state.bearerToken = null;
+  state.refreshToken = res.data.refresh_token;
+  state.activeToken = res.data.access_token;
+  state.availableContexts = res.data.available_contexts || [];
+  state.activePersonaId = getCredentials().email || null;
+  saveSessionToStorage();
+  updateSessionWidget();
+  renderContextSwitcher();
+  await updateJwtInspector(state.activeToken);
+}
+
+async function applyTokens(res) {
+  state.tempToken = null;
+  state.bearerToken = res.data.access_token;
+  state.activeToken = res.data.access_token;
+  if (res.data.refresh_token) state.refreshToken = res.data.refresh_token;
+  saveSessionToStorage();
+  updateSessionWidget();
+  renderContextSwitcher();
+  await updateJwtInspector(state.activeToken);
+}
+
+function resetSessionState(keepGuided = false) {
+  state.tempToken = null;
+  state.bearerToken = null;
+  state.refreshToken = null;
+  state.activeToken = null;
+  state.availableContexts = [];
+  state.selectedTenantId = null;
+  state.jwks = null;
+  try {
+    sessionStorage.removeItem('id_session');
+  } catch (_) {}
+  updateSessionWidget();
+  renderContextSwitcher();
+  updateJwtInspector(null);
+  if (!keepGuided) guided?.reset();
+}
+
+// --- PRIMEIRO ACESSO ---
+let afterFirstAccess = null;
+function openFirstAccess(onDone) {
+  afterFirstAccess = onDone;
+  const panel = document.getElementById('first-access-panel');
+  panel?.classList.remove('hidden');
+  document.getElementById('fa-current')?.focus();
+  updateFirstAccessRules();
+}
+
+function updateFirstAccessRules() {
+  const cur = document.getElementById('fa-current')?.value || '';
+  const nw = document.getElementById('fa-new')?.value || '';
+  const { rules } = checkPasswordPolicy(nw, cur);
+  const ul = document.getElementById('fa-rules');
+  if (ul) ul.innerHTML = rules.map((r) => `<li class="${r.ok ? 'text-emerald-400' : 'text-slate-400'}">${r.ok ? '✔' : '○'} ${r.label}</li>`).join('');
+}
+
+function setupFirstAccess() {
+  document.getElementById('fa-new')?.addEventListener('input', updateFirstAccessRules);
+  document.getElementById('fa-current')?.addEventListener('input', updateFirstAccessRules);
+  document.getElementById('first-access-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('fa-error');
+    const cur = document.getElementById('fa-current').value;
+    const nw = document.getElementById('fa-new').value;
+    const req = buildChangePasswordRequest({ email: getCredentials().email, currentPassword: cur, newPassword: nw });
+    const res = await executeRequest(req);
+    renderResponse(res);
+    if (res.status === 204) {
+      errBox.classList.add('hidden');
+      // AC-005.4: refaz o login com a senha nova (a nova senha vai só para o campo, não é guardada à parte)
+      setCredentials({ password: nw });
+      const pw = document.getElementById('cred-password');
+      if (pw) pw.value = nw;
+      persistCredentials(document.getElementById('cred-remember')?.checked);
+      document.getElementById('fa-current').value = '';
+      document.getElementById('fa-new').value = '';
+      document.getElementById('first-access-panel').classList.add('hidden');
+      showToast('Senha trocada. Entrando com a senha nova...', 'success');
+      const next = afterFirstAccess;
+      afterFirstAccess = null;
+      if (next) await next();
+    } else {
+      errBox.textContent = `${res.data?.code || res.status}: ${res.data?.detail || res.data?.title || res.statusText}`;
+      errBox.classList.remove('hidden');
+    }
+  });
+}
+
+// --- AMBIENTE, CERTIFICADO E CORS ---
+function updateEnvNotice() {
+  const box = document.getElementById('env-notice');
+  if (!box) return;
+  const env = state.env;
+  const parts = [`<span class="px-1.5 py-0.5 rounded border ${env.badgeClass} font-semibold">${env.badge}</span>`, `<span>${env.description}</span>`, `<span class="font-mono text-slate-500">${env.baseUrl}</span>`];
+  if (env.realData) parts.push('<strong class="text-red-300">Atenção: as ações de escrita atuam em dados reais.</strong>');
+  if (location.protocol === 'file:') parts.push('<strong class="text-amber-300">Página aberta como arquivo local: o navegador envia origem nula e o CORS pode bloquear. Use o endereço publicado.</strong>');
+  box.innerHTML = parts.join(' · ');
+}
+
+async function refreshDiagnosis(healthy) {
+  const banner = document.getElementById('diag-banner');
+  if (!banner) return;
+  if (healthy) {
+    banner.classList.add('hidden');
+    return;
+  }
+  const { kind } = await runDiagnosis(state.env.baseUrl);
+  if (kind === 'ok') {
+    banner.classList.add('hidden');
+    return;
+  }
+  const origin = location.origin === 'null' ? 'null' : location.origin;
+  let d = describeDiagnosis(kind, { baseUrl: state.env.baseUrl, origin });
+  if (kind === 'cert' && !state.env.selfSignedCert) {
+    d = { title: 'Ambiente inacessível', body: `Não foi possível abrir ${state.env.baseUrl}. Verifique a rede e se o ambiente está no ar.`, link: null, retry: true };
+  }
+  document.getElementById('diag-title').textContent = d.title;
+  document.getElementById('diag-body').textContent = d.body;
+  const link = document.getElementById('diag-link');
+  if (d.link) {
+    link.href = d.link;
+    link.classList.remove('hidden');
+  } else {
+    link.classList.add('hidden');
+  }
+  banner.classList.remove('hidden');
+}
+
+// --- OPÇÕES DE TESTE ---
+function fillText(text) {
+  const c = getCredentials();
+  const ids = state.ids;
+  if (!ids.cnpj) ids.cnpj = generateCnpj();
+  if (!ids.suffix) ids.suffix = Math.floor(Math.random() * 1e6).toString(36);
+  if (!ids.testEmail) ids.testEmail = generateTestEmail();
+  const map = {
+    email: c.email, password: c.password, client_id: c.clientId, client_secret: c.clientSecret,
+    tenantId: ids.tenantId || state.selectedTenantId || '', userId: ids.userId || '', groupId: ids.groupId || '',
+    roleId: ids.roleId || '', cnpj: ids.cnpj, suffix: ids.suffix, testEmail: ids.testEmail
+  };
+  const sensitive = new Set(['password', 'client_secret']);
+  return text.replace(/\{\{(\w+)\}\}/g, (m, k) => {
+    if (!(k in map)) return m;
+    const v = String(map[k] ?? '');
+    return sensitive.has(k) || /["\\]/.test(v) ? JSON.stringify(v).slice(1, -1) : v;
+  });
+}
+
+function showExpected(label, res, rule) {
+  const box = document.getElementById('expected-result');
+  const verdict = classifyExpected(res, rule);
+  box.classList.remove('hidden');
+  box.className = `text-[11px] font-mono mb-2 ${verdict === 'esperado' ? 'text-emerald-400' : 'text-red-400'}`;
+  box.textContent = `${label}: ${res.status} ${res.data?.code || ''} → ${verdict.toUpperCase()} (contrato: ${rule.status}${rule.code ? ' ' + rule.code : ''})`;
+  renderResponse(res);
+}
+
+async function runExpectedError(kind) {
+  const { email } = getCredentials();
+  const rule = EXPECTED_ERRORS[kind];
+  if (kind === 'wrongPassword') {
+    if (!email) return showToast('Preencha o e-mail.', 'warn');
+    const res = await executeRequest({ method: 'POST', path: '/api/v1/auth/login', body: { email, password: wrongPassword() } });
+    showExpected('Senha errada', res, rule);
+  } else if (kind === 'noToken') {
+    const res = await executeRequest({ method: 'GET', path: '/api/v1/auth/me' });
+    showExpected('Sem token', res, rule);
+  } else if (kind === 'wrongScope') {
+    if (!state.activeToken) return showToast('Faça login antes.', 'warn');
+    const res = await executeRequest({
+      method: 'POST', path: '/api/v1/economic-groups',
+      headers: { Authorization: `Bearer ${state.activeToken}` }, body: {} // corpo vazio: nada é criado nem se o token tiver permissão (vira 400)
+    });
+    showExpected('Escopo errado (rota só do administrador da plataforma; com esse perfil o resultado é inesperado, 400)', res, rule);
+  } else if (kind === 'revokedToken') {
+    const old = state.activeToken;
+    if (!old) return showToast('Faça login antes.', 'warn');
+    await executeRequest({ method: 'POST', path: '/api/v1/auth/logout', headers: { Authorization: `Bearer ${old}` } });
+    resetSessionState();
+    const res = await executeRequest({ method: 'GET', path: '/api/v1/auth/me', headers: { Authorization: `Bearer ${old}` } });
+    showExpected('Token revogado', res, rule);
+  }
+}
+
+function setupOptions() {
+  document.querySelectorAll('.btn-expected').forEach((b) => b.addEventListener('click', () => runExpectedError(b.dataset.expected)));
+  const box = document.getElementById('admin-actions');
+  if (box) {
+    const eps = ADMIN_ACTION_IDS.map(getEndpointById).filter(Boolean);
+    box.innerHTML = eps
+      .map((e) => `<button data-ep="${e.id}" class="btn-admin-action text-left text-[11px] px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">${e.code} · ${e.name}</button>`)
+      .join('');
+    box.querySelectorAll('.btn-admin-action').forEach((b) =>
+      b.addEventListener('click', () => {
+        const ep = getEndpointById(b.dataset.ep);
+        selectEndpoint(ep);
+        document.getElementById('endpoint-select').value = ep.id;
+        warnScope(ep);
+      })
+    );
+  }
+  // recuperação de senha atrás de interruptor (AC-008.1)
+  const sw = document.getElementById('recovery-switch');
+  let on = PASSWORD_RECOVERY_DEFAULT;
+  try {
+    const saved = sessionStorage.getItem('id_recovery');
+    if (saved !== null) on = saved === '1';
+  } catch (_) {}
+  state.recoveryOn = on;
+  if (sw) sw.checked = on;
+  applyRecoverySwitch();
+  sw?.addEventListener('change', () => {
+    state.recoveryOn = sw.checked;
+    try { sessionStorage.setItem('id_recovery', sw.checked ? '1' : '0'); } catch (_) {}
+    applyRecoverySwitch();
+  });
+  const out = document.getElementById('recovery-result');
+  const show = (step, res) => {
+    const d = describeRecoveryResponse(step, res);
+    out.className = `text-[11px] font-mono ${d.kind === 'ok' ? 'text-emerald-400' : d.kind === 'unavailable' ? 'text-amber-300' : 'text-red-400'}`;
+    out.textContent = d.text;
+    renderResponse(res);
+  };
+  document.getElementById('recovery-request-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('rec-email').value.trim();
+    show('request', await executeRequest({ method: 'POST', path: '/api/v1/auth/password-reset/request', body: { email } }));
+  });
+  document.getElementById('recovery-confirm-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('rec-email').value.trim();
+    const codeRaw = document.getElementById('rec-code').value;
+    if (!isValidResetCode(codeRaw)) {
+      out.className = 'text-[11px] font-mono text-red-400';
+      out.textContent = 'Código inválido: use XXXX-XXXX ou 8 caracteres sem hífen.';
+      return;
+    }
+    const newPw = document.getElementById('rec-new').value;
+    const res = await executeRequest({ method: 'POST', path: '/api/v1/auth/password-reset/confirm', body: { email, code: normalizeResetCode(codeRaw), new_password: newPw } });
+    show('confirm', res);
+    if (res.status === 204) {
+      setCredentials({ email, password: newPw });
+      document.getElementById('cred-email').value = email;
+      document.getElementById('cred-password').value = newPw;
+      document.getElementById('rec-new').value = '';
+    }
+  });
+}
+
+function applyRecoverySwitch() {
+  document.getElementById('recovery-panel')?.classList.toggle('hidden', !state.recoveryOn);
+  populateEndpointOptions();
+}
+
+function warnScope(ep) {
+  const w = document.getElementById('scope-warning');
+  if (!w) return;
+  const payload = state.activeToken ? parseJwt(state.activeToken)?.payload : null;
+  const missing = ep.requiredScope ? missingScope(ep.requiredScope, payload?.active_scope || payload?.platform_role) : null;
+  if (missing) {
+    w.textContent = `Esta ação exige o escopo ${missing}; o token atual não o tem.`;
+    w.classList.remove('hidden');
+  } else {
+    w.classList.add('hidden');
+  }
+}
+
+let guided = null;
+function setupAwsUi() {
+  updateEnvNotice();
+  setupFirstAccess();
+  setupOptions();
+  document.getElementById('diag-retry')?.addEventListener('click', async () => {
+    await updateHealthBadge();
+    await loadJwks();
+  });
+  guided = createGuided({
+    state: () => state,
+    getContexts: () => state.availableContexts,
+    renderResponse,
+    toast: showToast,
+    openFirstAccess,
+    applyLogin,
+    applyTokens,
+    clearSessionKeepCredentials: () => resetSessionState(true)
+  });
+}
+
 
 // --- CONTEXT SWITCHER WIDGET ---
 function renderContextSwitcher() {
@@ -673,9 +914,19 @@ async function updateJwtInspector(token) {
 function setupEndpointSelector() {
   const select = document.getElementById('endpoint-select');
   if (!select) return;
+  populateEndpointOptions();
+  select.addEventListener('change', (e) => {
+    const ep = getEndpointById(e.target.value);
+    if (ep) selectEndpoint(ep);
+  });
+}
 
+function populateEndpointOptions() {
+  const select = document.getElementById('endpoint-select');
+  if (!select) return;
+  const current = select.value;
   const categories = {};
-  ENDPOINT_CATALOG.forEach((ep) => {
+  visibleCatalog(ENDPOINT_CATALOG, state.recoveryOn).forEach((ep) => {
     if (!categories[ep.category]) categories[ep.category] = [];
     categories[ep.category].push(ep);
   });
@@ -695,11 +946,7 @@ function setupEndpointSelector() {
     `
     )
     .join('');
-
-  select.addEventListener('change', (e) => {
-    const ep = getEndpointById(e.target.value);
-    if (ep) selectEndpoint(ep);
-  });
+  if (current && select.querySelector(`option[value="${current}"]`)) select.value = current;
 }
 
 function selectEndpoint(ep) {
@@ -771,8 +1018,9 @@ function updateRequestHeadersUI() {
 // --- EXECUTE CONSOLE REQUEST ---
 async function handleExecuteRequest() {
   const method = document.getElementById('request-method')?.value || 'GET';
-  const path = document.getElementById('request-url')?.value || '';
-  const bodyText = document.getElementById('request-body')?.value;
+  const path = fillText(document.getElementById('request-url')?.value || '');
+  const bodyText = fillText(document.getElementById('request-body')?.value || '');
+  if (state.selectedEndpoint) warnScope(state.selectedEndpoint);
 
   const authHeader = document.getElementById('header-auth')?.value;
   const contentType = document.getElementById('header-content-type')?.value;
@@ -802,6 +1050,7 @@ async function handleExecuteRequest() {
   });
 
   renderResponse(res);
+  afterConsoleResponse(path, res);
 
   // If request was login or switch-context, update session state automatically!
   if (res.status === 200 && res.data?.access_token) {
@@ -829,6 +1078,17 @@ async function handleExecuteRequest() {
       showToast('Contexto atualizado!', 'success');
     }
   }
+}
+
+function afterConsoleResponse(path, res) {
+  if (res.status >= 200 && res.status < 300 && res.data && typeof res.data === 'object') {
+    collectIds(res.data, state.ids);
+    if (/\/api\/v1\/tenants$/.test(path) && res.data.id) state.ids.tenantId = res.data.id;
+    if (res.data.temporary_password) {
+      showToast('Senha temporária exibida só desta vez; ela vale por 72 h. Anote-a agora, a página não a guarda.', 'warn');
+    }
+  }
+  if (path.includes('/logout') && res.status < 300) resetSessionState();
 }
 
 // --- RENDER CONSOLE RESPONSE ---
@@ -995,7 +1255,12 @@ function clearSession() {
     sessionStorage.removeItem('id_session');
   } catch (_) {}
 
-  renderPersonas();
+  clearCredentials();
+  ['cred-email', 'cred-password', 'cred-client-id', 'cred-client-secret'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  state.ids = {};
   updateSessionWidget();
   renderContextSwitcher();
   updateJwtInspector(null);
@@ -1021,8 +1286,7 @@ function updateSessionWidget() {
     tokenPill.className = 'px-2 py-0.5 rounded text-[10px] font-mono border bg-slate-800 text-slate-400 border-white/10';
   }
 
-  const p = getPersonaById(state.activePersonaId);
-  userPill.textContent = p ? `${p.icon} ${p.name}` : 'Nenhuma Persona';
+  userPill.textContent = state.activePersonaId || 'Ninguém logado';
 }
 
 // --- TEST SUITE RUNNER (J-08) ---
@@ -1187,6 +1451,7 @@ function setupChaosPlayground() {
   });
 
   document.getElementById('btn-chaos-bruteforce')?.addEventListener('click', async () => {
+    if (!window.confirm('Isto envia 5 logins com senha errada e pode BLOQUEAR a conta do e-mail preenchido. Continuar?')) return;
     await runChaosBruteForce(appendLog);
   });
 
@@ -1203,8 +1468,8 @@ function setupEventListeners() {
   // Copy cURL Button
   document.getElementById('btn-copy-curl')?.addEventListener('click', () => {
     const method = document.getElementById('request-method')?.value || 'GET';
-    const path = document.getElementById('request-url')?.value || '';
-    const bodyText = document.getElementById('request-body')?.value;
+    const path = fillText(document.getElementById('request-url')?.value || '');
+    const bodyText = fillText(document.getElementById('request-body')?.value || '');
     const fullUrl = `${state.env.baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
 
     const headers = {};
@@ -1350,17 +1615,6 @@ function setupKeyboardShortcuts() {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
       e.preventDefault();
       document.getElementById('btn-copy-curl')?.click();
-      return;
-    }
-
-    // Alt + 1..4 -> Quick Personas
-    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
-      e.preventDefault();
-      const idx = parseInt(e.key, 10) - 1;
-      const persona = PERSONAS[idx];
-      if (persona) {
-        executePersonaLogin(persona);
-      }
       return;
     }
 
