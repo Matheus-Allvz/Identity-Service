@@ -26,7 +26,7 @@ import {
   fillCredentialPlaceholders, wrongPassword
 } from './credentials.js';
 import { runDiagnosis, describeDiagnosis } from './diagnostics.js';
-import { PASSWORD_RECOVERY_DEFAULT } from './config.js';
+import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261208b';
 import {
   isFirstAccessRequired, describeLoginFailure, buildChangePasswordRequest, checkPasswordPolicy,
   classifyExpected, EXPECTED_ERRORS, collectIds, stripTemporaryPassword, missingScope,
