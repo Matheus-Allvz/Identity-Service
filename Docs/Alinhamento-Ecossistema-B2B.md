@@ -675,34 +675,32 @@ Até aqui não havia forma de criar um grupo econômico nem uma conta `PLATFORM_
 - **Fora desta UT:** `produtos:criar` no papel `BUYER_OPERATOR` (D-34 / D-5, decidido pela pessoa; nenhum papel muda); evento de grupo; editar, suspender ou listar grupos; promover conta existente.
 - **Contas de serviço da carga (D-35):** não há rota; são criadas pelo próprio serviço na subida, só no ambiente "integracao" da AWS. O procedimento em duas rodadas fica na documentação própria das contas de serviço (T-017).
 
-**Pendência de infraestrutura (prefixos novos).** `/api/v1/economic-groups` e `/api/v1/platform/` não estão nas regras atuais do Nginx (§3.1) nem do ALB ou gateway da AWS. Sem a regra, as rotas novas não chegam ao serviço fora do contêiner. Bloco de exemplo para o `gateway/common_routes.conf`, no mesmo padrão do §3.1.B:
+**Regra de rota dos prefixos novos (infraestrutura; aplicada em 2026-12-07).** `/api/v1/economic-groups` e `/api/v1/platform/` não casavam com nenhuma regra do gateway e caíam no `location /`, que devolvia `200 "Portal B2B Gateway Ativo"`: as rotas novas não chegavam ao serviço fora do contêiner. A infraestrutura aplicou as regras no kit de infraestrutura (commit `471169f`, issue #2), nos dois gateways: `gateway/nginx.aws.conf` (AWS) e `gateway/common_routes.conf` (VPS e local). Pontos que **não podem mudar**:
+- `/api/v1/economic-groups` é **caminho exato, sem barra no fim** (`location = /api/v1/economic-groups`). Um prefixo com barra faria o Nginx responder `301` à rota sem barra (o mesmo cuidado de `location /api/v1/users/`, ADR-12).
+- `/api/v1/platform/` é **prefixo com barra no fim** e cobre `POST /api/v1/platform/users` e `POST /api/v1/platform/users/{user_id}/temporary-password`.
+
+Texto da regra, no padrão das demais rotas do Identity (o do `gateway/common_routes.conf`; no `nginx.aws.conf` o `proxy_pass` usa `$upstream_usuarios`, como as vizinhas):
 
 ```nginx
-# 5. Grupos econômicos e equipe da plataforma (NEW-10, só PLATFORM_ADMIN)
-location /api/v1/economic-groups {
+# Grupos econômicos e equipe da plataforma (NEW-10, só PLATFORM_ADMIN)
+location = /api/v1/economic-groups {
     proxy_pass http://usuarios_backend;
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Correlation-Id $correlation_id;
-    proxy_set_header Authorization $http_authorization;
+    proxy_hide_header X-Service-Name;
+    add_header X-Service-Name "usuarios-service" always;
+    add_header X-Correlation-Id $correlation_id_final always;
+    add_header X-Served-By $upstream_addr always;
 }
 
 location /api/v1/platform/ {
     proxy_pass http://usuarios_backend;
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Correlation-Id $correlation_id;
-    proxy_set_header Authorization $http_authorization;
+    proxy_hide_header X-Service-Name;
+    add_header X-Service-Name "usuarios-service" always;
+    add_header X-Correlation-Id $correlation_id_final always;
+    add_header X-Served-By $upstream_addr always;
 }
 ```
+
+**Como conferir.** Um `POST` sem token em cada caminho novo deve responder `401 ERR-AUTH-002` vindo do serviço (header `X-Service-Name: usuarios-service`), e não o `200` do gateway nem um `404`. Conferido em 2026-12-07 pelo gateway público da AWS (integração): as três rotas deram `401 ERR-AUTH-002`, e o login do admin, a criação do grupo, dos tenants e dos usuários de teste passaram por elas. O gateway do Nginx da VPS usa o mesmo texto no `common_routes.conf`; a conferência por ele depende do endereço público desse gateway (a infraestrutura confirma na issue #2).
 
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras
@@ -713,7 +711,7 @@ location /api/v1/platform/ {
 - [ ] Adicionar os 5 tópicos do `Identity-Service` (inclui `usuario_cadastrado`) em `scripts/init_topics.sh` (§3.5, §3.15).
 - [ ] Confirmar que a regra de roteamento do ALB da AWS encaminha `/api/v1/tenants/*` (inclui o novo `/api/v1/tenants/{tenant_id}/users`); a regra não está neste repositório (§3.15).
 - [ ] Aplicar `ALTER DEFAULT PRIVILEGES` no `database/01-init.sql` para corrigir o bug K1 (§3.6).
-- [ ] Criar a regra de roteamento dos prefixos novos `/api/v1/economic-groups` e `/api/v1/platform/` no Nginx da VPS e no ALB ou gateway da AWS (§3.16).
+- [x] Regra de roteamento dos prefixos novos `/api/v1/economic-groups` (caminho exato) e `/api/v1/platform/` (prefixo com barra) no Nginx da VPS e no gateway da AWS: aplicada (kit-infra `471169f`) e conferida na AWS (§3.16).
 
 ### 4.2. Grupo 2 (`Sistema-MicServ-SD` — Produtos e Fornecimentos)
 - [ ] Atualizar `services/common/auth.py` para validar tokens via RS256 consultando `http://gateway:8080/.well-known/jwks.json` com o snippet disponibilizado (§3.3).
