@@ -188,3 +188,70 @@ test('token não vai fora da base do repasse', () => {
   assert.equal(isAuthSafe(b + '/api/v1/auth/me', { Authorization: 'Bearer t' }, b), true);
   assert.equal(isAuthSafe('https://pages-identity.matheus-alves.dev/index.html', { Authorization: 'Bearer t' }, b), false);
 });
+
+// --- C-076: marcadores {{...}} e ações indisponíveis ---
+import { KNOWN_PLACEHOLDERS, findPlaceholders, resolvePlaceholders, describeMissing, isUnavailableIn, authHeaderFor, MISSING_HELP } from '../js/flow.js';
+
+const FULL = {
+  email: 'a@b.test', password: 'Pw-1234567890!', client_id: 'svc', client_secret: 'sec',
+  token: 'tok', access_token: 'tok', refresh_token: 'rt-1',
+  tenantId: 't1', userId: 'u1', groupId: 'g1', roleId: 'r1', cnpj: '11222333000181', suffix: 'x1', testEmail: 'x@teste.invalid'
+};
+
+test('C-076: todo marcador do catálogo (A01 a A25) é conhecido e tem ajuda', () => {
+  for (const ep of ENDPOINT_CATALOG) {
+    for (const k of findPlaceholders(JSON.stringify(ep))) {
+      assert.ok(KNOWN_PLACEHOLDERS.includes(k), `${ep.code} usa {{${k}}} que o playground não preenche`);
+      assert.ok(MISSING_HELP[k] || ['cnpj', 'suffix', 'testEmail'].includes(k), `${ep.code}: sem ajuda para {{${k}}}`);
+    }
+  }
+});
+
+test('C-076: com a sessão preenchida nenhuma ação sai com marcador cru', () => {
+  for (const ep of ENDPOINT_CATALOG) {
+    const r = resolvePlaceholders(JSON.stringify({ p: ep.path, b: ep.body }), FULL);
+    assert.deepEqual(r.missing, [], `${ep.code} ficou com marcador sem valor`);
+    assert.ok(!/\{\{\w+\}\}/.test(r.text), `${ep.code} saiu com marcador cru`);
+  }
+});
+
+test('C-076: sem login, as ações com sessão/ids não saem (nada de {{refresh_token}} cru)', () => {
+  const refresh = ENDPOINT_CATALOG.find((e) => e.id === 'a06-refresh');
+  const r = resolvePlaceholders(JSON.stringify(refresh.body), { ...FULL, refresh_token: undefined });
+  assert.deepEqual(r.missing, ['refresh_token']);
+  assert.match(describeMissing(r.missing), /faça login/i);
+  const ok = resolvePlaceholders(JSON.stringify(refresh.body), FULL);
+  assert.deepEqual(JSON.parse(ok.text), { refresh_token: 'rt-1' });
+  // vazio também conta como faltando
+  assert.deepEqual(resolvePlaceholders('{{token}}', { token: '' }).missing, ['token']);
+  assert.deepEqual(resolvePlaceholders('{{naoexiste}}', {}).missing, ['naoexiste']);
+});
+
+test('C-076: a cada refresh o novo refresh_token substitui o anterior', () => {
+  const body = '{"refresh_token":"{{refresh_token}}"}';
+  assert.equal(JSON.parse(resolvePlaceholders(body, { refresh_token: 'rt-1' }).text).refresh_token, 'rt-1');
+  assert.equal(JSON.parse(resolvePlaceholders(body, { refresh_token: 'rt-2' }).text).refresh_token, 'rt-2');
+});
+
+test('C-076: senhas com aspas ou barra continuam JSON válido', () => {
+  const r = resolvePlaceholders('{"password":"{{password}}"}', { password: 'a"b\c' });
+  assert.equal(JSON.parse(r.text).password, 'a"b\c');
+});
+
+test('C-076: Authorization só em rota que exige token (refresh, login e troca de senha são anônimos)', () => {
+  const by = (id) => ENDPOINT_CATALOG.find((e) => e.id === id);
+  assert.equal(authHeaderFor(by('a06-refresh'), 'tok'), '');
+  assert.equal(authHeaderFor(by('a04-login'), 'tok'), '');
+  assert.equal(authHeaderFor(by('a19-change-password'), 'tok'), '');
+  assert.equal(authHeaderFor(by('a15-openapi'), 'tok'), '');
+  assert.equal(authHeaderFor(by('a14-me'), 'tok'), 'Bearer tok');
+  assert.equal(authHeaderFor(by('a14-me'), null), '');
+});
+
+test('C-076: openapi.json fica indisponível no ambiente AWS e disponível nos demais', () => {
+  const openapi = ENDPOINT_CATALOG.find((e) => e.id === 'a15-openapi');
+  assert.equal(isUnavailableIn(openapi, 'AWS'), true);
+  assert.equal(isUnavailableIn(openapi, 'VPS'), false);
+  assert.match(openapi.unavailableNote, /gateway da AWS/);
+  assert.equal(ENDPOINT_CATALOG.filter((e) => isUnavailableIn(e, 'AWS')).length, 1);
+});

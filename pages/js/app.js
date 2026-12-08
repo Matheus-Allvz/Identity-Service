@@ -12,34 +12,35 @@ import {
   fetchJwks,
   generateCurl,
   generateCorrelationId
-} from './api.js?v=20261208c';
+} from './api.js?v=20261209a';
 
 import {
   parseJwt,
   verifyTokenSignature,
   jwkToPemPreview
-} from './crypto.js?v=20261208c';
+} from './crypto.js?v=20261209a';
 
-import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js?v=20261208c';
+import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js?v=20261209a';
 import {
   getCredentials, setCredentials, persistCredentials, loadCredentials, clearCredentials,
   fillCredentialPlaceholders, wrongPassword
-} from './credentials.js?v=20261208c';
-import { runDiagnosis, describeDiagnosis } from './diagnostics.js?v=20261208c';
-import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261208c';
+} from './credentials.js?v=20261209a';
+import { runDiagnosis, describeDiagnosis } from './diagnostics.js?v=20261209a';
+import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261209a';
 import {
   isFirstAccessRequired, describeLoginFailure, buildChangePasswordRequest, checkPasswordPolicy,
   classifyExpected, EXPECTED_ERRORS, collectIds, stripTemporaryPassword, missingScope,
-  generateCnpj, generateTestEmail, normalizeResetCode, isValidResetCode, describeRecoveryResponse, visibleCatalog
-} from './flow.js?v=20261208c';
-import { createGuided } from './guided.js?v=20261208c';
-import { TestSuiteRunner } from './runner.js?v=20261208c';
+  generateCnpj, generateTestEmail, normalizeResetCode, isValidResetCode, describeRecoveryResponse, visibleCatalog,
+  resolvePlaceholders, describeMissing, isUnavailableIn, authHeaderFor
+} from './flow.js?v=20261209a';
+import { createGuided } from './guided.js?v=20261209a';
+import { TestSuiteRunner } from './runner.js?v=20261209a';
 import {
   runChaosRevokedToken,
   runChaosRefreshTokenReuse,
   runChaosTamperedSignature,
   runChaosBruteForce
-} from './chaos.js?v=20261208c';
+} from './chaos.js?v=20261209a';
 
 // --- APPLICATION STATE ---
 const state = {
@@ -141,6 +142,8 @@ function setupEnvironmentSelector() {
     state.env = setCurrentEnv(e.target.value);
     resetSessionState(); // AC-001.5: descarta tokens e contexto do ambiente anterior
     updateEnvNotice();
+    populateEndpointOptions();
+    if (state.selectedEndpoint) selectEndpoint(state.selectedEndpoint);
     await updateHealthBadge();
     await loadJwks();
     showToast(`Ambiente alterado para ${state.env.name}`, 'info');
@@ -264,6 +267,7 @@ async function applyLogin(res) {
   updateSessionWidget();
   renderContextSwitcher();
   await updateJwtInspector(state.activeToken);
+  updateRequestHeadersUI();
 }
 
 async function applyTokens(res) {
@@ -275,6 +279,7 @@ async function applyTokens(res) {
   updateSessionWidget();
   renderContextSwitcher();
   await updateJwtInspector(state.activeToken);
+  updateRequestHeadersUI();
 }
 
 function resetSessionState(keepGuided = false) {
@@ -385,23 +390,34 @@ async function refreshDiagnosis(healthy) {
 }
 
 // --- OPÇÕES DE TESTE ---
-function fillText(text) {
+function placeholderValues() {
   const c = getCredentials();
   const ids = state.ids;
   if (!ids.cnpj) ids.cnpj = generateCnpj();
   if (!ids.suffix) ids.suffix = Math.floor(Math.random() * 1e6).toString(36);
   if (!ids.testEmail) ids.testEmail = generateTestEmail();
-  const map = {
+  return {
     email: c.email, password: c.password, client_id: c.clientId, client_secret: c.clientSecret,
-    tenantId: ids.tenantId || state.selectedTenantId || '', userId: ids.userId || '', groupId: ids.groupId || '',
-    roleId: ids.roleId || '', cnpj: ids.cnpj, suffix: ids.suffix, testEmail: ids.testEmail
+    token: state.activeToken, access_token: state.activeToken, refresh_token: state.refreshToken,
+    tenantId: ids.tenantId || state.selectedTenantId, userId: ids.userId, groupId: ids.groupId,
+    roleId: ids.roleId, cnpj: ids.cnpj, suffix: ids.suffix, testEmail: ids.testEmail
   };
-  const sensitive = new Set(['password', 'client_secret']);
-  return text.replace(/\{\{(\w+)\}\}/g, (m, k) => {
-    if (!(k in map)) return m;
-    const v = String(map[k] ?? '');
-    return sensitive.has(k) || /["\\]/.test(v) ? JSON.stringify(v).slice(1, -1) : v;
+}
+
+/** Preenche os marcadores de vários textos de uma vez; `missing` lista os que ficaram sem valor. */
+function fillAll(...texts) {
+  const values = placeholderValues();
+  const missing = [];
+  const filled = texts.map((t) => {
+    const r = resolvePlaceholders(t, values);
+    r.missing.forEach((k) => !missing.includes(k) && missing.push(k));
+    return r.text;
   });
+  return { filled, missing };
+}
+
+function fillText(text) {
+  return fillAll(text).filled[0];
 }
 
 function showExpected(label, res, rule) {
@@ -938,7 +954,7 @@ function populateEndpointOptions() {
         ${endpoints
           .map(
             (ep) => `
-          <option value="${ep.id}">[${ep.method}] ${ep.name}</option>
+          <option value="${ep.id}" ${isUnavailableIn(ep, state.env.id) ? 'disabled' : ''}>[${ep.method}] ${ep.name}${isUnavailableIn(ep, state.env.id) ? ' (indisponível neste ambiente)' : ''}</option>
         `
           )
           .join('')}
@@ -951,6 +967,12 @@ function populateEndpointOptions() {
 
 function selectEndpoint(ep) {
   state.selectedEndpoint = ep;
+  const note = document.getElementById('endpoint-note');
+  if (note) {
+    const off = isUnavailableIn(ep, state.env.id);
+    note.textContent = off ? ep.unavailableNote || 'Ação indisponível neste ambiente.' : '';
+    note.classList.toggle('hidden', !off);
+  }
 
   const methodSelect = document.getElementById('request-method');
   const urlInput = document.getElementById('request-url');
@@ -1005,7 +1027,7 @@ function updateRequestHeadersUI() {
       </div>
       <div class="flex items-center gap-2">
         <input type="text" value="Authorization" class="bg-slate-900 border border-white/10 rounded px-2 py-1 w-1/3 text-slate-300" readonly>
-        <input type="text" id="header-auth" value="${token ? 'Bearer ' + token : ''}" placeholder="${isAuthRequired ? 'Bearer <token> (Obrigatório)' : 'Opcional'}" class="bg-slate-900 border border-white/10 rounded px-2 py-1 flex-1 text-slate-200">
+        <input type="text" id="header-auth" data-auto="1" value="${authHeaderFor(state.selectedEndpoint, token)}" placeholder="${isAuthRequired ? 'Bearer <token> (Obrigatório)' : 'Opcional'}" class="bg-slate-900 border border-white/10 rounded px-2 py-1 flex-1 text-slate-200">
       </div>
       <div class="flex items-center gap-2">
         <input type="text" value="X-Correlation-Id" class="bg-slate-900 border border-white/10 rounded px-2 py-1 w-1/3 text-slate-300" readonly>
@@ -1018,11 +1040,21 @@ function updateRequestHeadersUI() {
 // --- EXECUTE CONSOLE REQUEST ---
 async function handleExecuteRequest() {
   const method = document.getElementById('request-method')?.value || 'GET';
-  const path = fillText(document.getElementById('request-url')?.value || '');
-  const bodyText = fillText(document.getElementById('request-body')?.value || '');
+  if (state.selectedEndpoint && isUnavailableIn(state.selectedEndpoint, state.env.id)) {
+    showToast(state.selectedEndpoint.unavailableNote || 'Ação indisponível neste ambiente.', 'warn');
+    return;
+  }
+  const { filled, missing } = fillAll(document.getElementById('request-url')?.value || '', document.getElementById('request-body')?.value || '');
+  if (missing.length) {
+    showToast(describeMissing(missing), 'warn');
+    return;
+  }
+  const [path, bodyText] = filled;
   if (state.selectedEndpoint) warnScope(state.selectedEndpoint);
 
-  const authHeader = document.getElementById('header-auth')?.value;
+  // Authorization automático só em rota que exige token; se a pessoa editou o campo, vale o que escreveu.
+  const authEl = document.getElementById('header-auth');
+  const authHeader = authEl?.dataset.auto === '1' ? authHeaderFor(state.selectedEndpoint, state.activeToken) : authEl?.value;
   const contentType = document.getElementById('header-content-type')?.value;
   const correlationId = document.getElementById('header-correlation')?.value;
 
@@ -1052,31 +1084,26 @@ async function handleExecuteRequest() {
   renderResponse(res);
   afterConsoleResponse(path, res);
 
-  // If request was login or switch-context, update session state automatically!
+  // Login, switch-context e refresh atualizam a sessão (tokens, refresh_token e contexto) automaticamente.
   if (res.status === 200 && res.data?.access_token) {
+    const hasContext = !!parseJwt(res.data.access_token)?.payload?.active_scope;
     if (path.includes('/login')) {
-      state.tempToken = res.data.access_token;
-      state.refreshToken = res.data.refresh_token;
-      state.activeToken = res.data.access_token;
-      state.availableContexts = res.data.available_contexts || [];
-      saveSessionToStorage();
-      updateSessionWidget();
-      renderContextSwitcher();
-      await updateJwtInspector(state.activeToken);
+      if (hasContext) await applyTokens(res);
+      else await applyLogin(res);
       showToast('Login efetuado com sucesso!', 'success');
     } else if (path.includes('/switch-context')) {
-      state.tempToken = null;
-      state.bearerToken = res.data.access_token;
-      state.activeToken = res.data.access_token;
-      if (res.data.refresh_token) {
-        state.refreshToken = res.data.refresh_token;
+      if (body?.target_tenant_id) {
+        state.selectedTenantId = body.target_tenant_id;
+        state.selectedScope = body.target_scope || state.selectedScope;
       }
-      saveSessionToStorage();
-      updateSessionWidget();
-      renderContextSwitcher();
-      await updateJwtInspector(state.activeToken);
+      await applyTokens(res);
       showToast('Contexto atualizado!', 'success');
+    } else if (path.includes('/refresh')) {
+      if (state.bearerToken || hasContext) await applyTokens(res);
+      else await applyLogin(res);
+      showToast('Tokens renovados (o refresh anterior foi consumido).', 'success');
     }
+    updateRequestHeadersUI();
   }
 }
 
@@ -1474,7 +1501,8 @@ function setupEventListeners() {
 
     const headers = {};
     const ct = document.getElementById('header-content-type')?.value;
-    const auth = document.getElementById('header-auth')?.value;
+    const authEl = document.getElementById('header-auth');
+    const auth = authEl?.dataset.auto === '1' ? authHeaderFor(state.selectedEndpoint, state.activeToken) : authEl?.value;
     const corr = document.getElementById('header-correlation')?.value;
 
     if (ct) headers['Content-Type'] = ct;
@@ -1511,6 +1539,11 @@ function setupEventListeners() {
 
   // Clear Session Button
   document.getElementById('btn-clear-session')?.addEventListener('click', clearSession);
+
+  // Se a pessoa editar o Authorization, o valor dela passa a valer (deixa de ser automático).
+  document.getElementById('headers-container')?.addEventListener('input', (e) => {
+    if (e.target?.id === 'header-auth') delete e.target.dataset.auto;
+  });
 
   // Request Tab Switching
   document.querySelectorAll('.req-tab-btn').forEach((btn) => {
