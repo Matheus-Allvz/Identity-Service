@@ -3,13 +3,16 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M04Tenants.Interface;
 using IdentityService.Modules.M05Membros.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityService.Modules.M04Tenants;
 
@@ -166,6 +169,20 @@ public static class CreateTenantEndpoint
         ));
 
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        // NEW-12 (EV-06, ADR-17 §2): com o interruptor ligado, o estado completo do tenant novo vai para a outbox na mesma
+        // transação. Sequência obrigatória: gravar, SaveChanges, ler do banco (nunca da entidade em memória), enfileirar,
+        // SaveChanges, Commit. Com o interruptor ausente, vazio ou desligado nada disto roda (nenhuma leitura, nenhum
+        // EV-06), e o comportamento é o de antes, mesmo com o banco ainda sem o tópico novo.
+        if (httpContext.RequestServices.GetService<EmpresaEventSettings>()?.Enabled == true)
+        {
+            var state = await httpContext.RequestServices.GetRequiredService<ITenantStateReader>()
+                .GetTenantStateAsync(newTenantId, cancellationToken)
+                ?? throw new InvalidOperationException("Tenant recém-gravado não encontrado para o EV-06.");
+            eventOutbox.EnqueueTenantState(state);
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+
         await tx.CommitAsync(cancellationToken);
 
         var sortedScopes = scopes

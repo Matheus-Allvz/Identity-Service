@@ -260,7 +260,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_outbox_message_status", "status IN ('PENDING','PUBLISHED','FAILED')");
 
-                            t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado')");
+                            t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')");
                         });
                 });
 

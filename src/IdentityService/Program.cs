@@ -74,7 +74,29 @@ builder.Services.AddM12EstadoTenant();
 builder.Services.AddM13Isolamento();
 builder.Services.AddM14Eventos(builder.Configuration);
 
+// NEW-12 (ADR-17 §2): interruptores do EV-06. Valor inválido encerra a subida citando só o nome da variável. Em Testing a
+// exceção sobe para o host de teste, em vez de encerrar o processo dos testes.
+EmpresaEventSettings empresaEvent;
+try
+{
+    empresaEvent = EmpresaEventSettings.Resolve(builder.Configuration);
+}
+catch (InvalidOperationException ex) when (!isTesting)
+{
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
+builder.Services.AddSingleton(empresaEvent);
+
 var app = builder.Build();
+
+if (empresaEvent.InitialLoadIgnored)
+{
+    app.Logger.LogWarning("{InitialLoad}=true sem {Enabled}=true: a carga inicial do EV-06 não roda.",
+        EmpresaEventSettings.InitialLoadVariable, EmpresaEventSettings.EnabledVariable);
+}
 
 // A-03: fora de Development e Testing, a chave de assinatura é validada na subida (PEM ilegível, não RSA ou
 // menor que 2048 bits encerra o processo); antes o serviço subia e respondia 500 em todas as rotas.
