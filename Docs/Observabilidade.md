@@ -38,6 +38,8 @@ Meter: `IdentityService`.
 
 Nenhuma etiqueta transporta identificadores de utilizador, tenant, token ou `jti`: a cardinalidade é limitada e não há dados pessoais na telemetria.
 
+**EV-06 `empresa_atualizada` (NEW-12):** não há instrumento novo. O evento entra nas duas métricas da outbox com a etiqueta `topic="empresa_atualizada"`, ao lado dos demais tópicos. Com `EMPRESA_EVENT_ENABLED` desligado, essa etiqueta não aparece. A carga inicial (`EMPRESA_EVENT_INITIAL_LOAD=true`) registra, ao terminar, uma linha de log com as quantidades de tenants publicados, ignorados (já publicados com a mesma versão) e com erro; os erros por tenant saem em `Warning` só com o id do tenant e o SQLSTATE, sem CNPJ nem razão social. Durante a carga, `identity.outbox.published{topic="empresa_atualizada"}` sobe de uma vez, cerca de um evento por tenant.
+
 ### Consultas úteis (PromQL)
 
 Num backend Prometheus os nomes ganham `_` no lugar de `.` e os contadores o sufixo `_total`.
@@ -61,6 +63,9 @@ sum by (kind) (rate(identity_denylist_hits_total[5m]))
 # Eventos que esgotaram as tentativas (deve ser sempre 0)
 sum by (topic) (increase(identity_outbox_failures_total{final="true"}[1h]))
 
+# EV-06 publicados por hora (sobe na carga inicial; depois acompanha cadastros, suspensões e reativações)
+sum(increase(identity_outbox_published_total{topic="empresa_atualizada"}[1h]))
+
 # Consumidores sem cache de JWKS: o valor esperado é de poucos pedidos por hora por consumidor
 sum(rate(identity_jwks_requests_total[5m]))
 ```
@@ -80,6 +85,7 @@ histogram_quantile(0.95, sum by (le, path) (rate(http_request_duration_seconds_b
 | Condição | Significado provável |
 |---|---|
 | `identity_outbox_failures_total{final="true"}` a crescer | Eventos perdidos para o Kafka: broker indisponível ou tópico em falta |
+| `identity_outbox_failures_total{topic="empresa_atualizada"}` logo depois de ligar o EV-06 | Tópico `empresa_atualizada` ainda não criado pela infraestrutura (a ordem de deploy pede o tópico compactado antes de ligar) |
 | `identity_problems_total{code="ERR-SYS-002"}` a crescer | PostgreSQL, Redis ou chave de assinatura indisponíveis |
 | Pico de `identity_problems_total{code="ERR-AUTH-001"}` | Tentativas de força bruta ou cliente com credenciais erradas |
 | Pico de `identity_problems_total{code="ERR-AUTH-006"}` | Reuso de refresh token: sessões comprometidas |
