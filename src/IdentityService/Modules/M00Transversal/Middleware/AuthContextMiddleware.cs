@@ -184,6 +184,9 @@ public partial class AuthContextMiddleware
                path.Equals("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/introspect", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/token", StringComparison.OrdinalIgnoreCase) ||
+               // NEW-13: EP-24 e EP-25 são anônimas e ignoram Authorization, como o EP-16.
+               path.Equals("/api/v1/auth/password-reset/request", StringComparison.OrdinalIgnoreCase) ||
+               path.Equals("/api/v1/auth/password-reset/confirm", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/.well-known/jwks.json", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/metrics", StringComparison.OrdinalIgnoreCase) ||

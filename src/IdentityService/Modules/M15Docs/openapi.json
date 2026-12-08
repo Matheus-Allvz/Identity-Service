@@ -197,6 +197,102 @@
         }
       }
     },
+    "/api/v1/auth/password-reset/request": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "requestPasswordReset",
+        "summary": "Pedir o código de redefinição de senha por e-mail (NEW-13, EP-24)",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Para qualquer e-mail bem formado a resposta é a mesma (202 com o corpo fixo), exista a conta ou não, sem revelar nada. O código chega por e-mail, se a conta for elegível.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string", "minLength": 5, "maxLength": 320 }
+                }
+              },
+              "example": { "email": "pessoa@exemplo.com.br" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Pedido aceito; corpo fixo, igual para todo e-mail bem formado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["message"],
+                  "properties": {
+                    "message": { "type": "string", "const": "Se o e-mail estiver cadastrado, enviaremos um código." }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` e-mail malformado"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "confirmPasswordReset",
+        "summary": "Redefinir a senha com o código recebido por e-mail (NEW-13, EP-25)",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível e funcionalidade desligada respondem todos o mesmo 401. No sucesso, as sessões do usuário são revogadas e os tokens de acesso já emitidos deixam de valer.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email", "code", "new_password"],
+                "properties": {
+                  "email": { "type": "string", "minLength": 5, "maxLength": 320 },
+                  "code": { "type": "string", "description": "Código `XXXX-XXXX` do e-mail; hífen, espaços e minúsculas são aceitos." },
+                  "new_password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128,
+                    "description": "12 a 128 caracteres com maiúscula, minúscula, dígito e especial; diferente da atual."
+                  }
+                }
+              },
+              "example": { "email": "pessoa@exemplo.com.br", "code": "ABCD-1234", "new_password": "<nova-senha-forte>" }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Senha redefinida; sem corpo" },
+          "400": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-AUTH-001` código ou conta inválidos (resposta única, sem dizer o caso)"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-VAL-003` e-mail malformado, senha fora da política ou igual à atual"
+          }
+        }
+      }
+    },
     "/api/v1/auth/impersonate": {
       "post": {
         "tags": ["Autenticação"],
