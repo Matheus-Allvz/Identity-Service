@@ -638,7 +638,7 @@ Detalhadas no `tasks.md` da feature (cartão de tarefas), depois do desenho téc
 | Inválido | Fora de `Development` e `Testing`, a subida falha (saída 1) com o nome da variável e sem o valor. Em `Development` e `Testing`, só alerta. Com admin já existente, não falha e alerta para remover as variáveis. O e-mail de uma conta existente nunca é elevado a admin |
 | Auditoria | `USER_CREATED` com `actor_user_id` nulo, `ip_address = 0.0.0.0`, `correlation_id` novo e `metadata = {"origin":"bootstrap"}`; sem migração |
 | Log e eventos | Só `user_id` e o desfecho; nunca e-mail, nome ou hash. Nenhum evento |
-| Segredos | AWS: injetados pela infraestrutura no bloco do `usuarios-service` (mecanismo confirmado, Q-185 respondida: o `.env.usuarios` é lido por `env_file` do docker compose e a equipe escreve um bloco temporário por SSM; README, "Escrever e remover as variáveis na AWS"). VPS: `.env` do servidor, fora do Git. Nos dois casos, remover depois do primeiro admin; valores com `$` vão entre aspas simples |
+| Segredos | AWS: escritos pela equipe por SSM (workflow `identity-bootstrap-env`) num bloco temporário do `.env.usuarios` do `usuarios-service` (mecanismo confirmado, Q-185 respondida: o `.env.usuarios` é lido por `env_file` do docker compose e a equipe escreve um bloco temporário por SSM; README, "Escrever e remover as variáveis na AWS"). VPS: `.env` do servidor, fora do Git. Nos dois casos, remover depois do primeiro admin; valores com `$` vão entre aspas simples |
 
 **Modelo de operação aprovado (D-33).** O admin geral entra, cria a equipe da plataforma (EP-20), cadastra os grupos econômicos (EP-19) e os tenants (EP-06). Em cada tenant, cria o primeiro usuário com `GROUP_MANAGER` (EP-15), e daí o próprio tenant cadastra os seus.
 
