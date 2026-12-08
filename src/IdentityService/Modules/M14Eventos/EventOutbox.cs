@@ -98,11 +98,77 @@ public class EventOutbox : IEventOutbox
     }
 
     /// <summary>
-    /// IF-07.6 do ADR-17 (EV-06). Só a assinatura nesta etapa (T-002, contratos do tronco): a gravação na outbox entra na
-    /// T-004. Nenhum ponto do código chama este método ainda.
+    /// IF-07.6 do ADR-17 (EV-06): grava na outbox o EV-06 <c>empresa_atualizada</c> com o estado completo do tenant, na
+    /// transação corrente (quem chama faz o <c>SaveChanges</c>). Chave da mensagem = <c>tenant_id</c>; cabeçalhos e
+    /// <c>context_jws</c> iguais aos do EV-01 (nenhum cabeçalho novo). <paramref name="payload"/> deve vir do banco
+    /// (<c>GetTenantStateAsync</c>): <c>updated_at</c> é o valor dele, e <c>occurred_at</c> é o instante desta gravação.
+    /// Sem dado de usuário, senha ou token.
     /// </summary>
-    public Guid EnqueueTenantState(Modules.M04Tenants.Interface.TenantStatePayload payload) =>
-        throw new NotSupportedException("EV-06 ainda não implementado (T-004).");
+    public Guid EnqueueTenantState(Modules.M04Tenants.Interface.TenantStatePayload payload)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var eventId = Guid.CreateVersion7(now);
+
+        // Itens de scopes nas duas grafias: {scope, is_active, isActive}.
+        var scopes = payload.Scopes
+            .Select(s => new Dictionary<string, object?>
+            {
+                ["scope"] = s.Scope.ToString(),
+                ["is_active"] = s.IsActive,
+                ["isActive"] = s.IsActive
+            })
+            .ToArray();
+
+        var payloadDict = new Dictionary<string, object?>
+        {
+            // camelCase (Padrão Kit de Infraestrutura)
+            ["tenantId"] = payload.TenantId.ToString("D"),
+            ["groupId"] = payload.GroupId.ToString("D"),
+            ["cnpj"] = payload.Cnpj,
+            ["legalName"] = payload.LegalName,
+            ["branchType"] = payload.BranchType.ToString(),
+            ["geoLat"] = payload.GeoLat,
+            ["geoLng"] = payload.GeoLng,
+            ["status"] = payload.Status.ToString(),
+            ["scopes"] = scopes,
+            ["updatedAt"] = payload.UpdatedAt.ToString("O"),
+            ["occurredAt"] = now.ToString("O"),
+            ["schemaVersion"] = 1,
+
+            // snake_case (Compatibilidade e interoperabilidade transparente)
+            ["event_id"] = eventId.ToString("D"),
+            ["tenant_id"] = payload.TenantId.ToString("D"),
+            ["group_id"] = payload.GroupId.ToString("D"),
+            ["legal_name"] = payload.LegalName,
+            ["branch_type"] = payload.BranchType.ToString(),
+            ["geo_lat"] = payload.GeoLat,
+            ["geo_lng"] = payload.GeoLng,
+            ["updated_at"] = payload.UpdatedAt.ToString("O"),
+            ["occurred_at"] = now.ToString("O"),
+            ["schema_version"] = 1
+        };
+
+        var actingScope = _authContext.ActiveScope?.ToString() ?? "NONE";
+        var sortedAllowedTenants = _authContext.AllowedTenants.OrderBy(g => g).ToList();
+        var initiatorUserId = _authContext.UserId ?? payload.TenantId;
+
+        return CreateAndAddMessage(
+            eventId: eventId,
+            topic: "empresa_atualizada",
+            partitionKey: payload.TenantId.ToString("D"),
+            payloadDict: payloadDict,
+            headerTenantId: payload.TenantId,
+            headerGroupId: payload.GroupId,
+            initiatorUserId: initiatorUserId,
+            headerActorUserId: _authContext.ActorUserId,
+            actingScope: actingScope,
+            jwsTenantId: payload.TenantId,
+            jwsGroupId: payload.GroupId,
+            viewMode: _authContext.ViewMode?.ToString() ?? "NONE",
+            sortedAllowedTenants: sortedAllowedTenants,
+            now: now
+        );
+    }
 
     public Guid EnqueueUserCreated(Guid userId, Guid tenantId, Guid groupId, Guid createdByUserId, DateTimeOffset createdAt)
     {

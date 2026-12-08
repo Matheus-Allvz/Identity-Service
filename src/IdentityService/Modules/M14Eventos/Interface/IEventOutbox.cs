@@ -15,7 +15,7 @@ public interface IEventOutbox
     /// <summary>
     /// IF-07.6 do ADR-17 (NEW-12, EV-06): tópico <c>empresa_atualizada</c>, chave <c>tenant_id</c>, estado completo
     /// lido do banco (IF-10.x), com <c>schema_version = 1</c>. Só é chamado com <c>EMPRESA_EVENT_ENABLED</c> ligado.
-    /// A gravação entra na T-004.
+    /// Grava na transação corrente; quem chama faz o <c>SaveChanges</c>.
     /// </summary>
     Guid EnqueueTenantState(TenantStatePayload payload);
 }
