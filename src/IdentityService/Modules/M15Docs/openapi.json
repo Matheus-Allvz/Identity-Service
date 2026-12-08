@@ -202,7 +202,7 @@
         "tags": ["Autenticação"],
         "operationId": "requestPasswordReset",
         "summary": "Pedir o código de redefinição de senha por e-mail (NEW-13, EP-24)",
-        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Para qualquer e-mail bem formado a resposta é a mesma (202 com o corpo fixo), exista a conta ou não, sem revelar nada. O código chega por e-mail, se a conta for elegível.",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Para qualquer e-mail bem formado a resposta é **sempre a mesma** (202, corpo e cabeçalhos iguais, sem `Retry-After`): conta existente, inexistente ou inelegível (suspensa ou com troca de senha pendente), limite estourado, recuperação desligada, e-mail não configurado ou Redis fora. A resposta não espera o envio, e quem testa não consegue saber se a conta existe. Se a conta for elegível (ativa, ou bloqueada por tentativas), um código de 8 caracteres chega por e-mail no formato `XXXX-XXXX`, válido por 30 minutos (configurável de 5 a 120), de uso único; um pedido novo substitui o anterior. Limites (falham fechados, sem mudar a resposta): 3 pedidos por hora por e-mail, 10 por hora por IP e 200 por hora no total. Só olhe a caixa de entrada: nenhum código aparece na resposta. Veja `Docs/Esqueci-Senha-Operacao.md`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -222,9 +222,10 @@
         },
         "responses": {
           "202": {
-            "description": "Pedido aceito; corpo fixo, igual para todo e-mail bem formado",
+            "description": "Pedido aceito; corpo fixo, igual para todo e-mail bem formado (exista a conta ou não)",
             "content": {
               "application/json": {
+                "example": { "message": "Se o e-mail estiver cadastrado, enviaremos um código." },
                 "schema": {
                   "type": "object",
                   "required": ["message"],
@@ -237,11 +238,15 @@
           },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente (só `email` é aceito)"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-REQ-004` Content-Type não suportado (use `application/json`)"
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` e-mail malformado"
+            "description": "`ERR-VAL-003` e-mail malformado (só o formato é validado, nunca a existência da conta)"
           }
         }
       }
@@ -251,7 +256,7 @@
         "tags": ["Autenticação"],
         "operationId": "confirmPasswordReset",
         "summary": "Redefinir a senha com o código recebido por e-mail (NEW-13, EP-25)",
-        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível e funcionalidade desligada respondem todos o mesmo 401. No sucesso, as sessões do usuário são revogadas e os tokens de acesso já emitidos deixam de valer.",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Informe o e-mail, o código `XXXX-XXXX` recebido por e-mail (hífen, espaços e minúsculas são aceitos) e a senha nova. O código vale 30 minutos (configurável de 5 a 120), serve uma única vez e tem **5 tentativas**: na quinta errada ele é apagado e é preciso pedir outro (EP-24). Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível, troca de senha por outro caminho depois do pedido, limite por IP estourado (20 tentativas por 15 minutos), recuperação desligada e Redis fora respondem **todos o mesmo 401 `ERR-AUTH-001`**, sem dizer o caso. A senha é validada antes de qualquer consulta (`422`); senha igual à atual também dá `422`, mas só depois de o código conferir, e **não consome** o código. No sucesso (`204`): a senha muda, as falhas e o bloqueio da conta são zerados (conta `LOCKED` volta a `ACTIVE`), as sessões e os refresh tokens do usuário são revogados e os tokens de acesso já emitidos deixam de valer (denylist). Nenhum evento novo é publicado.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -277,18 +282,22 @@
           }
         },
         "responses": {
-          "204": { "description": "Senha redefinida; sem corpo" },
+          "204": { "description": "Senha redefinida; sem corpo. Faça o login de novo com a senha nova" },
           "400": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente"
+            "description": "`ERR-VAL-001` corpo malformado, chave extra ou ausente (`email`, `code` e `new_password` são obrigatórios)"
           },
           "401": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-001` código ou conta inválidos (resposta única, sem dizer o caso)"
+            "description": "`ERR-AUTH-001` código ou conta inválidos (resposta única: código errado, vencido, usado ou esgotado, conta inexistente ou inelegível, limite por IP, recuperação desligada). Peça um código novo no EP-24"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem",
+            "description": "`ERR-REQ-004` Content-Type não suportado (use `application/json`)"
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` e-mail malformado, senha fora da política ou igual à atual"
+            "description": "`ERR-VAL-003` e-mail malformado, senha fora da política (12 a 128 caracteres com maiúscula, minúscula, dígito e especial) ou igual à atual (neste último caso o código não é consumido)"
           }
         }
       }
