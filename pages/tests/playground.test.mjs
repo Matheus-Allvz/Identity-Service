@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { ENVIRONMENTS, isAuthSafe, generateCurl, getCurrentEnv, setCurrentEnv } from '../js/api.js';
-import { AWS_BASE_URL } from '../js/config.js';
+import { AWS_BASE_URL, resolveAwsBase, isAwsProxied } from '../js/config.js';
 import * as cred from '../js/credentials.js';
 import { classifyProbe, runDiagnosis, describeDiagnosis } from '../js/diagnostics.js';
 import * as flow from '../js/flow.js';
@@ -171,4 +171,20 @@ test('catálogo: sem códigos duplicados e A18 a A25 coerentes com a main', () =
   const by = Object.fromEntries(ENDPOINT_CATALOG.map((e) => [e.code, e.id]));
   assert.equal(by.A19, 'a19-change-password');
   assert.equal(by.A21, 'a21-create-economic-group');
+});
+
+test('AWS pelo repasse /aws-api no domínio publicado e direta fora dele', () => {
+  const pub = { hostname: 'pages-identity.matheus-alves.dev', origin: 'https://pages-identity.matheus-alves.dev' };
+  assert.equal(resolveAwsBase(pub), 'https://pages-identity.matheus-alves.dev/aws-api');
+  assert.equal(isAwsProxied(pub), true);
+  const local = { hostname: 'localhost', origin: 'http://localhost:8099' };
+  assert.equal(resolveAwsBase(local), AWS_BASE_URL);
+  assert.equal(isAwsProxied(local), false);
+  assert.equal(resolveAwsBase(undefined), AWS_BASE_URL);
+});
+
+test('token não vai fora da base do repasse', () => {
+  const b = 'https://pages-identity.matheus-alves.dev/aws-api';
+  assert.equal(isAuthSafe(b + '/api/v1/auth/me', { Authorization: 'Bearer t' }, b), true);
+  assert.equal(isAuthSafe('https://pages-identity.matheus-alves.dev/index.html', { Authorization: 'Bearer t' }, b), false);
 });

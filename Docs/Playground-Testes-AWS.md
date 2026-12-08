@@ -1,19 +1,22 @@
 # Playground de testes: como testar o Identity na AWS
 
-Página: `pages/index.html` (cartão C-071, feature 006), publicada em `pages-identity.matheus-alves.dev` (publicação pendente). O ambiente padrão é **AWS (integração)**; **VPS (dados reais)** avisa que as escritas alteram dados reais. Nenhuma credencial no código: você digita e-mail e senha em **Credenciais**.
+Página: `pages/index.html` (cartão C-071, feature 006), publicada em `pages-identity.matheus-alves.dev`. O ambiente padrão é **AWS (integração)**; **VPS (dados reais)** avisa que as escritas alteram dados reais. Nenhuma credencial no código: você digita e-mail e senha em **Credenciais**.
 
 ## 1. Abrir a página
 Use o endereço publicado da página (HTTPS). Abrir o arquivo local envia origem nula e o CORS pode bloquear; a página avisa.
 
-## 2. Certificado autoassinado (ambiente AWS Integração)
+## 2. Certificado autoassinado (só quando a página NÃO está no domínio publicado)
+No domínio publicado o repasse dispensa este passo.
 O balanceador usa certificado autoassinado e o endereço é provisório. Se aparecer o aviso amarelo "Certificado do ambiente não aceito":
 1. Clique em **Abrir o ambiente em outra aba**.
 2. Escolha "Avançado" e "Continuar mesmo assim".
 3. Volte e clique em **Já aceitei, testar de novo**.
 Aceitar vale só para o seu navegador.
 
-## 3. CORS
-O serviço **não** implementa CORS (decisão da pessoa). Quem responde ao `OPTIONS` é o gateway. Em 2026-12-08 o gateway da AWS ainda não devolve CORS (`OPTIONS /api/v1/auth/login` com `Origin: https://pages-identity.matheus-alves.dev` responde 405, sem `Access-Control-*`), então a página só funciona a partir desse domínio depois que a infra liberar. Pedido à infra: responder 204 ao `OPTIONS` e devolver nas respostas reais `Access-Control-Allow-Origin` com a origem da página, `Allow-Headers: Authorization, Content-Type, X-Correlation-Id`, `Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS` e `Expose-Headers: X-Correlation-Id, Retry-After`. Se o aviso for "CORS bloqueado", a página mostra a origem e a base chamada para enviar à infra.
+## 3. CORS e o repasse /aws-api
+O serviço **não** implementa CORS e o gateway da AWS também não devolve. Para a página funcionar no navegador sem CORS, o Caddy da VPS, no site `pages-identity.matheus-alves.dev`, repassa `/aws-api/*` para o balanceador da AWS (`handle_path` + `reverse_proxy`, com o `Host` do balanceador e `tls_insecure_skip_verify`, porque o certificado dele é autoassinado). Na página publicada, o ambiente **AWS (integração)** usa a base `https://pages-identity.matheus-alves.dev/aws-api`: mesma origem, **sem CORS e sem aviso de certificado**. Fora desse domínio (por exemplo `localhost`), a página usa a URL direta do balanceador e volta a precisar do aceite do certificado e de CORS.
+
+**Limites por IP compartilhados:** a AWS enxerga o IP da VPS, não o de quem testa. Os limites por IP (login e outros) passam a ser compartilhados entre todos os testadores; muitos erros seguidos de uma pessoa podem limitar as outras.
 
 ## 4. Fluxo guiado
 Em **Fluxo feliz guiado**, execute na ordem: JWKS, login pré-contexto, ativar contexto, `/me`, trocar de contexto, refresh e logout (confere que o token anterior deixou de valer). Cada etapa mostra status, `correlation_id` e o curl (token e senha mascarados).

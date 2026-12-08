@@ -4,18 +4,20 @@
  * RFC 9457 parsing, and cURL generation.
  */
 
-import { AWS_BASE_URL } from './config.js';
+import { resolveAwsBase, isAwsProxied } from './config.js';
 import { maskHeaderValue, maskSecrets } from './credentials.js';
 
 export const ENVIRONMENTS = {
   AWS: {
     id: 'AWS',
     name: 'AWS (integração)',
-    baseUrl: AWS_BASE_URL,
+    baseUrl: resolveAwsBase(),
     badge: 'AWS integração',
     badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
-    description: 'Ambiente de integração na AWS (balanceador com certificado autoassinado, endereço provisório).',
-    selfSignedCert: true
+    description: isAwsProxied()
+      ? 'Ambiente de integração na AWS, acessado pelo repasse da VPS (/aws-api): sem CORS e sem aviso de certificado. Os limites por IP são compartilhados.'
+      : 'Ambiente de integração na AWS (balanceador com certificado autoassinado, endereço provisório).',
+    selfSignedCert: !isAwsProxied()
   },
   VPS: {
     id: 'VPS',
