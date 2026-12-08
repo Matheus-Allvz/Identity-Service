@@ -12,34 +12,34 @@ import {
   fetchJwks,
   generateCurl,
   generateCorrelationId
-} from './api.js';
+} from './api.js?v=20261208c';
 
 import {
   parseJwt,
   verifyTokenSignature,
   jwkToPemPreview
-} from './crypto.js';
+} from './crypto.js?v=20261208c';
 
-import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js';
+import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js?v=20261208c';
 import {
   getCredentials, setCredentials, persistCredentials, loadCredentials, clearCredentials,
   fillCredentialPlaceholders, wrongPassword
-} from './credentials.js';
-import { runDiagnosis, describeDiagnosis } from './diagnostics.js';
-import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261208b';
+} from './credentials.js?v=20261208c';
+import { runDiagnosis, describeDiagnosis } from './diagnostics.js?v=20261208c';
+import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261208c';
 import {
   isFirstAccessRequired, describeLoginFailure, buildChangePasswordRequest, checkPasswordPolicy,
   classifyExpected, EXPECTED_ERRORS, collectIds, stripTemporaryPassword, missingScope,
   generateCnpj, generateTestEmail, normalizeResetCode, isValidResetCode, describeRecoveryResponse, visibleCatalog
-} from './flow.js';
-import { createGuided } from './guided.js';
-import { TestSuiteRunner } from './runner.js';
+} from './flow.js?v=20261208c';
+import { createGuided } from './guided.js?v=20261208c';
+import { TestSuiteRunner } from './runner.js?v=20261208c';
 import {
   runChaosRevokedToken,
   runChaosRefreshTokenReuse,
   runChaosTamperedSignature,
   runChaosBruteForce
-} from './chaos.js';
+} from './chaos.js?v=20261208c';
 
 // --- APPLICATION STATE ---
 const state = {

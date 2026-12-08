@@ -4,8 +4,8 @@
  * RFC 9457 parsing, and cURL generation.
  */
 
-import { resolveAwsBase, isAwsProxied } from './config.js?v=20261208b';
-import { maskHeaderValue, maskSecrets } from './credentials.js';
+import { resolveAwsBase, isAwsProxied } from './config.js?v=20261208c';
+import { maskHeaderValue, maskSecrets } from './credentials.js?v=20261208c';
 
 export const ENVIRONMENTS = {
   AWS: {
