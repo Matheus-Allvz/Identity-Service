@@ -643,7 +643,28 @@ Em resposta formal à consulta técnica de Daniel Junio (@dev-danielJunio) sobre
    A rotina grava com a role de login, limitada ao tenant de cada conta. Sem permissão de `INSERT`, ou com uma role que ignora a RLS (superusuária ou dona das tabelas, como na VPS e no compose local), ela só registra o desfecho e o serviço sobe, sem criar nada. **O que as outras equipes recebem:** o `client_id` e o tenant de cada conta, publicados aqui depois da rodada 2; **nunca o segredo nem o hash**, que ficam só no arquivo local da equipe. Nenhum valor real neste documento.
 5. **`produtos:criar` no `BUYER_OPERATOR` (D-34 / D-5):** **fica fora desta UT**, decidido pela pessoa. Nenhum papel muda. A equipe de Produtos continua com o contrato do §3.1.
 6. **O que a carga deixa de fora:** contas de suporte (`SUPPORT_AGENT`; o fornecedor entra só como `SUPPLIER_SALES`), editar, suspender ou listar grupos, promover conta existente, editar ou remover usuários e criar contas de serviço pela API.
-7. **Pendência de infraestrutura:** regra de roteamento dos prefixos `/api/v1/economic-groups` e `/api/v1/platform/` no Nginx da VPS e no ALB ou gateway da AWS (`Alinhamento-Ecossistema-B2B.md` §3.16).
+7. **Roteamento no gateway:** a regra dos prefixos `/api/v1/economic-groups` e `/api/v1/platform/` foi aplicada pela infraestrutura nos dois gateways e conferida na AWS (`Alinhamento-Ecossistema-B2B.md` §3.16).
+8. **Ids publicados do ambiente de integração (AWS), criados em 2026-12-07.** Só identificadores; nenhum segredo, hash, senha nem dado pessoal. Os ids das personas são gerados pelo serviço e **não** são os do seed-demo: use estes.
+
+   | Item | Valor |
+   |---|---|
+   | Grupo econômico | `01a252e8-8ec3-7171-9a0d-95d2c351492c` |
+   | Tenant matriz (`BUYER`, `SUPPLIER`, `TENANT_ADMIN`) | `01a252e8-916d-744b-b6bf-d228c4f2a53e` |
+   | Tenant filial (`BUYER`) | `01a252e8-941f-778c-a344-2ad17f8dd09e` |
+   | Tenant transportadora (`CARRIER`) | `01a252e8-96bc-7a41-af46-0a68654a42ab` |
+   | Papel `BUYER_OPERATOR` | `01900000-0000-7000-8000-000000000001` |
+   | Papel `SUPPLIER_SALES` | `01900000-0000-7000-8000-000000000002` |
+   | Papel `CARRIER_DISPATCHER` | `01900000-0000-7000-8000-000000000003` |
+   | Papel `GROUP_MANAGER` | `01900000-0000-7000-8000-000000000004` |
+
+   **Contas de serviço** (token pelo `POST /api/v1/auth/token`, `grant_type=client_credentials`; o segredo é entregue por canal privado, **nunca aqui**):
+
+   | `client_id` | Tenant | Papel | Escopo ativo no token |
+   |---|---|---|---|
+   | `order-service` | matriz (`01a252e8-916d-744b-b6bf-d228c4f2a53e`) | `BUYER_OPERATOR` | `BUYER` |
+   | `catalog-service` | matriz (`01a252e8-916d-744b-b6bf-d228c4f2a53e`) | `SUPPLIER_SALES` | `SUPPLIER` |
+
+   As contas foram criadas pela rotina da subida (log `criada` nos dois `client_id`) e conferidas com um token de 900 s (`token_use=service`, sem refresh token). As variáveis de bootstrap (admin e contas) já foram removidas do ambiente e o serviço sobe sem elas. Os e-mails de função das personas de teste (administrador, vendedor, comprador e transportador) existem no grupo acima, com senha definitiva guardada só com a equipe; a empresa em `public.empresa` segue na #40.
 
 ### 3.3 Observação de Execução da Suíte de Testes (QA §4.2)
 
