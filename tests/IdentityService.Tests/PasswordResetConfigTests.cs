@@ -215,7 +215,7 @@ public class PasswordResetConfigTests
         var logout = await client.SendAsync(logoutRequest);
         results.Add($"logout:{(int)logout.StatusCode}");
 
-        // Nenhuma rota nova nesta etapa.
+        // EP-24 (T-006) desligado: 202 com o corpo fixo, sem enviar nada.
         var request = await client.PostAsync("/api/v1/auth/password-reset/request", Json(new { email }));
         results.Add($"ep24:{(int)request.StatusCode}");
 
@@ -225,7 +225,7 @@ public class PasswordResetConfigTests
     [Fact(Timeout = 180000)]
     public async Task AC_008_6_FuncionalidadeDesligada_LoginEp16RefreshELogoutComoHoje()
     {
-        const string expected = "login-errado:401,login:200,refresh:200,ep16:401,logout:204,ep24:404";
+        const string expected = "login-errado:401,login:200,refresh:200,ep16:401,logout:204,ep24:202";
 
         // Tudo ausente (padrão) e desligado explicitamente: as rotas atuais respondem igual.
         foreach (var settings in new[]
