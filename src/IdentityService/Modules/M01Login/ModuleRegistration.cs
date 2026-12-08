@@ -40,7 +40,7 @@ public static class ModuleRegistration
         services.AddSingleton(settings);
         services.TryAddSingleton<IPasswordResetMailer, NoopPasswordResetMailer>();
         services.TryAddSingleton<IPasswordChangedNotifier, NoopPasswordChangedNotifier>();
-        services.TryAddSingleton<IPasswordResetMetrics, NoopPasswordResetMetrics>();
+        services.TryAddSingleton<IPasswordResetMetrics, TelemetryPasswordResetMetrics>();
         services.AddPasswordResetCore();
         return services;
     }
