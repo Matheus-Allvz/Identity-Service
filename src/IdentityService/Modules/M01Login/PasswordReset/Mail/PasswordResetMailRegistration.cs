@@ -1,6 +1,9 @@
 namespace IdentityService.Modules.M01Login.PasswordReset.Mail;
 
-/// <summary>NEW-13 (T-008): registra o cliente do Resend como <see cref="IPasswordResetMailer"/>.</summary>
+/// <summary>
+/// NEW-13 (T-008 e T-010): registra o cliente do Resend como <see cref="IPasswordResetMailer"/> e o aviso de senha
+/// alterada como <see cref="IPasswordChangedNotifier"/>.
+/// </summary>
 public static class PasswordResetMailRegistration
 {
     /// <summary>
@@ -26,6 +29,11 @@ public static class PasswordResetMailRegistration
         // das exceções de rede, fora do nosso controle.
         .RemoveAllLoggers();
         services.AddSingleton<IPasswordResetMailer, ResendPasswordResetMailer>();
+
+        // T-010: aviso de senha alterada (Q-2), enfileirado pelo EP-25 depois do commit e enviado em segundo plano.
+        services.AddSingleton<ChannelPasswordChangedNotifier>();
+        services.AddSingleton<IPasswordChangedNotifier>(sp => sp.GetRequiredService<ChannelPasswordChangedNotifier>());
+        services.AddHostedService<PasswordChangedNotifierWorker>();
         return services;
     }
 }

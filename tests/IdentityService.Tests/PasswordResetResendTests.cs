@@ -333,17 +333,8 @@ public class PasswordResetResendRegistroTests
     [Fact(Timeout = 180000)]
     public async Task AC_007_1_Aplicacao_LigadaResolveOClienteDoResendComBaseETempoDoAdr()
     {
-        var master = _fixture.GetConnectionString();
-        var name = $"identity_pwreset_{Guid.NewGuid():N}";
-        await using (var c = new NpgsqlConnection(master))
-        {
-            await c.OpenAsync();
-            await using var cmd = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", c);
-            await cmd.ExecuteNonQueryAsync();
-        }
-
-        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name, Pooling = false }.ConnectionString;
-        await SchemaMigrator.MigrateAsync(cs);
+        // O banco compartilhado do fixture basta: o teste só resolve serviços (sem CREATE DATABASE nem migração).
+        var cs = _fixture.GetConnectionString();
 
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
