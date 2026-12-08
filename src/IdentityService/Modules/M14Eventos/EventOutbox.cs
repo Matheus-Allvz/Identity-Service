@@ -97,6 +97,13 @@ public class EventOutbox : IEventOutbox
         );
     }
 
+    /// <summary>
+    /// IF-07.6 do ADR-17 (EV-06). Só a assinatura nesta etapa (T-002, contratos do tronco): a gravação na outbox entra na
+    /// T-004. Nenhum ponto do código chama este método ainda.
+    /// </summary>
+    public Guid EnqueueTenantState(Modules.M04Tenants.Interface.TenantStatePayload payload) =>
+        throw new NotSupportedException("EV-06 ainda não implementado (T-004).");
+
     public Guid EnqueueUserCreated(Guid userId, Guid tenantId, Guid groupId, Guid createdByUserId, DateTimeOffset createdAt)
     {
         var now = _timeProvider.GetUtcNow();
