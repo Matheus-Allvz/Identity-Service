@@ -88,6 +88,8 @@ catch (InvalidOperationException ex) when (!isTesting)
     return;
 }
 
+// T-008: ligada, o cliente do Resend entra antes, para o TryAdd do AddM01PasswordReset não registrar o dublê inerte.
+IdentityService.Modules.M01Login.PasswordReset.Mail.PasswordResetMailRegistration.AddM01PasswordResetMail(builder.Services, passwordReset);
 builder.Services.AddM01PasswordReset(passwordReset);
 
 var app = builder.Build();
