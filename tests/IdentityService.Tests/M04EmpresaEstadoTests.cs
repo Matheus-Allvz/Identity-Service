@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M13Isolamento.Interface;
+using IdentityService.Modules.M10EstadoUsuario;
+using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M09Logout;
 using IdentityService.Modules.M08Acessos;
@@ -925,5 +927,343 @@ public class M04EmpresaEstadoEp06Tests : IAsyncLifetime
         await Assert.ThrowsAsync<PostgresException>(() => ExecAsync(
             "INSERT INTO outbox_message (id, topic, partition_key, headers, payload, status, retry_count, created_at) " +
             $"VALUES ('{Guid.NewGuid()}', 'empresa_atualizada', '{Guid.NewGuid()}', '{{}}'::jsonb, '{{}}'::jsonb, 'PENDING', 0, now())"));
+    }
+}
+
+/// <summary>
+/// NEW-12 (T-006, trilha A): o EP-08 <c>PATCH /api/v1/tenants/{id}/status</c> grava o EV-06 na suspensão e na reativação,
+/// só quando o status muda de fato e com o interruptor ligado. O EV-02 não muda. Sem Kafka: lê <c>outbox_message</c>.
+/// </summary>
+[Trait("Fase", "NEW12")]
+[Collection("SharedContainers")]
+public class M04EmpresaEstadoEp08Tests : IAsyncLifetime
+{
+    private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
+    private const string SixTopics =
+        "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')";
+    private const string FiveTopics =
+        "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado')";
+
+    private readonly TestcontainersFixture _fixture;
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+    private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 12, 8, 14, 0, 0, TimeSpan.Zero));
+
+    public M04EmpresaEstadoEp08Tests(TestcontainersFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    // Banco compartilhado: repõe a restrição de 6 tópicos e limpa as linhas deste teste (nenhum EV-06 sobra).
+    public async Task DisposeAsync()
+    {
+        await ExecAsync("ALTER TABLE outbox_message DROP CONSTRAINT IF EXISTS ck_outbox_message_topic");
+        await _fixture.CleanDatabaseAsync();
+        await ExecAsync($"ALTER TABLE outbox_message ADD CONSTRAINT ck_outbox_message_topic CHECK ({SixTopics})");
+    }
+
+    private WebApplication CreateApp(string? enabledSetting, bool registerSettings = true)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRouting();
+
+        builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
+        builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
+        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
+        if (enabledSetting is not null)
+        {
+            builder.Configuration[EmpresaEventSettings.EnabledVariable] = enabledSetting;
+        }
+
+        builder.Services.AddSingleton<ISigningKey>(_signingKey);
+        builder.Services.AddSingleton<TimeProvider>(_timeProvider);
+        if (registerSettings)
+        {
+            builder.Services.AddSingleton(EmpresaEventSettings.Resolve(builder.Configuration));
+        }
+
+        builder.Services.AddM00Transversal(builder.Configuration);
+        builder.Services.AddM01Login();
+        builder.Services.AddM02Refresh();
+        builder.Services.AddM03Contexto();
+        builder.Services.AddM04Tenants();
+        builder.Services.AddM05Membros();
+        builder.Services.AddM06Impersonation();
+        builder.Services.AddM07Chaves();
+        builder.Services.AddM08Acessos();
+        builder.Services.AddM09Logout();
+        builder.Services.AddM10EstadoUsuario();
+        builder.Services.AddDbContext<IdentityDbContext>((sp, options) =>
+        {
+            var isolation = sp.GetRequiredService<ITenantIsolation>();
+            options.UseNpgsql(builder.Configuration["DB_CONNECTION_STRING"])
+                .UseSnakeCaseNamingConvention()
+                .AddInterceptors(isolation.CreateInterceptors(sp));
+            foreach (var interceptor in sp.GetServices<IInterceptor>())
+            {
+                options.AddInterceptors(interceptor);
+            }
+        });
+        builder.Services.AddM11Esquema(builder.Configuration);
+        builder.Services.AddM12EstadoTenant();
+        builder.Services.AddM13Isolamento();
+        builder.Services.AddM14Eventos(builder.Configuration);
+
+        var app = builder.Build();
+        app.UseM00Transversal();
+        app.MapM01Login();
+        app.MapM02Refresh();
+        app.MapM03Contexto();
+        app.MapM04Tenants();
+        app.MapM05Membros();
+        app.MapM06Impersonation();
+        app.MapM07Chaves();
+        app.MapM09Logout();
+        app.MapM10EstadoUsuario();
+        app.MapM12EstadoTenant();
+        return app;
+    }
+
+    private sealed record Scenario(Guid TenantId, Guid GroupId, string Token);
+
+    private async Task<Scenario> SeedAsync(EntityStatus initial)
+    {
+        await _fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+        var groupId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var cnpj = Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999).ToString();
+
+        await using (var db = _fixture.CreateDbContext(new AuthContext { BypassTenantFilter = true }))
+        {
+            db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = $"Grupo {groupId:N}", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.Tenants.Add(new Tenant
+            {
+                Id = tenantId, GroupId = groupId, Cnpj = cnpj, LegalName = "Empresa Gerada de Teste", BranchType = BranchType.HQ,
+                GeoLat = -15.793889m, GeoLng = -47.882778m, Status = initial, CreatedAt = now, UpdatedAt = now
+            });
+            db.TenantScopes.Add(new TenantScope { Id = Guid.CreateVersion7(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now });
+            db.TenantScopes.Add(new TenantScope { Id = Guid.CreateVersion7(), TenantId = tenantId, Scope = OperationalScope.TENANT_ADMIN, IsActive = true, CreatedAt = now });
+            db.UserAccounts.Add(new UserAccount
+            {
+                Id = adminId, Email = $"platform-{adminId:N}@example.test", PasswordHash = FakeHash, Name = "Platform Teste",
+                PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var token = new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: adminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+        return new Scenario(tenantId, groupId, token);
+    }
+
+    private static async Task<HttpResponseMessage> PatchAsync(WebApplication app, Scenario sc, string status)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sc.Token);
+        var body = JsonSerializer.Serialize(new { status, reason = "Motivo de teste do estado" });
+        return await client.PatchAsync($"/api/v1/tenants/{sc.TenantId:D}/status", new StringContent(body, Encoding.UTF8, "application/json"));
+    }
+
+    private async Task ExecAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private async Task<long> CountAsync(string topic)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand($"SELECT count(*) FROM outbox_message WHERE topic = '{topic}'", conn);
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private sealed record Message(JsonElement Payload, Dictionary<string, string> Headers, string Key);
+
+    private async Task<List<Message>> MessagesAsync(string topic)
+    {
+        await using var db = _fixture.CreateDbContext(new AuthContext { BypassTenantFilter = true });
+        var rows = await db.OutboxMessages.AsNoTracking().Where(m => m.Topic == topic).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToListAsync();
+        return rows.Select(r => new Message(JsonDocument.Parse(r.Payload).RootElement.Clone(),
+            JsonSerializer.Deserialize<Dictionary<string, string>>(r.Headers)!, r.PartitionKey)).ToList();
+    }
+
+    private static DateTimeOffset At(JsonElement payload, string key) =>
+        DateTimeOffset.Parse(payload.GetProperty(key).GetString()!, null, System.Globalization.DateTimeStyles.RoundtripKind);
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_2_Suspensao_GravaEv06Suspended()
+    {
+        var sc = await SeedAsync(EntityStatus.ACTIVE);
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+
+        var ev06 = Assert.Single(await MessagesAsync("empresa_atualizada"));
+        Assert.Equal(sc.TenantId.ToString("D"), ev06.Key);
+        Assert.Equal("SUSPENDED", ev06.Payload.GetProperty("status").GetString());
+        Assert.Equal(["BUYER", "TENANT_ADMIN"], ev06.Payload.GetProperty("scopes").EnumerateArray().Select(x => x.GetProperty("scope").GetString()!).ToArray());
+        // O EV-02 continua saindo junto, como hoje.
+        var ev02 = Assert.Single(await MessagesAsync("tenant_bloqueado"));
+        Assert.Equal("SUSPENDED", ev02.Payload.GetProperty("status").GetString());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_3_Reativacao_GravaEv06Active()
+    {
+        var sc = await SeedAsync(EntityStatus.SUSPENDED);
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "ACTIVE")).StatusCode);
+
+        var ev06 = Assert.Single(await MessagesAsync("empresa_atualizada"));
+        Assert.Equal("ACTIVE", ev06.Payload.GetProperty("status").GetString());
+        Assert.Equal(sc.TenantId.ToString("D"), ev06.Payload.GetProperty("tenant_id").GetString());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_6_SuspensaoEReativacao_UpdatedAtCresce()
+    {
+        var sc = await SeedAsync(EntityStatus.ACTIVE);
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+        _timeProvider.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "ACTIVE")).StatusCode);
+
+        var events = await MessagesAsync("empresa_atualizada");
+        Assert.Equal(2, events.Count);
+        Assert.Equal(["SUSPENDED", "ACTIVE"], events.Select(e => e.Payload.GetProperty("status").GetString()!).ToArray());
+        // O updated_at do segundo evento (reativação) é maior que o do primeiro (suspensão): é a versão do estado.
+        Assert.True(At(events[1].Payload, "updated_at") > At(events[0].Payload, "updated_at"));
+        Assert.True(At(events[1].Payload, "occurred_at") > At(events[0].Payload, "occurred_at"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_002_7_StatusRepetido_NaoGravaEv06()
+    {
+        var sc = await SeedAsync(EntityStatus.ACTIVE);
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        // ACTIVE sobre ACTIVE: nada muda, nenhum EV-06 (e a reativação repetida também não grava EV-02).
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "ACTIVE")).StatusCode);
+        Assert.Equal(0, await CountAsync("empresa_atualizada"));
+
+        // SUSPENDED sobre ACTIVE muda: um EV-06. Repetir SUSPENDED não grava outro EV-06, mas o EV-02 é reenviado (Q-17/D-26).
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+        Assert.Equal(1, await CountAsync("empresa_atualizada"));
+        Assert.Equal(2, await CountAsync("tenant_bloqueado"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_003_2_Ep08Suspensao_Ev02Inalterado()
+    {
+        var results = new List<Message>();
+        foreach (var setting in new[] { "false", "true" })
+        {
+            var sc = await SeedAsync(EntityStatus.ACTIVE);
+            await using var app = CreateApp(setting);
+            await app.StartAsync();
+            Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+            results.Add(Assert.Single(await MessagesAsync("tenant_bloqueado")));
+            Assert.Equal(sc.TenantId.ToString("D"), results[^1].Key);
+        }
+
+        // Mesmo conjunto de cabeçalhos e de campos, com e sem o interruptor.
+        Assert.Equal(results[0].Headers.Keys.OrderBy(k => k), results[1].Headers.Keys.OrderBy(k => k));
+        Assert.Equal(results[0].Payload.EnumerateObject().Select(o => o.Name).OrderBy(n => n),
+            results[1].Payload.EnumerateObject().Select(o => o.Name).OrderBy(n => n));
+        Assert.Equal("tenant_bloqueado", results[1].Payload.GetProperty("eventType").GetString());
+        Assert.Equal("Motivo de teste do estado", results[1].Payload.GetProperty("reason").GetString());
+        Assert.False(results[1].Payload.TryGetProperty("schemaVersion", out _)); // campo do EV-06, não do EV-02
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_003_3_Reativacao_NaoGravaEv01NemEv02()
+    {
+        var sc = await SeedAsync(EntityStatus.SUSPENDED);
+        await using var app = CreateApp("true");
+        await app.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "ACTIVE")).StatusCode);
+
+        Assert.Equal(0, await CountAsync("empresa_cadastrada"));
+        Assert.Equal(0, await CountAsync("tenant_bloqueado"));
+        Assert.Equal(1, await CountAsync("empresa_atualizada"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_003_4_Ep08_RespostaHttpInalterada()
+    {
+        foreach (var (initial, target) in new[] { (EntityStatus.ACTIVE, "SUSPENDED"), (EntityStatus.SUSPENDED, "ACTIVE") })
+        {
+            var shapes = new List<(HttpStatusCode Status, string[] Headers, string[] BodyKeys, string Status2, string ContentType)>();
+            foreach (var setting in new[] { "false", "true" })
+            {
+                var sc = await SeedAsync(initial);
+                await using var app = CreateApp(setting);
+                await app.StartAsync();
+                var response = await PatchAsync(app, sc, target);
+                var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                shapes.Add((
+                    response.StatusCode,
+                    response.Headers.Select(h => h.Key).Concat(response.Content.Headers.Select(h => h.Key))
+                        .Where(h => !h.Equals("Date", StringComparison.OrdinalIgnoreCase)).OrderBy(h => h, StringComparer.OrdinalIgnoreCase).ToArray(),
+                    body.EnumerateObject().Select(o => o.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray(),
+                    body.GetProperty("status").GetString()!,
+                    response.Content.Headers.ContentType!.ToString()));
+            }
+
+            Assert.Equal(HttpStatusCode.OK, shapes[1].Status);
+            Assert.Equal(shapes[0].Status, shapes[1].Status);
+            Assert.Equal(shapes[0].Headers, shapes[1].Headers);
+            Assert.Equal(shapes[0].BodyKeys, shapes[1].BodyKeys);
+            Assert.Equal(shapes[0].Status2, shapes[1].Status2);
+            Assert.Equal(shapes[0].ContentType, shapes[1].ContentType);
+            Assert.Equal(["status", "tenant_id", "updated_at"], shapes[1].BodyKeys);
+            Assert.Equal(target, shapes[1].Status2);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_InterruptorLigado_GravaEv06EmCadaMudancaPrevista()
+    {
+        // Desligado, com o banco ainda na restrição antiga de 5 tópicos: nenhuma mudança grava EV-06 e o EP-08 funciona.
+        await ExecAsync("ALTER TABLE outbox_message DROP CONSTRAINT IF EXISTS ck_outbox_message_topic");
+        await ExecAsync($"ALTER TABLE outbox_message ADD CONSTRAINT ck_outbox_message_topic CHECK ({FiveTopics})");
+        foreach (var (setting, registered) in new (string? Setting, bool Registered)[] { (null, false), ("", true), ("false", true), ("0", true) })
+        {
+            var sc = await SeedAsync(EntityStatus.ACTIVE);
+            await using var app = CreateApp(setting, registered);
+            await app.StartAsync();
+            Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "SUSPENDED")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app, sc, "ACTIVE")).StatusCode);
+            Assert.Equal(0, await CountAsync("empresa_atualizada"));
+        }
+
+        await ExecAsync("ALTER TABLE outbox_message DROP CONSTRAINT IF EXISTS ck_outbox_message_topic");
+        await ExecAsync($"ALTER TABLE outbox_message ADD CONSTRAINT ck_outbox_message_topic CHECK ({SixTopics})");
+
+        // Ligado: cada mudança prevista (suspender e reativar) grava um EV-06, nenhuma a mais.
+        var on = await SeedAsync(EntityStatus.ACTIVE);
+        await using var app2 = CreateApp("1");
+        await app2.StartAsync();
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app2, on, "SUSPENDED")).StatusCode);
+        Assert.Equal(1, await CountAsync("empresa_atualizada"));
+        _timeProvider.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(app2, on, "ACTIVE")).StatusCode);
+        Assert.Equal(2, await CountAsync("empresa_atualizada"));
     }
 }
