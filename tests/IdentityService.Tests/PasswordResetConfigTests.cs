@@ -243,7 +243,7 @@ public class PasswordResetConfigTests
             Assert.False(factory.Services.GetRequiredService<PasswordResetSettings>().Enabled);
             Assert.IsType<NoopPasswordResetMailer>(factory.Services.GetRequiredService<IPasswordResetMailer>());
             Assert.IsType<NoopPasswordChangedNotifier>(factory.Services.GetRequiredService<IPasswordChangedNotifier>());
-            Assert.IsType<NoopPasswordResetMetrics>(factory.Services.GetRequiredService<IPasswordResetMetrics>());
+            Assert.IsType<TelemetryPasswordResetMetrics>(factory.Services.GetRequiredService<IPasswordResetMetrics>());
         }
     }
 
