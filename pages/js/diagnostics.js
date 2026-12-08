@@ -60,7 +60,7 @@ export function describeDiagnosis(kind, { baseUrl, origin }) {
       title: 'CORS bloqueado',
       body:
         `O ambiente respondeu, mas o navegador bloqueou a leitura. Origem desta página: ${origin || '(nula)'}. Base chamada: ${baseUrl}.${fileHint} ` +
-        `Pedido para a infraestrutura (gateway): liberar a origem "${origin}" (sem curinga) em OPTIONS e nas respostas, com os cabeçalhos Authorization, Content-Type, X-Correlation-Id e os métodos GET, POST, PATCH, PUT, DELETE.`,
+        `Se a base chamada termina em /aws-api, o repasse da VPS não está respondendo: avise quem mantém o Caddy. Senão, pedido para a infraestrutura (gateway): liberar a origem "${origin}" (sem curinga) em OPTIONS e nas respostas, com os cabeçalhos Authorization, Content-Type, X-Correlation-Id e os métodos GET, POST, PATCH, PUT, DELETE.`,
       link: null,
       retry: true
     };
