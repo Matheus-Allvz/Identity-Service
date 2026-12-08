@@ -68,7 +68,10 @@ public class QaRobustezTests
             await using var c = new NpgsqlConnection(connStr);
             await c.OpenAsync();
             await using var cmd = new NpgsqlCommand("SELECT count(*) FROM \"__EFMigrationsHistory\"", c);
-            Assert.Equal(3L, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+            // Cada migração entra uma única vez no histórico, seja qual for o total de migrações do assembly.
+            var expected = typeof(IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext).Assembly.GetTypes()
+                .Count(t => !t.IsAbstract && t.IsSubclassOf(typeof(Microsoft.EntityFrameworkCore.Migrations.Migration)));
+            Assert.Equal((long)expected, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
         }
     }
 
