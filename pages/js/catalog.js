@@ -51,6 +51,8 @@ export const ENDPOINT_CATALOG = [
   {
     id: 'a15-openapi',
     code: 'A15',
+    unavailableEnvs: ['AWS'],
+    unavailableNote: 'Documentação indisponível pelo gateway da AWS; veja na VPS.',
     category: 'Infra / Observabilidade',
     name: 'Contrato OpenAPI 3.1 (/openapi.json)',
     method: 'GET',

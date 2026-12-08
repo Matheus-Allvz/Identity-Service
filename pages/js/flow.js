@@ -146,7 +146,71 @@ export function describeRecoveryResponse(step, res) {
   return { kind: 'error', text: `${res?.status} ${res?.data?.code || ''} ${res?.data?.detail || res?.statusText || ''}`.trim() };
 }
 
-/** AC-008.1: ações de recuperação só aparecem com o interruptor ligado. */
+
+// --- Marcadores {{...}} do catálogo e do console (C-076) ---
+
+/** Todos os marcadores que o playground sabe preencher, por origem. */
+export const PLACEHOLDERS = {
+  credentials: ['email', 'password', 'client_id', 'client_secret'],
+  session: ['token', 'access_token', 'refresh_token'],
+  ids: ['tenantId', 'userId', 'groupId', 'roleId'],
+  generated: ['cnpj', 'suffix', 'testEmail']
+};
+export const KNOWN_PLACEHOLDERS = Object.values(PLACEHOLDERS).flat();
+
+/** O que a pessoa precisa fazer quando um marcador está sem valor. */
+export const MISSING_HELP = {
+  email: 'preencha o e-mail em Credenciais',
+  'password': 'preencha a senha em Credenciais',
+  client_id: 'preencha o client_id em Credenciais (conta de serviço)',
+  client_secret: 'preencha o client_secret em Credenciais (conta de serviço)',
+  token: 'faça login primeiro (etapa "Login" do fluxo guiado ou botão Entrar)',
+  access_token: 'faça login primeiro (etapa "Login" do fluxo guiado ou botão Entrar)',
+  refresh_token: 'faça login primeiro: o refresh_token vem do login (ou do refresh anterior)',
+  tenantId: 'ative um contexto (empresa) ou crie a empresa antes (A09)',
+  userId: 'crie o usuário antes (A18 ou A22) ou escreva o id no caminho',
+  groupId: 'crie o grupo antes (A21) ou escreva o group_id no corpo',
+  roleId: 'escreva no corpo o id do papel (vem do catálogo de papéis do ambiente)'
+};
+
+/** Marcadores {{x}} presentes num texto (sem repetir). */
+export function findPlaceholders(text) {
+  return [...new Set([...String(text ?? '').matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]))];
+}
+
+/**
+ * Troca {{chave}} por values[chave]. Devolve também os marcadores que ficaram sem valor
+ * (vazios, ausentes ou desconhecidos): quem chama NÃO deve enviar a requisição nesse caso.
+ */
+export function resolvePlaceholders(text, values, sensitive = ['password', 'client_secret']) {
+  const missing = [];
+  const out = String(text ?? '').replace(/\{\{(\w+)\}\}/g, (m, k) => {
+    const v = values[k];
+    if (v === undefined || v === null || v === '') {
+      if (!missing.includes(k)) missing.push(k);
+      return m;
+    }
+    const s = String(v);
+    return sensitive.includes(k) || /["\\]/.test(s) ? JSON.stringify(s).slice(1, -1) : s;
+  });
+  return { text: out, missing };
+}
+
+export function describeMissing(missing) {
+  return `Faltam dados para enviar: ${missing.map((k) => `${k} (${MISSING_HELP[k] || 'marcador desconhecido'})`).join('; ')}.`;
+}
+
+/** Ação indisponível no ambiente (ex.: openapi.json não passa pelo gateway da AWS). */
+export function isUnavailableIn(action, envId) {
+  return !!action.unavailableEnvs && action.unavailableEnvs.includes(envId);
+}
+
+/** AC-008.1 (recuperação atrás de interruptor) e ações indisponíveis no ambiente. */
 export function visibleCatalog(catalog, recoveryOn) {
   return catalog.filter((a) => !a.recovery || recoveryOn);
+}
+
+/** Authorization só em rota que exige token (o refresh, o login e a troca de senha são anônimos). */
+export function authHeaderFor(endpoint, token) {
+  return endpoint?.authRequired && token ? `Bearer ${token}` : '';
 }
