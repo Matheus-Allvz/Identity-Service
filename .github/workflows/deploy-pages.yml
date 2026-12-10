@@ -1,0 +1,29 @@
+name: Testes do playground (pages/)
+
+# A publicação de pages/ é feita pelo deploy.sh da VPS (passo "Sincronizando pages/"),
+# executado pelo workflow "Deploy Identity-Service (VPS)" a cada push na main.
+# A chave SSH do CI só executa o deploy.sh (comando forçado), por isso este workflow
+# não faz rsync: ele só roda os testes do playground.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "pages/**"
+      - ".github/workflows/deploy-pages.yml"
+  pull_request:
+    paths:
+      - "pages/**"
+  workflow_dispatch:
+
+
+jobs:
+  test:
+    name: Testes unitários do playground
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test pages/tests/playground.test.mjs

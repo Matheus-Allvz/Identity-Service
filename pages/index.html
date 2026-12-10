@@ -104,25 +104,108 @@
     </div>
   </header>
 
+  <!-- Avisos de ambiente, certificado e CORS -->
+  <div id="env-notice" class="px-4 py-2 text-[11px] border-b border-white/10 bg-slate-900/70 text-slate-300" role="status"></div>
+  <div id="diag-banner" class="hidden px-4 py-3 border-b border-amber-500/40 bg-amber-950/30 text-xs text-amber-100" role="alert">
+    <div id="diag-title" class="font-bold mb-1"></div>
+    <p id="diag-body" class="mb-2 leading-relaxed"></p>
+    <div class="flex gap-2 items-center">
+      <a id="diag-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-medium">Abrir o ambiente em outra aba</a>
+      <button id="diag-retry" type="button" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100">Já aceitei, testar de novo</button>
+    </div>
+  </div>
+
+
   <!-- 2. MAIN 3-COLUMNS RESPONSIVE GRID -->
   <main class="flex-1 p-3 lg:p-4 max-w-[1920px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 pb-14">
 
     <!-- ==================== COLUNA 1: CONTROLES, PERSONAS & CHAOS (3 cols) ==================== -->
     <section class="lg:col-span-3 space-y-4 flex flex-col">
       
-      <!-- Quick Personas Picker -->
+      <!-- Credenciais (digitadas pela pessoa; nada fixo no código) -->
       <div class="p-3.5 rounded-xl bg-slate-900/50 border border-white/10 backdrop-blur-sm">
-        <div class="flex items-center justify-between mb-2">
-          <div class="flex items-center gap-1.5">
-            <span class="text-indigo-400 font-bold">⚡</span>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Quick Personas (1-Clique)</h2>
-          </div>
-          <span class="text-[10px] text-slate-400 font-mono"><kbd>Alt+1..4</kbd></span>
+        <div class="flex items-center gap-1.5 mb-2">
+          <span class="text-indigo-400 font-bold">🔑</span>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">Credenciais</h2>
         </div>
-        <p class="text-[11px] text-slate-400 mb-2.5">Credenciais seed do Grupo AgroBrasil prontas para teste:</p>
-        
-        <div id="personas-container" class="space-y-2">
-          <!-- Populated by personas.js -->
+        <p class="text-[11px] text-slate-400 mb-2">Informe o e-mail e a senha recebidos. Nada fica gravado no código.</p>
+        <form id="cred-form" class="space-y-2" autocomplete="off">
+          <div>
+            <label for="cred-email" class="block text-[11px] text-slate-300 mb-0.5">E-mail</label>
+            <input id="cred-email" type="email" autocomplete="off" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label for="cred-password" class="block text-[11px] text-slate-300 mb-0.5">Senha</label>
+            <input id="cred-password" type="password" autocomplete="new-password" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500">
+          </div>
+          <label class="flex items-center gap-2 text-[11px] text-slate-300"><input id="cred-remember" type="checkbox"> Lembrar nesta aba (apagado ao fechar a aba)</label>
+          <details class="text-[11px] text-slate-400">
+            <summary class="cursor-pointer">Conta de serviço (client_credentials)</summary>
+            <div class="space-y-2 mt-2">
+              <div><label for="cred-client-id" class="block mb-0.5">client_id</label><input id="cred-client-id" type="text" autocomplete="off" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"></div>
+              <div><label for="cred-client-secret" class="block mb-0.5">client_secret</label><input id="cred-client-secret" type="password" autocomplete="new-password" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"></div>
+            </div>
+          </details>
+          <div class="flex gap-2">
+            <button type="submit" id="btn-cred-login" class="flex-1 text-xs px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium">Entrar</button>
+            <button type="button" id="btn-cred-clear" class="text-xs px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10">Limpar dados</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Primeiro acesso: troca de senha -->
+      <div id="first-access-panel" class="hidden p-3.5 rounded-xl bg-amber-950/20 border border-amber-500/40" role="region" aria-labelledby="first-access-title">
+        <h2 id="first-access-title" class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-1">Primeiro acesso: troque a senha</h2>
+        <p class="text-[11px] text-slate-300 mb-2">A senha é temporária. Informe a senha atual e escolha a nova. Nenhuma das duas é guardada.</p>
+        <form id="first-access-form" class="space-y-2" autocomplete="off">
+          <div><label for="fa-current" class="block text-[11px] text-slate-300 mb-0.5">Senha atual (temporária)</label><input id="fa-current" type="password" autocomplete="off" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"></div>
+          <div><label for="fa-new" class="block text-[11px] text-slate-300 mb-0.5">Senha nova</label><input id="fa-new" type="password" autocomplete="new-password" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200"></div>
+          <ul id="fa-rules" class="text-[11px] text-slate-400 space-y-0.5" aria-live="polite"></ul>
+          <div id="fa-error" class="hidden text-[11px] text-red-400" role="alert"></div>
+          <button type="submit" class="w-full text-xs px-2 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium">Trocar senha e entrar</button>
+        </form>
+      </div>
+
+      <!-- Fluxo feliz guiado -->
+      <div class="p-3.5 rounded-xl bg-slate-900/50 border border-white/10" role="region" aria-labelledby="guided-title">
+        <div class="flex items-center justify-between mb-2">
+          <h2 id="guided-title" class="text-xs font-bold uppercase tracking-wider text-slate-200">Fluxo feliz guiado</h2>
+          <button id="btn-guided-reset" class="text-[10px] font-mono text-slate-400 hover:text-slate-200">Reiniciar</button>
+        </div>
+        <ol id="guided-steps" class="space-y-1.5"></ol>
+        <div id="guided-detail" class="hidden mt-2 bg-slate-950 rounded-lg p-2 border border-white/10 text-[11px] font-mono text-slate-300 break-all max-h-40 overflow-auto" aria-live="polite"></div>
+        <div id="guided-ctx" class="hidden mt-2"></div>
+      </div>
+
+      <!-- Opções de teste -->
+      <div class="p-3.5 rounded-xl bg-slate-900/50 border border-white/10" role="region" aria-labelledby="options-title">
+        <h2 id="options-title" class="text-xs font-bold uppercase tracking-wider text-slate-200 mb-2">Opções de teste</h2>
+        <p class="text-[11px] text-slate-400 mb-1">Erros esperados (o resultado é marcado como esperado ou inesperado):</p>
+        <div class="grid grid-cols-2 gap-1.5 mb-2">
+          <button data-expected="wrongPassword" class="btn-expected text-[11px] px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Senha errada</button>
+          <button data-expected="noToken" class="btn-expected text-[11px] px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Sem token</button>
+          <button data-expected="wrongScope" class="btn-expected text-[11px] px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Escopo errado</button>
+          <button data-expected="revokedToken" class="btn-expected text-[11px] px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Token revogado</button>
+        </div>
+        <div id="expected-result" class="hidden text-[11px] font-mono mb-2" role="status" aria-live="polite"></div>
+        <p class="text-[11px] text-slate-400 mb-1">Ações do administrador (abrem no console, com os ids já preenchidos):</p>
+        <div id="admin-actions" class="grid grid-cols-1 gap-1.5 mb-2"></div>
+        <div id="scope-warning" class="hidden text-[11px] text-amber-300 mb-2" role="alert"></div>
+        <label class="flex items-center gap-2 text-[11px] text-slate-300"><input id="recovery-switch" type="checkbox"> Recuperação de senha (EP-24 e EP-25)</label>
+        <div id="recovery-panel" class="hidden mt-2 space-y-2">
+          <form id="recovery-request-form" class="space-y-1.5">
+            <label for="rec-email" class="block text-[11px] text-slate-300">E-mail</label>
+            <input id="rec-email" type="email" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200">
+            <button type="submit" class="w-full text-xs px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Pedir código</button>
+          </form>
+          <form id="recovery-confirm-form" class="space-y-1.5">
+            <label for="rec-code" class="block text-[11px] text-slate-300">Código (XXXX-XXXX ou sem hífen)</label>
+            <input id="rec-code" type="text" autocomplete="off" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200">
+            <label for="rec-new" class="block text-[11px] text-slate-300">Senha nova</label>
+            <input id="rec-new" type="password" autocomplete="new-password" class="w-full bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200">
+            <button type="submit" class="w-full text-xs px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200">Redefinir senha</button>
+          </form>
+          <div id="recovery-result" class="text-[11px] font-mono" role="status" aria-live="polite"></div>
         </div>
       </div>
 
@@ -213,6 +296,7 @@
           <select id="endpoint-select" class="w-full bg-slate-900 border border-white/15 text-slate-200 text-xs font-mono rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-indigo-500 transition cursor-pointer">
             <!-- Populated by catalog.js -->
           </select>
+          <p id="endpoint-note" class="hidden mt-1 text-[11px] text-amber-300" role="status"></p>
         </div>
 
         <!-- Request Bar: Method + Path + Execute + Copy cURL -->
@@ -254,7 +338,7 @@
         <!-- Request Tab Content -->
         <div class="mb-4">
           <div id="tab-content-body" class="req-tab-content">
-            <textarea id="request-body" rows="6" class="w-full bg-slate-950 rounded-lg p-2.5 font-mono text-xs text-slate-200 border border-white/10 focus:outline-none focus:border-indigo-500 resize-y" placeholder="{ &quot;email&quot;: &quot;admin@agrobrasil.com.br&quot; }"></textarea>
+            <textarea id="request-body" rows="6" class="w-full bg-slate-950 rounded-lg p-2.5 font-mono text-xs text-slate-200 border border-white/10 focus:outline-none focus:border-indigo-500 resize-y" placeholder="{ &quot;email&quot;: &quot;voce@empresa.com&quot; }"></textarea>
           </div>
           <div id="tab-content-headers" class="req-tab-content hidden p-2 bg-slate-950 rounded-lg border border-white/10">
             <div id="headers-container">
@@ -327,7 +411,7 @@
 
         <div id="jwt-inspector-content">
           <div class="p-6 text-center text-xs text-slate-500 border border-dashed border-white/10 rounded-lg">
-            Nenhum token JWT ativo. Faça login ou selecione uma persona para decodificar e validar a assinatura RS256.
+            Nenhum token JWT ativo. Faça login para decodificar e validar a assinatura RS256.
           </div>
         </div>
       </div>
@@ -345,7 +429,7 @@
 
         <div id="context-switcher-container">
           <div class="p-4 text-center text-xs text-slate-500 bg-slate-900/40 rounded-lg border border-dashed border-white/10">
-            Faça login com uma persona multi-tenant (ex: 👑 Admin ou 🛒 Comprador) para listar empresas.
+            Faça login com uma conta que tenha mais de uma empresa para listar os contextos.
           </div>
         </div>
       </div>
@@ -365,12 +449,12 @@
       <span>•</span>
       <span>Cache: <span class="text-amber-400 font-semibold">Redis 7.4.6 Denylist</span></span>
       <span>•</span>
-      <span>TLS: <span class="text-cyan-400 font-semibold">Caddy / ZeroSSL</span></span>
+      <span>TLS: <span class="text-cyan-400 font-semibold">varia por ambiente</span></span>
     </div>
     <div class="hidden sm:flex items-center gap-2">
       <span class="text-slate-500">Atalhos:</span>
       <span><kbd>Ctrl+Enter</kbd> Enviar</span>
-      <span><kbd>Alt+1..4</kbd> Personas</span>
+      
       <span><kbd>Ctrl+Shift+C</kbd> cURL</span>
     </div>
   </footer>
@@ -437,6 +521,6 @@
   </div>
 
   <!-- Application Main Script -->
-  <script type="module" src="js/app.js?v=20261116"></script>
+  <script type="module" src="js/app.js?v=20261209a"></script>
 </body>
 </html>

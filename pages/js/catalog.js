@@ -51,6 +51,8 @@ export const ENDPOINT_CATALOG = [
   {
     id: 'a15-openapi',
     code: 'A15',
+    unavailableEnvs: ['AWS'],
+    unavailableNote: 'Documentação indisponível pelo gateway da AWS; veja na VPS.',
     category: 'Infra / Observabilidade',
     name: 'Contrato OpenAPI 3.1 (/openapi.json)',
     method: 'GET',
@@ -75,8 +77,8 @@ export const ENDPOINT_CATALOG = [
       'Content-Type': 'application/json'
     },
     body: {
-      email: 'admin@agrobrasil.com.br',
-      password: 'SenhaForte@2026!'
+      email: '{{email}}',
+      password: '{{password}}'
     },
     summary: 'Autentica com Argon2id, retorna tempToken (view_mode: NONE) e available_contexts.'
   },
@@ -92,9 +94,9 @@ export const ENDPOINT_CATALOG = [
       'Content-Type': 'application/json'
     },
     body: {
-      email: 'admin@agrobrasil.com.br',
-      password: 'SenhaForte@2026!',
-      target_tenant_id: '01900000-0000-7000-8000-000000000010',
+      email: '{{email}}',
+      password: '{{password}}',
+      target_tenant_id: '{{tenantId}}',
       target_scope: 'TENANT_ADMIN'
     },
     summary: 'Login e ativação de contexto SINGLE numa só chamada (opt-in). Alternativa: auto_context: true para quem tem um único vínculo.'
@@ -111,7 +113,7 @@ export const ENDPOINT_CATALOG = [
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      target_tenant_id: '01900000-0000-7000-8000-000000000010',
+      target_tenant_id: '{{tenantId}}',
       target_scope: 'TENANT_ADMIN',
       view_mode: 'SINGLE'
     },
@@ -160,7 +162,7 @@ export const ENDPOINT_CATALOG = [
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      target_user_id: '01900000-0000-7000-8000-000000000102',
+      target_user_id: '{{userId}}',
       reason: 'Suporte de emergência - Ticket SUP-2026-99'
     },
     summary: 'Emite token temporário sob supervisão de suporte com claim act.'
@@ -193,8 +195,8 @@ export const ENDPOINT_CATALOG = [
     },
     body: {
       grant_type: 'client_credentials',
-      client_id: 'order-service',
-      client_secret: 'SenhaForte@2026!'
+      client_id: '{{client_id}}',
+      client_secret: '{{client_secret}}'
     },
     summary: 'Client Credentials (RFC 6749 §4.4): emite JWT RS256 para um serviço, com token_use=service e sem refresh token.'
   },
@@ -204,17 +206,17 @@ export const ENDPOINT_CATALOG = [
     category: 'Governança de Organizações',
     name: 'Cadastrar Usuário (/api/v1/tenants/{id}/users)',
     method: 'POST',
-    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/users',
+    path: '/api/v1/tenants/{{tenantId}}/users',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      email: 'novo.usuario@agrobrasil.com.br',
-      name: 'Novo Usuário AgroBrasil',
+      email: '{{testEmail}}',
+      name: 'Usuário de Teste',
       credential_mode: 'TEMPORARY_PASSWORD',
-      role_ids: ['01900000-0000-7000-8000-000000000001'],
+      role_ids: ['{{roleId}}'],
       is_owner: false,
       can_view_group: false
     },
@@ -232,9 +234,9 @@ export const ENDPOINT_CATALOG = [
       'Content-Type': 'application/json'
     },
     body: {
-      email: 'novo.usuario@agrobrasil.com.br',
-      current_password: '<senha-temporaria>',
-      new_password: '<nova-senha-forte>'
+      email: '{{email}}',
+      current_password: '{{password}}',
+      new_password: ''
     },
     summary: 'Rota anônima. Troca a senha temporária por uma definitiva (204 sem corpo) e revoga as sessões da pessoa. Senha atual errada conta no bloqueio de 5 tentativas.'
   },
@@ -244,7 +246,7 @@ export const ENDPOINT_CATALOG = [
     category: 'Governança de Organizações',
     name: 'Reemitir Senha Temporária (/api/v1/tenants/{id}/users/{user_id}/temporary-password)',
     method: 'POST',
-    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/users/01900000-0000-7000-8000-000000000401/temporary-password',
+    path: '/api/v1/tenants/{{tenantId}}/users/{{userId}}/temporary-password',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
@@ -255,6 +257,7 @@ export const ENDPOINT_CATALOG = [
   },
   {
     id: 'a21-create-economic-group',
+    requiredScope: 'PLATFORM_ADMIN',
     code: 'A21',
     category: 'Governança de Organizações',
     name: 'Criar Grupo Econômico (/api/v1/economic-groups)',
@@ -266,12 +269,13 @@ export const ENDPOINT_CATALOG = [
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      name: 'Grupo de Teste'
+      name: 'Grupo de Teste {{suffix}}'
     },
     summary: 'Só PLATFORM_ADMIN (use o token do admin da plataforma). Cria o grupo e devolve o group_id para a criação de tenants (A09). Nome repetido: 409 ERR-CTX-005. Não publica evento.'
   },
   {
     id: 'a22-create-platform-user',
+    requiredScope: 'PLATFORM_ADMIN',
     code: 'A22',
     category: 'Governança de Organizações',
     name: 'Criar Conta da Plataforma (/api/v1/platform/users)',
@@ -283,7 +287,7 @@ export const ENDPOINT_CATALOG = [
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      email: 'suporte@exemplo.test',
+      email: '{{testEmail}}',
       name: 'Suporte da Plataforma',
       platform_role: 'SUPPORT_AGENT'
     },
@@ -291,11 +295,12 @@ export const ENDPOINT_CATALOG = [
   },
   {
     id: 'a23-reissue-platform-user-password',
+    requiredScope: 'PLATFORM_ADMIN',
     code: 'A23',
     category: 'Governança de Organizações',
     name: 'Reemitir Senha da Conta da Plataforma (/api/v1/platform/users/{user_id}/temporary-password)',
     method: 'POST',
-    path: '/api/v1/platform/users/<user_id>/temporary-password',
+    path: '/api/v1/platform/users/{{userId}}/temporary-password',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
@@ -318,9 +323,9 @@ export const ENDPOINT_CATALOG = [
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      group_id: '01900000-0000-7000-8000-000000000001',
-      cnpj: '99000002000186',
-      legal_name: 'AgroBrasil Armazéns e Silos S.A.',
+      group_id: '{{groupId}}',
+      cnpj: '{{cnpj}}',
+      legal_name: 'Empresa de Teste {{suffix}}',
       branch_type: 'BRANCH',
       geo_lat: -16.686891,
       geo_lng: -49.264789,
@@ -334,7 +339,7 @@ export const ENDPOINT_CATALOG = [
     category: 'Governança de Organizações',
     name: 'Suspender Tenant (/api/v1/tenants/{id}/status)',
     method: 'PATCH',
-    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/status',
+    path: '/api/v1/tenants/{{tenantId}}/status',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
@@ -352,15 +357,15 @@ export const ENDPOINT_CATALOG = [
     category: 'Governança de Organizações',
     name: 'Vincular Membro (/api/v1/tenants/{id}/members)',
     method: 'POST',
-    path: '/api/v1/tenants/01900000-0000-7000-8000-000000000010/members',
+    path: '/api/v1/tenants/{{tenantId}}/members',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
       Authorization: 'Bearer {{token}}'
     },
     body: {
-      user_id: '01900000-0000-7000-8000-000000000103',
-      roles: ['01900000-0000-7000-8000-000000000001'],
+      user_id: '{{userId}}',
+      roles: ['{{roleId}}'],
       is_owner: false,
       can_view_group: true
     },
@@ -374,7 +379,7 @@ export const ENDPOINT_CATALOG = [
     category: 'Governança de Usuários',
     name: 'Suspender Usuário (/api/v1/users/{id}/status)',
     method: 'PATCH',
-    path: '/api/v1/users/01900000-0000-7000-8000-000000000103/status',
+    path: '/api/v1/users/{{userId}}/status',
     authRequired: true,
     headers: {
       'Content-Type': 'application/json',
@@ -385,6 +390,33 @@ export const ENDPOINT_CATALOG = [
       reason: 'Revogação preventiva de acessos por desligamento funcional.'
     },
     summary: 'Suspende conta e coloca user_id na denylist Redis, desconectando em tempo real.'
+  },
+
+  {
+    id: 'a24-password-reset-request',
+    code: 'A24',
+    category: 'Primeiro acesso e recuperação',
+    recovery: true,
+    name: 'Recuperação: pedir código (/api/v1/auth/password-reset/request)',
+    method: 'POST',
+    path: '/api/v1/auth/password-reset/request',
+    authRequired: false,
+    headers: { 'Content-Type': 'application/json' },
+    body: { email: '{{email}}' },
+    summary: 'Interruptor de recuperação. 202 com a mesma resposta para qualquer e-mail.'
+  },
+  {
+    id: 'a25-password-reset-confirm',
+    code: 'A25',
+    category: 'Primeiro acesso e recuperação',
+    recovery: true,
+    name: 'Recuperação: redefinir com código (/api/v1/auth/password-reset/confirm)',
+    method: 'POST',
+    path: '/api/v1/auth/password-reset/confirm',
+    authRequired: false,
+    headers: { 'Content-Type': 'application/json' },
+    body: { email: '{{email}}', code: '', new_password: '' },
+    summary: 'Interruptor de recuperação. 204 sem corpo. Código em XXXX-XXXX ou sem hífen.'
   },
 
   // --- MICROSSERVIÇO SIMULADO ---
@@ -403,6 +435,8 @@ export const ENDPOINT_CATALOG = [
     summary: 'Valida como microsserviços de domínio recebem o token e aplicam escopo SUPPLIER.'
   }
 ];
+
+export const ADMIN_ACTION_IDS = ['a21-create-economic-group', 'a22-create-platform-user', 'a23-reissue-platform-user-password', 'a09-create-tenant', 'a18-create-user', 'a11-add-member', 'a20-reissue-temporary-password', 'a10-tenant-status', 'a12-user-status'];
 
 export function getEndpointById(id) {
   return ENDPOINT_CATALOG.find((e) => e.id === id);
