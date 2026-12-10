@@ -474,7 +474,7 @@ Detalhadas em `tasks.md` (C-005), a partir do TDD (C-004). Resumo: migração `A
 
 ## 6B. NEW-09 — Observabilidade no padrão da infraestrutura (`/metrics`, X-Ray, `traceparent`, logs JSON)
 
-> **Estado: requisitos propostos (2026-12-06); decisões técnicas no ADR-14 (§6B.5); construção pendente.** Origem: a infraestrutura pediu que o Identity siga o `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit de infraestrutura do ecossistema. Este texto usa o que o pedido repassou do guia; o que só o guia define está marcado `[PRECISA CLAREZA]`. Desvio registrado: o `traceparent` nos eventos Kafka contraria a frase "Nenhum outro header" de `40` §6 (D-30, `90` §3, decisão da pessoa de 2026-12-06).
+> **Estado: requisitos propostos (2026-12-06); decisões técnicas no ADR-14 (§6B.5); implementada e publicada (C-026, C-030 e C-033).** Origem: a infraestrutura pediu que o Identity siga o `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit de infraestrutura do ecossistema. Este texto usa o que o pedido repassou do guia; o que só o guia define está marcado `[PRECISA CLAREZA]`. Desvio registrado: o `traceparent` nos eventos Kafka contraria a frase "Nenhum outro header" de `40` §6 (D-30, `90` §3, decisão da pessoa de 2026-12-06).
 
 **Problema.** A observabilidade atual (NEW-07) só exporta por OTLP quando `OTEL_EXPORTER_OTLP_ENDPOINT` existe; não há rota que o Prometheus da infraestrutura possa raspar, os IDs de trace não seguem o formato do X-Ray da AWS, os eventos Kafka não carregam o contexto de trace e os logs saem em texto. Sem isso o serviço fica fora dos painéis e dos traces ponta a ponta do ecossistema. Efeito esperado `[PREMISSA]`, sem medição: o serviço aparece nos painéis do Prometheus e os traces cruzam o Kafka.
 
@@ -734,6 +734,64 @@ O procedimento completo em duas rodadas e as variáveis das contas de serviço e
 
 ---
 
+## 6E. NEW-11 — O Identity grava `public.empresa` e `public.empresa_perfil` por sincronização em segundo plano
+
+> **Estado: REVOGADA (2026-12-07, D-37; ADR-16 substituído pelo ADR-17).** O Identity não escreve no schema de outros serviços. A feature 003 foi parada sem publicação, e o texto abaixo fica como histórico. O substituto está na §6F (NEW-12).
+>
+> Estado anterior: decidido (2026-12-07, D-36 e ADR-16). Requisitos: PRD `.aracne/spec/003-empresa-public-sync/prd.md` (C-051). Decisão técnica: `.aracne/spec/003-empresa-public-sync/adr-016.md`. Origem: issue #40 do Identity; BDSD#25.
+
+**O que muda.** Um trabalhador em segundo plano do M-04 compara, a cada `EMPRESA_SYNC_INTERVAL_SECONDS` (padrão 30), o estado de `usuarios.tenant` e `tenant_scope` com `public.empresa` e `public.empresa_perfil` e faz upsert só do que difere, numa transação própria. Nada muda no EP-06, no EP-08, nos eventos nem nas tabelas do Identity.
+
+| Item | Regra (ADR-16) |
+|---|---|
+| Interruptor | `EMPRESA_SYNC_ENABLED`, desligado por padrão; valor inválido falha a subida. Ligado só na AWS "integracao" |
+| Trava | `pg_try_advisory_xact_lock` por ciclo; sem a trava, o ciclo é pulado |
+| Role | `identity_app`; leitura de `tenant_scope` com `app.auth_flow` local à transação; sem privilégio novo nos dados do Identity |
+| Mapeamento | `id` = id do tenant; `cnpj`; `razao_social` = primeiros 150 caracteres; `ACTIVE`/`SUSPENDED` → `ATIVA`/`SUSPENSA`; `BUYER`/`SUPPLIER`/`CARRIER` → `COMPRADOR`/`FORNECEDOR`/`TRANSPORTADORA` (por `public.perfil.nome`); `TENANT_ADMIN` fora; `ativo` = `is_active` |
+| Empresa nova | `email = <tenant_id>@identity.invalid`, `senha_hash = !IDENTITY_MANAGED!`; numa empresa existente, esses dois nunca são alterados |
+| Falhas | Erro numa linha → `SAVEPOINT` desfeito, aviso com id do tenant e SQLSTATE (sem CNPJ nem razão social), as demais seguem e a linha volta no próximo ciclo. Destino ausente ou sem permissão → um aviso por ciclo e o serviço segue |
+| Métricas e log | `identity.empresa_sync.rows{result}` e `identity.empresa_sync.cycles{outcome}`; um log por ciclo com as quantidades |
+| Fora | `DELETE`, cidade, UF e endereço, evento novo, migração no Identity |
+
+**Permissões (DBAs, issue #40):** `USAGE ON SCHEMA public`; `SELECT, INSERT, UPDATE ON public.empresa, public.empresa_perfil`; e `SELECT ON public.perfil` (falta pedir). Todas para a `identity_app`, sem `DELETE` nem `BYPASSRLS`.
+
+**Exceções declaradas.** ADR-10: o Identity escreve fora do schema `usuarios` só nessas duas tabelas. BDSD#15: o pedido de o serviço não acessar o `public` fica revisto só para esses privilégios.
+
+**Rastreabilidade.** D-36 (`Etapa2/spec-v2/90-registo.md` §3); ADR-16; PRD `003-empresa-public-sync`.
+
+---
+
+## 6F. NEW-12 — Evento de estado completo da empresa (EV-06 `empresa_atualizada`, modelo próximo de CDC)
+
+> **Estado: decidido (2026-12-08, D-37 e ADR-17).** Requisitos: PRD `.aracne/spec/004-empresa-evento-cdc/prd.md` (C-058). Decisão técnica: `.aracne/spec/004-empresa-evento-cdc/adr-017.md`. Substitui a NEW-11 (§6E, revogada). Decisão publicada na BDSD#27. As decisões D-1 a D-7 do PRD foram **confirmadas pela pessoa em 2026-12-07**, inclusive a D-4 (o EV-06 só sai quando o status muda), assim como o `tasks.md` da 004.
+
+**O que o texto congelado diz.** `40` §3 lista os eventos EV-01 a EV-05, e `30` fixa os 5 valores de `ck_outbox_message_topic`. Essas frases **não são editadas**; o acréscimo vive aqui.
+
+**Contrato do EV-06** (aditivo; EV-01 a EV-05 inalterados):
+
+| Item | Regra |
+|---|---|
+| Tópico e chave | `empresa_atualizada`, chave `tenant_id`; tópico compactado (`cleanup.policy=compact`) criado pela infra |
+| Versão do contrato | `schema_version = 1` |
+| Payload | `event_id`, `tenant_id`, `group_id`, `cnpj`, `legal_name` (completo), `branch_type`, `geo_lat`, `geo_lng`, `status` (`ACTIVE`/`SUSPENDED`), `scopes` (lista completa, com `TENANT_ADMIN` e inativos: `{scope, is_active, isActive}`), `updated_at` (versão do estado = `tenant.updated_at`), `occurred_at`, nas grafias snake_case e camelCase |
+| Cabeçalhos | Os de `40` §6, com `context_jws` (como o EV-01), mais o `traceparent` quando houver trace (D-30); nenhum novo |
+| Quando sai | EP-06 (criação); EP-08 na suspensão e na **reativação**, só quando o status muda de fato; toda mudança futura de dados ou escopos, que avança `updated_at` |
+| Interface | IF-07.7 `EnqueueTenantState` (M-14; não confundir com a IF-07.6, que é o EV-05 da NEW-08); IF-10.x `GetTenantStateAsync` (M-04). O comentário do código ainda diz "IF-07.6 do ADR-17", e o fecho (T-010) ajusta |
+| Interruptor | `EMPRESA_EVENT_ENABLED`, desligado por padrão; valor inválido falha a subida |
+| Carga inicial | `EMPRESA_EVENT_INITIAL_LOAD=true`: um EV-06 por tenant existente, em lotes de até 100 com trava consultiva por lote. Idempotente pela versão já presente na outbox, comparada como data; erro num tenant não para os demais |
+| Banco | Migração aditiva `AddEmpresaAtualizadaTopic` (6 valores em `ck_outbox_message_topic`) e `Docs/DDL-AWS-AddEmpresaAtualizadaTopic.sql`, idempotente, para os DBAs, aplicado **antes** da imagem nova |
+| Métricas | `identity.outbox.published` e `identity.outbox.failures` com `topic = empresa_atualizada`; um log por carga inicial |
+
+**Para os consumidores.** Upsert por `tenant_id`. Descartar `updated_at` menor que o já guardado e repetições por `event_id`. Empate: `updated_at` igual pode ser ignorado, porque o Identity não repete o evento sem mudança. A versão é a gravada no banco, em microssegundos. A entrega é pelo menos uma vez, sem ordem garantida. Um consumidor novo lê o tópico desde o início. O mapeamento sugerido para o modelo do professor está no ADR-17 §2.
+
+**Ordem de operação** (equipe, depois da confirmação final da pessoa, só na AWS "integracao"): DDL dos DBAs → imagem nova → tópico compactado → `EMPRESA_EVENT_ENABLED=true` → carga inicial.
+
+**Nenhuma escrita fora do schema `usuarios`.** O `REVOKE` do `GRANT` da migration 015 da BDSD foi pedido na BDSD#27.
+
+**Rastreabilidade.** D-37 (`Etapa2/spec-v2/90-registo.md` §3); ADR-17; PRD `004-empresa-evento-cdc`.
+
+---
+
 ## 6G. NEW-13 — Recuperação de senha esquecida por e-mail (Resend)
 
 > **Estado: construída na branch `feat/ma/esqueci-senha-email` (2026-12-08); operação (T-014) pendente da confirmação explícita da pessoa.** Desenho: D-38 e ADR-18 v1.1. Confirmadas pela pessoa em 2026-12-08: D-1 (código, não link), D-2 (remetente `nao-responda@matheus-alves.dev`, por configuração), D-3, D-5, D-6, D-8, D-9, Q-2 (aviso de senha alterada ativo) e **D-4 (textos dos e-mails aprovados sem mudanças; `Docs/Textos-Email-Esqueci-Senha.md`)**. O teto global de 200/h é decisão técnica, configurável. Risco sem verificação em duas etapas **aceito pela pessoa em 2026-12-08**; a verificação em duas etapas fica para depois. Requisitos: PRD `.aracne/spec/005-esqueci-senha-email/prd.md` (C-064). Decisão técnica: `.aracne/spec/005-esqueci-senha-email/adr-018.md`. Operação: `Docs/Esqueci-Senha-Operacao.md`.
@@ -794,6 +852,7 @@ O procedimento completo em duas rodadas e as variáveis das contas de serviço e
 | EP-19 | `POST /api/v1/economic-groups` (só `PLATFORM_ADMIN`; sem evento; D-33) | M-04 | NEW-10 |
 | EP-20 | `POST /api/v1/platform/users` (só `PLATFORM_ADMIN`; senha temporária; sem evento; D-33) | M-01 | NEW-10 |
 | EP-21 | `POST /api/v1/platform/users/{user_id}/temporary-password` (reemissão para contas da plataforma; D-33) | M-01 | NEW-10 |
+| EV-06 | evento `empresa_atualizada` (estado completo da empresa, tópico compactado; D-37) | M-14 (publicado por M-04 e M-12) | NEW-12 |
 | EP-24 | `POST /api/v1/auth/password-reset/request` (anônima; D-38) | M-01 | NEW-13 |
 | EP-25 | `POST /api/v1/auth/password-reset/confirm` (anônima; D-38) | M-01 | NEW-13 |
 
@@ -831,4 +890,6 @@ A contagem canónica de testes é atualizada no Guia a cada UT (linha de base: 4
 | NEW-08 | `feat/ma/cadastro-usuario` | Concluída na branch; PR aberto (pendente de merge) | #29 | 43 (`M05CadastroUsuarioTests` 29, `M01TrocaSenhaTests` 14; cobrem CA-NEW08.1 a .21) → total 520 (309 + 211); o TDD previa cerca de 36 |
 | NEW-09 | `feat/ma/observabilidade-infra` | Requisitos propostos (D-30 registrada); desenho pendente | — | 17 previstos (CA-NEW09.1 a .17) |
 | NEW-10 | `feat/ma/bootstrap-admin` | Construída na branch (T-001 a T-013, T-015, T-017 e o workflow manual da C-048); sem PR aberto; operação na AWS (T-014, T-016, T-018) pendente da confirmação final da pessoa | — | 59 novos (`M01PlatformAdminBootstrapTests`, `M04GrupoEconomicoTests`, `M01ContasPlataformaTests`, `M16ContasServicoBootstrapTests`, `CargaContasTesteTests`, `M15DocsTests` e outros) → total 663 (452 + 211); a linha de base da T-001 era 604 (393 + 211) |
+| NEW-11 | `feat/ma/empresa-public-sync` (só local) | **Revogada** (D-37); parada sem publicação | — | — |
+| NEW-12 | — | Requisitos (C-058) e decisão (D-37, ADR-17) registrados; tarefas a gerar | — | A definir no `tasks.md` |
 | NEW-13 | `feat/ma/esqueci-senha-email` (trilhas `-a` e `-b`, mais `feat/ma/esqueci-senha-docs` e `feat/ma/esqueci-senha-metricas`, todas juntas no tronco) | Construída na branch (T-001 a T-013; sem migração); sem PR aberto; operação (T-014) pendente da confirmação explícita da pessoa | — | 108 novos (`PasswordResetPedidoTests` 23, `PasswordResetResendTests` 23, `PasswordResetConfirmaTests` 21, `PasswordResetLimitesTests` 10, `PasswordResetCodigoTests` 7 + 1 unitário, `PasswordResetAvisoTests` 5, `PasswordResetMetricasTests` 5, `PasswordResetModelosTests` 4, `PasswordResetSettingsTests` 4, `PasswordResetConfigTests` 3, `PasswordResetResendRegistroTests` 2) → total 771 (560 + 211); a linha de base da T-001 era 663 (452 + 211) |

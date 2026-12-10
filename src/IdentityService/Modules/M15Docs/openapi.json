@@ -28,9 +28,9 @@
             "application/json": {
               "schema": { "$ref": "#/components/schemas/LoginRequest" },
               "examples": {
-                "padrao": { "summary": "Login padrão (token pré-contexto)", "value": { "email": "admin@agrobrasil.com.br", "password": "SenhaForte@2026!" } },
-                "alvo": { "summary": "Login já contextualizado", "value": { "email": "admin@agrobrasil.com.br", "password": "SenhaForte@2026!", "target_tenant_id": "01900000-0000-7000-8000-000000000010", "target_scope": "TENANT_ADMIN" } },
-                "auto": { "summary": "Auto-contexto (um único vínculo)", "value": { "email": "transportador@agrobrasil.com.br", "password": "SenhaForte@2026!", "auto_context": true } }
+                "padrao": { "summary": "Login padrão (token pré-contexto)", "value": { "email": "admin@agrobrasil.com.br", "password": "<senha-recebida-do-admin>" } },
+                "alvo": { "summary": "Login já contextualizado", "value": { "email": "admin@agrobrasil.com.br", "password": "<senha-recebida-do-admin>", "target_tenant_id": "01900000-0000-7000-8000-000000000010", "target_scope": "TENANT_ADMIN" } },
+                "auto": { "summary": "Auto-contexto (um único vínculo)", "value": { "email": "transportador@agrobrasil.com.br", "password": "<senha-recebida-do-admin>", "auto_context": true } }
               }
             }
           }

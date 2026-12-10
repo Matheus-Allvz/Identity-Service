@@ -204,7 +204,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-004;
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação final da pessoa registrada no `STATE.md` antes do passo 1; cada passo registrado no `STATE.md` sem valores; nenhum valor sensível escrito em lugar versionado nem em mensagem.
-- Status: todo
+- Status: done
 - Restrições: **nenhum SQL direto em produção.** O ambiente "integracao" é o único que recebe as variáveis (D-6). Se o deploy da AWS seguir falhando por credencial, ou se a injeção depender da infraestrutura, registrar como pendente e avisar o Maestro, sem contornar.
 
 ### T-015 — Contas de serviço criadas na subida, a partir de variáveis numeradas (M-16; D-35)
@@ -237,7 +237,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-004;
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação final da pessoa registrada no `STATE.md` antes do pedido; nenhum IP, host interno nem segredo no texto (G3).
-- Status: todo
+- Status: done
 
 ### T-017 — Documentação do procedimento em duas rodadas e das variáveis das contas de serviço
 - What: documentar a operação completa em duas rodadas (rodada 1: admin e carga pela API; rodada 2: contas de serviço na subida), as variáveis `SERVICE_ACCOUNT_BOOTSTRAP_<n>_*`, a remoção das variáveis e o pedido de `REVOKE` depois do uso.
@@ -261,7 +261,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-004;
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação final da pessoa registrada no `STATE.md`; cada passo registrado sem valores; nenhum segredo, hash real ou dado pessoal em arquivo versionado, issue ou mensagem (G3).
-- Status: todo
+- Status: done
 - Restrições: **nenhum SQL direto em produção:** as contas nascem pela rotina da T-015, e o `REVOKE` é pedido aos DBAs, nunca aplicado pela equipe. Se a rotina registrar "sem permissão", "role ignora a RLS" ou "já existe, possivelmente noutro tenant", parar e avisar o Maestro, sem confirmar o passo (3): as contas não foram criadas como esperado.
 
 ---

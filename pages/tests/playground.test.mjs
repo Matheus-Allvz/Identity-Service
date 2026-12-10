@@ -157,12 +157,12 @@ test('AC-001.5: trocar ambiente é possível e volta ao AWS', () => {
   setCurrentEnv('AWS'); assert.equal(getCurrentEnv().id, 'AWS');
 });
 
-test('ambientes: AWS é o padrão e nenhum se chama PRD', () => {
+test('ambientes: AWS é o padrão, rótulos da Q-5, e só a AWS leva PRD', () => {
   assert.equal(getCurrentEnv().id, 'AWS');
-  assert.equal(ENVIRONMENTS.AWS.name, 'AWS (integração)');
-  assert.equal(ENVIRONMENTS.VPS.name, 'VPS (dados reais)');
+  assert.equal(ENVIRONMENTS.AWS.name, 'PRD (AWS, integração)');
+  assert.equal(ENVIRONMENTS.VPS.name, 'VPS (legado)');
   assert.ok(!('PRD' in ENVIRONMENTS));
-  assert.ok(!Object.values(ENVIRONMENTS).some((e) => /PRD|Produ/i.test(e.id + e.name + e.badge)));
+  assert.ok(!Object.values(ENVIRONMENTS).some((e) => e.id !== 'AWS' && /PRD|Produ/i.test(e.id + e.name + e.badge)));
 });
 
 test('catálogo: sem códigos duplicados e A18 a A25 coerentes com a main', () => {

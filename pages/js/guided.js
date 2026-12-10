@@ -2,9 +2,9 @@
  * Fluxo feliz guiado (REQ-004, REQ-005): JWKS, login, primeiro acesso, contexto,
  * me, troca de contexto, refresh e logout. A tela fica em index.html (#guided-*).
  */
-import { executeRequest, fetchJwks, generateCurl, getCurrentEnv } from './api.js?v=20261209a';
-import { getCredentials } from './credentials.js?v=20261209a';
-import { isFirstAccessRequired, describeLoginFailure, applyRefresh } from './flow.js?v=20261209a';
+import { executeRequest, fetchJwks, generateCurl, getCurrentEnv } from './api.js?v=20261209b';
+import { getCredentials } from './credentials.js?v=20261209b';
+import { isFirstAccessRequired, describeLoginFailure, applyRefresh } from './flow.js?v=20261209b';
 
 export const GUIDED_STEPS = [
   { id: 'jwks', label: '1. Buscar o JWKS' },
