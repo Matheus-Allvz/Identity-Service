@@ -12,35 +12,35 @@ import {
   fetchJwks,
   generateCurl,
   generateCorrelationId
-} from './api.js?v=20261209a';
+} from './api.js?v=20261209b';
 
 import {
   parseJwt,
   verifyTokenSignature,
   jwkToPemPreview
-} from './crypto.js?v=20261209a';
+} from './crypto.js?v=20261209b';
 
-import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js?v=20261209a';
+import { ENDPOINT_CATALOG, getEndpointById, ADMIN_ACTION_IDS } from './catalog.js?v=20261209b';
 import {
   getCredentials, setCredentials, persistCredentials, loadCredentials, clearCredentials,
   fillCredentialPlaceholders, wrongPassword
-} from './credentials.js?v=20261209a';
-import { runDiagnosis, describeDiagnosis } from './diagnostics.js?v=20261209a';
-import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261209a';
+} from './credentials.js?v=20261209b';
+import { runDiagnosis, describeDiagnosis } from './diagnostics.js?v=20261209b';
+import { PASSWORD_RECOVERY_DEFAULT } from './config.js?v=20261209b';
 import {
   isFirstAccessRequired, describeLoginFailure, buildChangePasswordRequest, checkPasswordPolicy,
   classifyExpected, EXPECTED_ERRORS, collectIds, stripTemporaryPassword, missingScope,
   generateCnpj, generateTestEmail, normalizeResetCode, isValidResetCode, describeRecoveryResponse, visibleCatalog,
   resolvePlaceholders, describeMissing, isUnavailableIn, authHeaderFor
-} from './flow.js?v=20261209a';
-import { createGuided } from './guided.js?v=20261209a';
-import { TestSuiteRunner } from './runner.js?v=20261209a';
+} from './flow.js?v=20261209b';
+import { createGuided } from './guided.js?v=20261209b';
+import { TestSuiteRunner } from './runner.js?v=20261209b';
 import {
   runChaosRevokedToken,
   runChaosRefreshTokenReuse,
   runChaosTamperedSignature,
   runChaosBruteForce
-} from './chaos.js?v=20261209a';
+} from './chaos.js?v=20261209b';
 
 // --- APPLICATION STATE ---
 const state = {

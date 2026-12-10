@@ -4,9 +4,9 @@
  * and multi-tenant security verification directly from the browser.
  */
 
-import { executeRequest, fetchJwks } from './api.js?v=20261209a';
-import { getCredentials, wrongPassword } from './credentials.js?v=20261209a';
-import { verifyTokenSignature, parseJwt } from './crypto.js?v=20261209a';
+import { executeRequest, fetchJwks } from './api.js?v=20261209b';
+import { getCredentials, wrongPassword } from './credentials.js?v=20261209b';
+import { verifyTokenSignature, parseJwt } from './crypto.js?v=20261209b';
 
 export const TEST_STEPS = [
   {

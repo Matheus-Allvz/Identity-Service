@@ -4,15 +4,15 @@
  * RFC 9457 parsing, and cURL generation.
  */
 
-import { resolveAwsBase, isAwsProxied } from './config.js?v=20261209a';
-import { maskHeaderValue, maskSecrets } from './credentials.js?v=20261209a';
+import { resolveAwsBase, isAwsProxied } from './config.js?v=20261209b';
+import { maskHeaderValue, maskSecrets } from './credentials.js?v=20261209b';
 
 export const ENVIRONMENTS = {
   AWS: {
     id: 'AWS',
-    name: 'AWS (integração)',
+    name: 'PRD (AWS, integração)',
     baseUrl: resolveAwsBase(),
-    badge: 'AWS integração',
+    badge: 'PRD AWS integração',
     badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
     description: isAwsProxied()
       ? 'Ambiente de integração na AWS, acessado pelo repasse da VPS (/aws-api): sem CORS e sem aviso de certificado. Os limites por IP são compartilhados.'
@@ -21,11 +21,11 @@ export const ENVIRONMENTS = {
   },
   VPS: {
     id: 'VPS',
-    name: 'VPS (dados reais)',
+    name: 'VPS (legado)',
     baseUrl: 'https://identity.matheus-alves.dev',
-    badge: 'VPS dados reais',
+    badge: 'VPS legado',
     badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
-    description: 'VPS privada com dados reais (Caddy TLS 1.3). Ações de escrita alteram dados reais.',
+    description: 'VPS legada, com dados reais (Caddy TLS 1.3). Ações de escrita alteram dados reais.',
     realData: true
   },
   STG: {
