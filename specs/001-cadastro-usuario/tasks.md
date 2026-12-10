@@ -55,7 +55,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_15_Migracao_AplicaEmBaseExistenteEConcedePermissao`; [e2e] `CA_NEW08_15b_ScriptDba_EhIdempotente`
 - Repo: identity-service
 - Gate: Gate padrão; revisão do diff para G3 (sem nome de organização privada nem infraestrutura privada).
-- Status: todo
+- Status: done
 - Restrições: colunas `must_change_password BOOLEAN NOT NULL DEFAULT false` e `temporary_password_expires_at TIMESTAMPTZ NULL`; CHECK `ck_user_account_temporary_password`: `must_change_password = (temporary_password_expires_at IS NOT NULL)`; snake_case no banco. `GROUP_MANAGER` (id `01900000-0000-7000-8000-000000000004`) em ordem alfabética: `{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}`; `UPDATE` idempotente (`WHERE NOT ('usuario:criar' = ANY(permissions))`). `event_type` aceita 16 valores: `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `CONTEXT_SWITCHED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `IMPERSONATION_STARTED`, `TENANT_CREATED`, `MEMBER_ADDED`, `TENANT_STATUS_CHANGED`, `USER_STATUS_CHANGED`, `SERVICE_TOKEN_ISSUED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`. `topic` aceita 5: os 4 atuais mais `usuario_cadastrado`. Script sem qualificar nomes (roda no `search_path` do `DB_SCHEMA`), com `DROP CONSTRAINT IF EXISTS`, `ADD COLUMN IF NOT EXISTS` e `INSERT ... ON CONFLICT DO NOTHING` no `__EFMigrationsHistory`. `seed-demo.sql` não muda. Nenhum `GRANT` novo.
 
 ### T-003 — Refatorações sem mudar comportamento (EP-07 e login)
@@ -68,7 +68,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] suíte existente `M05MembrosTests` e `M01LoginTests`
 - Repo: identity-service
 - Gate: Gate padrão, com os dois arquivos de teste intactos e verdes.
-- Status: todo
+- Status: done
 - Restrições: contrato do EP-07 inalterado (4 chaves exatas, erros e ordem atuais). Rotina de falha: na 5.ª falha, `LOCKED` por 900 s, `denylist:user`, revogação das famílias, EV-03 e `USER_LOCKED`. `LOGIN_FAILED` continua com `metadata = {}` (ENT-09 congelada).
 
 ### T-004 — Gerador de senha temporária, TTL e IF-02.2 / IF-02.3 (M-01)
@@ -81,7 +81,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [unit] `NEW08_GeradorSenhaTemporaria_CumprePoliticaEVaria`; [e2e] `NEW08_TtlSenhaTemporaria_PadraoOverrideEValorInvalido`
 - Repo: identity-service
 - Gate: Gate padrão; ADR-10.
-- Status: todo
+- Status: done
 - Restrições: gerador: 20 caracteres de alfabeto sem ambíguos, ao menos 1 maiúscula, 1 minúscula, 1 dígito e 1 especial de um conjunto seguro (sem aspas, barra invertida nem espaço), posições embaralhadas, ~120 bits; `credential_mode` desconhecido → `ArgumentException`. TTL: inteiro de 1 a 168; ausente → 72; presente e inválido → falha ao subir. IF-02.2 recebe e-mail normalizado, nome aparado e `credential_mode`; adiciona ao contexto **sem gravar nem commitar**: `id` UUIDv7, `status = ACTIVE`, `platform_role = NONE`, `failed_login_attempts = 0`, `must_change_password = true`, `temporary_password_expires_at = agora + TTL`, hash Argon2id; devolve `user_id`, senha em claro (só em memória) e validade; unicidade pelo índice (corrida → `23505` → 409 global). IF-02.3: atualização condicional (compare-and-set) só se `must_change_password = true` e `status ≠ SUSPENDED`; grava novo hash, nova validade (agora + TTL), `failed_login_attempts = 0`, `status = ACTIVE` e `locked_until = NULL` se estava `LOCKED`, `updated_at`; saída `Ok`, `NotPending`, `Suspended` ou `NotFound`; fora do `Ok` nada muda. A senha nunca vai para log, auditoria, evento nem span.
 
 ### T-005 — `ERR-AUTH-011` e ajuste do login (EP-01)
@@ -94,7 +94,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_10_Login_SenhaTemporariaValida403Err011_Vencida401`; [e2e] `CA_NEW08_10b_Login_ContaLockedOuSuspensaComTrocaPendente_ErroDoEstado`; [e2e] `NEW08_Login_ContaSemTrocaPendente_ComportamentoInalterado`; [e2e] `NEW08_LoginFailed_MetadataContinuaVazio`
 - Repo: identity-service
 - Gate: Gate padrão, com `M01LoginTests` inalterado e verde.
-- Status: todo
+- Status: done
 - Restrições: `ERR-AUTH-011` → 403, título "Troca de palavra-passe obrigatória", RFC 9457 com `code` e `correlation_id`. Vencida: `LOGIN_FAILED` com `metadata = {}`, 401 `ERR-AUTH-001`, contador **não** incrementado. Válida: contador zerado, `LOGIN_FAILED` com `metadata = {}`, 403 `ERR-AUTH-011`, auto-contexto (QW-01) nem avaliado. `LOCKED` dentro do prazo → 401; `SUSPENDED` com senha certa → 403 `ERR-AUTH-004`.
 
 ### T-006 — EP-16 `POST /api/v1/auth/change-password`
@@ -107,7 +107,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_11_Ep16_Troca204_LoginSeguinteAutentica_TemporariaDeixaDeValer`; [e2e] `CA_NEW08_12_Ep16_SenhaAtualErrada401ContaNoBloqueio_ContaSemTroca401`; [e2e] `CA_NEW08_14b_Ep16_GravaPasswordChangedSemDadosPessoais`; [e2e] `NEW08_Ep16_NovaSenhaIgualAtualOuForaDaPolitica_422`; [e2e] `NEW08_Ep16_EmailInexistente_401Indistinguivel`; [e2e] `NEW08_Ep16_IgnoraAuthorizationInvalido`; [e2e] `NEW08_Ep16_ReemissaoConcorrente_401SemTrocar`; [e2e] `NEW08_Ep16_SenhaCertaSemTrocaPendente_401NaoIncrementaContador`
 - Repo: identity-service
 - Gate: Gate padrão, com `M01LoginTests` e `M00TransversalTests` verdes.
-- Status: todo
+- Status: done
 - Restrições: pedido com exatamente `email`, `current_password`, `new_password` (strings não nulas; chave extra ou ausente → 400 `ERR-VAL-001`). Resposta `204`, `Cache-Control: no-store`, sem corpo. Ordem (TDD §4.3): rota → tamanho/tipo → JSON e chaves (400) → formato (422 `ERR-VAL-003`, inclusive `new_password` igual a `current_password`, comparado antes de consultar o banco) → busca por e-mail normalizado (inexistente: hash fictício, `LOGIN_FAILED`, 401 `ERR-AUTH-001`) → `LOCKED` no prazo (401) → senha atual errada (rotina de falha; suspensa com senha errada → 401 sem mexer no contador) → senha certa e `SUSPENDED` → 403 `ERR-AUTH-004` → sem troca pendente (401, sem incrementar) → senha temporária vencida (401) → transação com atualização condicional pelo `id` e pelo **mesmo `password_hash` lido** (0 linhas → 401 `ERR-AUTH-001`). A atualização grava novo hash, `must_change_password = false`, `temporary_password_expires_at = NULL`, `failed_login_attempts = 0`, `updated_at`; depois IF-01.4 (todas as famílias), `PASSWORD_CHANGED` e commit. Sem `denylist:user`. `LOGIN_FAILED` com `metadata = {}`. Nova senha cumpre a política (12 a 128, 4 classes).
 
 ### T-007 — IF-07.6 / EV-05 e EP-15 `POST /api/v1/tenants/{tenant_id}/users`: cadastro e autorização
@@ -120,7 +120,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_1_TenantAdminComPermissao_Cadastra201ComSenhaTemporaria`; [e2e] `CA_NEW08_2_UsuarioCriado_EhMembroComPapeisPedidos`; [e2e] `CA_NEW08_3_PapelInexistente_404ENenhumUsuarioCriado`; [e2e] `CA_NEW08_3b_EscopoInativo_422ENenhumUsuarioCriado`; [e2e] `CA_NEW08_4_PlatformAdmin_CadastraEmQualquerTenant_E404TenantInexistente`; [e2e] `CA_NEW08_5_SemPermissaoOutroTenantBuyerOuAct_403`; [e2e] `CA_NEW08_6_SemToken_401`
 - Repo: identity-service
 - Gate: Gate padrão, com `M05MembrosTests` e `M14EventosTests` verdes e sem mudança nesses arquivos.
-- Status: todo
+- Status: done
 - Restrições: `201` com `Location: /api/v1/tenants/{tenant_id}/members/{member_id}`, `Cache-Control: no-store`, `Pragma: no-cache`; corpo: `user_id`, `email`, `name`, `status = "ACTIVE"`, `platform_role = "NONE"`, `must_change_password = true`, `temporary_password`, `temporary_password_expires_at`, `member_id`, `tenant_id`, `is_owner`, `can_view_group`, `roles` (nomes em ordem ordinal), `created_at`. C15: `PLATFORM_ADMIN` **ou** (`active_scope = TENANT_ADMIN`, `usuario:criar` em `permissions`, `tenant_id` do path em `allowed_tenants`); token com `act` → 403 `ERR-CTX-007` (avaliado primeiro); `view_mode = NONE` sem `PLATFORM_ADMIN` → 403 `ERR-CTX-007`. Ordem (TDD §4.3): rota → corpo → JWT (401 `ERR-AUTH-002`) → denylist → JSON/chaves/UUID → `role_ids` → e-mail (422) → autorização (+ `AuthorizeTenantWrite` antes da primeira consulta) → tenant e papéis (404 `ERR-CTX-008`) → e-mail único (409) → escopos (422 `ERR-CTX-006`) → transação: IF-02.2, `tenant_member`, `member_role`, `USER_CREATED`, `MEMBER_ADDED`, IF-07.6, commit; qualquer falha desfaz tudo. EV-05: `event_id`, `user_id`, `tenant_id`, `group_id`, `created_by_user_id`, `created_at` (ISO 8601 UTC), cada um em snake_case e camelCase, chave da mensagem `user_id`, headers comuns (`40` §6) e `context_jws` do chamador; **sem e-mail, nome, senha nem papéis**.
 
 ### T-008 — EP-15: validação do corpo, e-mail repetido, evento e auditoria
@@ -133,7 +133,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_7_EmailRepetidoComMaiusculas_409`; [e2e] `CA_NEW08_8_EmailMalformado_422`; [e2e] `CA_NEW08_9_CamposProibidosModoConviteNomeForaDosLimites_400`; [e2e] `CA_NEW08_13_Cadastro_GravaEv05ComContextJwsSemDadosPessoais`; [e2e] `CA_NEW08_14a_Cadastro_GravaUserCreatedEMemberAddedSemDadosPessoais`
 - Repo: identity-service
 - Gate: Gate padrão.
-- Status: todo
+- Status: done
 - Restrições: `email` após `trim`: 5 a 320 caracteres, endereço válido e igual ao interpretado, normalizado para minúsculas (PRS-11); inválido → 422 `ERR-VAL-003`. `name`: 2 a 160 após `trim`, gravado aparado; fora disso → 400 `ERR-VAL-001`. `credential_mode`: só `TEMPORARY_PASSWORD`; `EMAIL_INVITE` ou outro → 400 `ERR-VAL-001`. `role_ids`: 1 a 10 UUID distintos. Sem chaves extras, duplicadas ou nulas e sem `\0`; `platform_role`, `status` e `password` → 400 `ERR-VAL-001`. E-mail já cadastrado (inclusive com maiúsculas) → 409 `ERR-CTX-005`.
 
 ### T-009 — EP-17 `POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password` com C17
@@ -146,7 +146,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_NEW08_16_Reemissao_TenantAdminEPlatformAdmin_200NovaSenha72h`; [e2e] `CA_NEW08_17_Reemissao_InvalidaSenhaAnteriorNoLoginENoEp16`; [e2e] `CA_NEW08_18_Reemissao_ContaSemTrocaPendenteOuSuspensa_403NadaMuda`; [e2e] `CA_NEW08_19_Reemissao_SemPermissaoOutroTenantAct_403_SemToken_401`; [e2e] `CA_NEW08_20_Reemissao_PessoaComVinculoEmOutroGrupo_403ParaAdmins_200PlatformAdmin`; [e2e] `CA_NEW08_21_Reemissao_ContaLockedComVinculoEmOutroGrupo_403ContinuaLocked`; [e2e] `NEW08_Reemissao_ContaLockedDoProprioGrupo_VoltaActive`; [e2e] `NEW08_Reemissao_Auditoria_TempPasswordReissuedSemSenha`
 - Repo: identity-service
 - Gate: Gate padrão.
-- Status: todo
+- Status: done
 - Restrições: pedido: objeto JSON vazio `{}`; qualquer chave → 400 `ERR-VAL-001`. Resposta `200`, `Cache-Control: no-store`: `user_id`, `must_change_password = true`, `temporary_password`, `temporary_password_expires_at`. Ordem (TDD §4.3): passos 1 a 4 do EP-15 → UUIDs do path e corpo `{}` (400) → autorização (`act` → 403; `PLATFORM_ADMIN` ou C15, senão 403 `ERR-CTX-007`) → existência do tenant e do vínculo `ACTIVE` do alvo no tenant do path (faltando: 403 `ERR-CTX-007` para `TENANT_ADMIN`, 404 `ERR-CTX-008` para `PLATFORM_ADMIN`) → **C17** só para `TENANT_ADMIN` (alvo com `platform_role = NONE` e **todos** os `tenant_member` do alvo, em qualquer estado, em tenants com o mesmo `group_id` do token; leitura sob `ExecuteWithBypassAsync`; falhou → 403 `ERR-CTX-007`) → transação com IF-02.3 (`NotPending`/`Suspended` → 403 `ERR-CTX-007`; `NotFound` → 404; `Ok` → auditoria `TEMP_PASSWORD_REISSUED` com `user_id` do alvo, ator, `tenant_id`, `group_id` do tenant, e commit). Sem evento Kafka, sem `AuthorizeTenantWrite`, sem limite de taxa.
 
 ### T-010 — Fixture de aceitação, `openapi.json` e teste de deriva
@@ -159,7 +159,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: [e2e] `CA_QW04_2` (deriva, existente e estendido)
 - Repo: identity-service
 - Gate: Gate padrão, com `IdentityService.Acceptance` e `M15DocsTests` verdes.
-- Status: todo
+- Status: done
 - Restrições: ordem do array do `GROUP_MANAGER`: `{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}`. `temporary_password` só na resposta e nunca em exemplo com valor real (placeholder); respostas com senha documentam `Cache-Control: no-store`.
 
 ### T-011 — Documentos G2 completos
@@ -172,7 +172,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: —
 - Repo: identity-service
 - Gate: JSON da coleção válido (`python -m json.tool Docs/postman-collection-b2b.json`); revisão do diff (G3); nenhum dos 23 arquivos de `spec.sha256` alterado (`git diff --quiet HEAD -- <os 23 caminhos>`).
-- Status: todo
+- Status: done
 
 ### T-012 — Fecho: suíte inteira, contagem canônica e quadro §9
 - What: rodar a suíte inteira, atualizar a contagem canônica no Guia e o quadro §9 e a §6A da adenda, e registrar o estado da UT.
@@ -184,7 +184,7 @@ T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-007 → T-008 → 
 - Tests: suíte inteira (G1)
 - Repo: identity-service
 - Gate: `dotnet build --warnaserror`, `dotnet test`, e `git diff --quiet HEAD -- <os 23 caminhos do spec.sha256>` saindo 0 (não usar `sha256sum -c`, que falha no Windows por CRLF).
-- Status: todo
+- Status: done
 
 ---
 
