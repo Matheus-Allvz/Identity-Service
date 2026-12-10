@@ -74,7 +74,32 @@ builder.Services.AddM12EstadoTenant();
 builder.Services.AddM13Isolamento();
 builder.Services.AddM14Eventos(builder.Configuration);
 
+// NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
+// (nunca o valor; a chave do Resend nunca vai para log). Em Testing a exceção sobe para o host de teste.
+IdentityService.Modules.M01Login.PasswordReset.PasswordResetSettings passwordReset;
+try
+{
+    passwordReset = IdentityService.Modules.M01Login.PasswordReset.PasswordResetSettings.Resolve(builder.Configuration);
+}
+catch (InvalidOperationException ex) when (!isTesting)
+{
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
+// T-008: ligada, o cliente do Resend entra antes, para o TryAdd do AddM01PasswordReset não registrar o dublê inerte.
+IdentityService.Modules.M01Login.PasswordReset.Mail.PasswordResetMailRegistration.AddM01PasswordResetMail(builder.Services, passwordReset);
+builder.Services.AddM01PasswordReset(passwordReset);
+
 var app = builder.Build();
+
+if (passwordReset.Enabled && !passwordReset.MailConfigured)
+{
+    // Só os nomes das variáveis que faltam: o EP-24 seguirá respondendo 202 sem enviar.
+    app.Logger.LogWarning("Recuperação de senha ligada sem configuração de e-mail ({Missing}): nenhum código será enviado.",
+        string.Join(", ", passwordReset.MissingMailVariables));
+}
 
 // A-03: fora de Development e Testing, a chave de assinatura é validada na subida (PEM ilegível, não RSA ou
 // menor que 2048 bits encerra o processo); antes o serviço subia e respondia 500 em todas as rotas.

@@ -1,8 +1,10 @@
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -28,6 +30,21 @@ public static class ModuleRegistration
         return services;
     }
 
+    /// <summary>
+    /// NEW-13 (ADR-18): configuração da recuperação de senha e os contratos entre as trilhas, com implementações padrão
+    /// inertes (<c>TryAdd</c>: a trilha B registra as reais antes ou no lugar), mais o núcleo da trilha A
+    /// (<see cref="PasswordResetRegistration.AddPasswordResetCore"/>).
+    /// </summary>
+    public static IServiceCollection AddM01PasswordReset(this IServiceCollection services, PasswordResetSettings settings)
+    {
+        services.AddSingleton(settings);
+        services.TryAddSingleton<IPasswordResetMailer, NoopPasswordResetMailer>();
+        services.TryAddSingleton<IPasswordChangedNotifier, NoopPasswordChangedNotifier>();
+        services.TryAddSingleton<IPasswordResetMetrics, TelemetryPasswordResetMetrics>();
+        services.AddPasswordResetCore();
+        return services;
+    }
+
     public static IEndpointRouteBuilder MapM01Login(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/v1/auth/login", LoginEndpoint.HandleAsync);
@@ -36,6 +53,7 @@ public static class ModuleRegistration
         app.MapGet("/api/v1/auth/me", MeEndpoint.Handle);
         app.MapPost("/api/v1/platform/users", CreatePlatformUserEndpoint.HandleAsync);
         app.MapPost("/api/v1/platform/users/{user_id}/temporary-password", ReissuePlatformUserPasswordEndpoint.HandleAsync);
+        app.MapPasswordReset();
         return app;
     }
 }

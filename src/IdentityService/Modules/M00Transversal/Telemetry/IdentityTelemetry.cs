@@ -35,6 +35,16 @@ public static class IdentityTelemetry
     private static readonly Counter<long> OutboxFailuresCounter =
         Meter.CreateCounter<long>("identity.outbox.failures", description: "Falhas de publicação de eventos");
 
+    // NEW-13 (ADR-18 §2.11): recuperação de senha. Etiquetas de valor fixo; nunca e-mail, user_id, IP nem código.
+    private static readonly Counter<long> PasswordResetRequestsCounter =
+        Meter.CreateCounter<long>("identity.password_reset.requests", description: "Pedidos de recuperação de senha por resultado");
+
+    private static readonly Counter<long> PasswordResetEmailsCounter =
+        Meter.CreateCounter<long>("identity.password_reset.emails", description: "E-mails da recuperação de senha por tipo e resultado");
+
+    private static readonly Counter<long> PasswordResetConfirmsCounter =
+        Meter.CreateCounter<long>("identity.password_reset.confirms", description: "Redefinições de senha por resultado");
+
     // kind: user | impersonation | service
     public static void TokenIssued(string kind, string viewMode) =>
         TokensIssuedCounter.Add(1, new KeyValuePair<string, object?>("kind", kind), new KeyValuePair<string, object?>("view_mode", viewMode));
@@ -54,6 +64,18 @@ public static class IdentityTelemetry
     // final = true quando a mensagem esgotou as tentativas e ficou FAILED
     public static void OutboxFailed(string topic, bool final) =>
         OutboxFailuresCounter.Add(1, new KeyValuePair<string, object?>("topic", topic), new KeyValuePair<string, object?>("final", final));
+
+    // result: enviado | inelegivel | limitado | desligado
+    public static void PasswordResetRequest(string result) =>
+        PasswordResetRequestsCounter.Add(1, new KeyValuePair<string, object?>("result", result));
+
+    // kind: code | changed; result: ok | falha
+    public static void PasswordResetEmail(string kind, string result) =>
+        PasswordResetEmailsCounter.Add(1, new KeyValuePair<string, object?>("kind", kind), new KeyValuePair<string, object?>("result", result));
+
+    // result: sucesso | invalido
+    public static void PasswordResetConfirm(string result) =>
+        PasswordResetConfirmsCounter.Add(1, new KeyValuePair<string, object?>("result", result));
 
     public static IServiceCollection AddIdentityTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
