@@ -22,3 +22,6 @@ TestResults/
 !.aracne/spec/
 .mesa-antiga*/
 .aracne.migrando*
+.tekumi/*
+!.tekumi/spec/
+.tekumi.migrando*
