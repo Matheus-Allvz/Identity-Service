@@ -331,7 +331,7 @@ Clientes automatizados (suítes de QA, scripts de integração, frontends de ten
 ```json
 {
   "email": "admin@agrobrasil.com.br",
-  "password": "SenhaForte@2026!",
+  "password": "<senha-recebida-do-admin>",
   "target_tenant_id": "01900000-0000-7000-8000-000000000010",
   "target_scope": "TENANT_ADMIN"
 }
