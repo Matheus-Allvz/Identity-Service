@@ -79,7 +79,7 @@ PASSWORD_RESET_EMAIL_FROM=<Nome exibido> <endereco@dominio-verificado>
 docker exec identity-service-<slot> printenv | grep -c -E '^(PASSWORD_RESET_ENABLED|RESEND_API_KEY|PASSWORD_RESET_EMAIL_FROM)='
 
 # O interruptor está ligado? (esperado: 1)
-docker exec identity-service-<slot> printenv | grep -c -E '^PASSWORD_RESET_ENABLED=(true|1)$'
+docker exec identity-service-<slot> printenv | grep -c -i -E '^PASSWORD_RESET_ENABLED=[[:space:]]*(true|1)[[:space:]]*$'
 
 # O que aconteceu com os pedidos e envios (o log nunca traz a chave nem o código; o e-mail sai mascarado).
 docker logs --since 30m identity-service-<slot> 2>&1 | grep 'Recuperação de senha'
