@@ -702,6 +702,119 @@ location /api/v1/platform/ {
 
 **Como conferir.** Um `POST` sem token em cada caminho novo deve responder `401 ERR-AUTH-002` vindo do serviço (header `X-Service-Name: usuarios-service`), e não o `200` do gateway nem um `404`. Conferido em 2026-12-07 pelo gateway público da AWS (integração): as três rotas deram `401 ERR-AUTH-002`, e o login do admin, a criação do grupo, dos tenants e dos usuários de teste passaram por elas. O gateway do Nginx da VPS usa o mesmo texto no `common_routes.conf`; a conferência por ele depende do endereço público desse gateway (a infraestrutura confirma na issue #2).
 
+### 3.17. D-ECO-17: Evento de estado completo da empresa, `empresa_atualizada` (EV-06, NEW-12)
+
+O `Identity-Service` **não escreve no schema de nenhum outro serviço** (D-37, ADR-17). Quem precisa da empresa (id, CNPJ, razão social, status e escopos) forma a **própria cópia** consumindo o EV-06, um evento de **estado completo** do tenant. O EV-01 (`empresa_cadastrada`) e o EV-02 (`tenant_bloqueado`) continuam **iguais** (payload, tópico, chave e cabeçalhos) para quem já os consome; **consumidores novos usam só o EV-06**.
+
+#### A. Quando sai
+
+| Situação | EV-06 | Observação |
+|---|---|---|
+| Cadastro do tenant (EP-06) | Sim, `status = ACTIVE` | Sai junto com o EV-01, na mesma transação |
+| Suspensão (EP-08, `ACTIVE` → `SUSPENDED`) | Sim, `status = SUSPENDED` | Sai junto com o EV-02 |
+| Reativação (EP-08, `SUSPENDED` → `ACTIVE`) | Sim, `status = ACTIVE` | Antes não havia evento nenhum; continua sem EV-01 e sem EV-02 |
+| Pedido que repete o status atual | **Não** | Só há evento quando o estado muda de fato (o EV-02 repetido segue como hoje) |
+| Carga inicial (operação, uma vez) | Um por tenant existente | Para quem chega agora ter todos os tenants |
+
+O evento é gravado na mesma transação da mudança, pela Outbox: se a mudança for desfeita, não há evento.
+
+#### B. Mensagem
+
+- **Tópico:** `empresa_atualizada`, **compactado por chave** (`cleanup.policy=compact`). Guarda o último estado de cada tenant; sem *tombstones* (o Identity não remove tenants).
+- **Chave da mensagem:** `tenant_id` (UUID canônico com hífens), a mesma do EV-01 e do EV-02.
+- **Cabeçalhos:** os mesmos do EV-01 (§3.5): `event_id`, `tenant_id`, `group_id`, `initiator_user_id`, `actor_user_id` (quando houver), `acting_scope`, `correlation_id`, `context_jws` (RS256, JWKS) e `traceparent` quando houver trace (D-30). **Nenhum cabeçalho novo.** Na carga inicial, sem usuário: `initiator_user_id` = `tenant_id` e `acting_scope = NONE`.
+- **Corpo:** o mesmo envelope híbrido do EV-01 (`eventId`, `eventType = "empresa_atualizada"`, `timestamp`, `source`, `correlationId`, `aggregateId` e `payload`), com cada campo também na raiz. Valores abaixo são **ilustrativos**:
+
+```json
+{
+  "eventId": "<uuid v7 do evento>",
+  "eventType": "empresa_atualizada",
+  "eventVersion": "1.0",
+  "timestamp": "2026-12-08T12:00:00.0000000+00:00",
+  "source": "identity-service",
+  "correlationId": "<uuid>",
+  "aggregateId": "<tenant_id>",
+  "payload": {
+    "schemaVersion": 1,
+    "tenantId": "<tenant_id>",
+    "groupId": "<group_id>",
+    "cnpj": "<14 dígitos>",
+    "legalName": "<razão social completa>",
+    "branchType": "HQ",
+    "geoLat": -15.79,
+    "geoLng": -47.88,
+    "status": "ACTIVE",
+    "scopes": [
+      { "scope": "BUYER", "is_active": true, "isActive": true },
+      { "scope": "TENANT_ADMIN", "is_active": true, "isActive": true }
+    ],
+    "updatedAt": "2026-12-08T12:00:00.123456+00:00",
+    "occurredAt": "2026-12-08T12:00:00.2000000+00:00"
+  },
+  "schema_version": 1,
+  "event_id": "<uuid v7 do evento>",
+  "tenant_id": "<tenant_id>",
+  "group_id": "<group_id>",
+  "legal_name": "<razão social completa>",
+  "branch_type": "HQ",
+  "geo_lat": -15.79,
+  "geo_lng": -47.88,
+  "updated_at": "2026-12-08T12:00:00.123456+00:00",
+  "occurred_at": "2026-12-08T12:00:00.2000000+00:00"
+}
+```
+
+| Campo (`snake_case` / `camelCase`) | Valor |
+|---|---|
+| `schema_version` / `schemaVersion` | `1`. Mudança que quebre compatibilidade vira **versão 2**, nunca edição silenciosa |
+| `tenant_id` / `tenantId` | Id do tenant (também a chave da mensagem) |
+| `group_id` / `groupId` | Grupo econômico |
+| `cnpj` | 14 dígitos |
+| `legal_name` / `legalName` | Razão social **completa**, sem corte |
+| `branch_type` / `branchType` | `HQ` ou `BRANCH` |
+| `geo_lat`, `geo_lng` / `geoLat`, `geoLng` | Coordenadas |
+| `status` | `ACTIVE` ou `SUSPENDED` |
+| `scopes` | Lista **completa**, inclusive `TENANT_ADMIN` e os inativos, com itens `{scope, is_active, isActive}` |
+| `updated_at` / `updatedAt` | **Versão do estado**: o `updated_at` do tenant como gravado no banco (ISO 8601 com fuso, até microssegundos) |
+| `occurred_at` / `occurredAt` | Instante em que o evento foi gravado |
+
+Sem dado de usuário, senha ou token.
+
+#### C. O que cabe a quem consome
+
+1. **Aplicar por `tenant_id` (upsert):** cada evento traz o estado inteiro; não há "diferença" a somar.
+2. **Versão = `updated_at`:** descarte o evento com `updated_at` **menor** que o que você já tem. Compare como data, não como texto.
+3. **Empate:** evento com `updated_at` **igual** ao guardado pode ser ignorado. O Identity não repete evento sem mudança, então versão igual significa estado idêntico; a carga inicial e a reentrega caem aqui.
+4. **Repetição:** a entrega é **pelo menos uma vez**; descarte o repetido por `event_id`.
+5. **Ordem não garantida:** use a regra de versão acima, não a ordem de chegada.
+6. **Consumidor novo:** leia o tópico **desde o início** (`auto.offset.reset=earliest`); o tópico compactado entrega o último estado de cada tenant.
+7. **`context_jws` expira em 300 s.** Ele prova a origem no momento da publicação. Um evento atrasado (broker parado, consumidor parado) ou lido do tópico compactado tempos depois deve ser tratado como **estado**: não o recuse só porque o `exp` do `context_jws` passou. Se validar a assinatura, valide-a contra o JWKS **sem exigir que o token esteja dentro da validade**.
+
+**Mapeamento sugerido para o modelo da disciplina (`empresa` / `empresa_perfil`), feito do lado de quem consome:**
+
+| No EV-06 | Na cópia |
+|---|---|
+| `tenant_id` | `empresa.id` |
+| `legal_name` | `razao_social`, cortada em 150 caracteres **só na cópia** |
+| `cnpj` | `cnpj` |
+| `status` `ACTIVE` / `SUSPENDED` | `ATIVA` / `SUSPENSA` |
+| `scopes`: `BUYER` / `SUPPLIER` / `CARRIER` | perfis `COMPRADOR` / `FORNECEDOR` / `TRANSPORTADORA`, com `ativo` = `is_active` |
+| `scopes`: `TENANT_ADMIN` | **sem perfil** |
+| (não vem no evento) | `email` e `senha_hash` fixos, sem uso para login (por exemplo `<tenant_id>@identity.invalid` e um valor que não seja hash válido) |
+
+#### D. Pedidos externos e ordem de deploy
+
+- **Infraestrutura:** criar o tópico `empresa_atualizada` **compactado** antes de ligar a publicação (texto em `Docs/Alinhamento-Respostas-Equipes.md` §3.7):
+
+```bash
+rpk topic create empresa_atualizada -p 3 -r 3 -c cleanup.policy=compact
+```
+
+- **DBAs (AWS):** aplicar o script [`Docs/DDL-AWS-AddEmpresaAtualizadaTopic.sql`](DDL-AWS-AddEmpresaAtualizadaTopic.sql) (idempotente, numa transação, no schema `usuarios`): só troca a restrição `ck_outbox_message_topic` para aceitar o 6.º tópico. Nenhuma tabela, coluna ou privilégio novo.
+- **Ordem obrigatória:** (1) DDL dos DBAs, antes da imagem nova, porque com `AUTO_MIGRATE=false` uma migração pendente **impede a subida**; (2) imagem nova com `EMPRESA_EVENT_ENABLED` desligado; (3) tópico compactado criado pela infraestrutura (sem ele, o broker pode criá-lo sozinho **sem** compactação); (4) `EMPRESA_EVENT_ENABLED=true`; (5) carga inicial uma vez (`EMPRESA_EVENT_INITIAL_LOAD=true`), depois a variável é removida.
+- **Variáveis** (do `Identity-Service`, desligadas por padrão): `EMPRESA_EVENT_ENABLED` liga a publicação; `EMPRESA_EVENT_INITIAL_LOAD` dispara a carga inicial, só com a publicação ligada. Aceitam `true/false/1/0`; outro valor impede a subida. Detalhes em `README.md`.
+- **Quem executa:** a equipe do Identity, só no ambiente "integracao" da AWS e depois da confirmação final da pessoa (D-35).
+
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras
 
@@ -712,6 +825,7 @@ location /api/v1/platform/ {
 - [ ] Confirmar que a regra de roteamento do ALB da AWS encaminha `/api/v1/tenants/*` (inclui o novo `/api/v1/tenants/{tenant_id}/users`); a regra não está neste repositório (§3.15).
 - [ ] Aplicar `ALTER DEFAULT PRIVILEGES` no `database/01-init.sql` para corrigir o bug K1 (§3.6).
 - [x] Regra de roteamento dos prefixos novos `/api/v1/economic-groups` (caminho exato) e `/api/v1/platform/` (prefixo com barra) no Nginx da VPS e no gateway da AWS: aplicada (kit-infra `471169f`) e conferida na AWS (§3.16).
+- [ ] Criar o tópico `empresa_atualizada` **compactado** (`cleanup.policy=compact`) antes de o Identity ligar o EV-06 (§3.17).
 
 ### 4.2. Grupo 2 (`Sistema-MicServ-SD` — Produtos e Fornecimentos)
 - [ ] Atualizar `services/common/auth.py` para validar tokens via RS256 consultando `http://gateway:8080/.well-known/jwks.json` com o snippet disponibilizado (§3.3).

@@ -74,6 +74,22 @@ builder.Services.AddM12EstadoTenant();
 builder.Services.AddM13Isolamento();
 builder.Services.AddM14Eventos(builder.Configuration);
 
+// NEW-12 (ADR-17 §2): interruptores do EV-06. Valor inválido encerra a subida citando só o nome da variável. Em Testing a
+// exceção sobe para o host de teste, em vez de encerrar o processo dos testes.
+EmpresaEventSettings empresaEvent;
+try
+{
+    empresaEvent = EmpresaEventSettings.Resolve(builder.Configuration);
+}
+catch (InvalidOperationException ex) when (!isTesting)
+{
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
+builder.Services.AddSingleton(empresaEvent);
+
 // NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
 // (nunca o valor; a chave do Resend nunca vai para log). Em Testing a exceção sobe para o host de teste.
 IdentityService.Modules.M01Login.PasswordReset.PasswordResetSettings passwordReset;
@@ -93,6 +109,12 @@ IdentityService.Modules.M01Login.PasswordReset.Mail.PasswordResetMailRegistratio
 builder.Services.AddM01PasswordReset(passwordReset);
 
 var app = builder.Build();
+
+if (empresaEvent.InitialLoadIgnored)
+{
+    app.Logger.LogWarning("{InitialLoad}=true sem {Enabled}=true: a carga inicial do EV-06 não roda.",
+        EmpresaEventSettings.InitialLoadVariable, EmpresaEventSettings.EnabledVariable);
+}
 
 if (passwordReset.Enabled && !passwordReset.MailConfigured)
 {

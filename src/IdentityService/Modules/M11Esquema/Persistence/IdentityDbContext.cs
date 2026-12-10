@@ -385,7 +385,7 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado')");
+                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')");
                 t.HasCheckConstraint("ck_outbox_message_partition_key", "partition_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'");
                 t.HasCheckConstraint("ck_outbox_message_headers", "jsonb_typeof(headers) = 'object'");
                 t.HasCheckConstraint("ck_outbox_message_payload", "jsonb_typeof(payload) = 'object'");

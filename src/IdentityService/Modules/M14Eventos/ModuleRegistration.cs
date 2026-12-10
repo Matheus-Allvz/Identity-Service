@@ -59,6 +59,10 @@ public static class ModuleRegistration
         services.AddScoped<IEventOutbox, EventOutbox>();
         services.AddHostedService<OutboxPublisherWorker>();
 
+        // NEW-12 (ADR-17 §2): carga inicial do EV-06; o worker só roda com EMPRESA_EVENT_INITIAL_LOAD e EMPRESA_EVENT_ENABLED.
+        services.TryAddSingleton<EmpresaEstadoCarga>();
+        services.AddHostedService<EmpresaEstadoCargaWorker>();
+
         return services;
     }
 

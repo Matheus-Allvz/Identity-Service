@@ -524,6 +524,7 @@ public class M01PlatformAdminBootstrapE2ETests
         var adminCs = await NewDatabaseAsync();
         var probeCs = await ProbeConnectionStringAsync(adminCs);
         var tablesBefore = await ScalarAsync(adminCs, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'");
+        var historyBefore = await ScalarAsync(adminCs, "SELECT count(*) FROM \"__EFMigrationsHistory\"");
 
         await using var factory = CreateFactory(probeCs, ("AUTO_MIGRATE", "false"),
             (E, "sem.ddl@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
@@ -531,7 +532,7 @@ public class M01PlatformAdminBootstrapE2ETests
 
         Assert.Equal("1", await AdminCount(adminCs));
         Assert.Equal(tablesBefore, await ScalarAsync(adminCs, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"));
-        Assert.Equal("3", await ScalarAsync(adminCs, "SELECT count(*) FROM \"__EFMigrationsHistory\""));
+        Assert.Equal(historyBefore, await ScalarAsync(adminCs, "SELECT count(*) FROM \"__EFMigrationsHistory\"")); // nenhuma migração aplicada nem registrada na subida
     }
 
     [Fact(Timeout = 120000)]

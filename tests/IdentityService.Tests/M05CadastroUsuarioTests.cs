@@ -43,6 +43,8 @@ namespace IdentityService.Tests;
 public class M05CadastroUsuarioTests
 {
     private const string ServiceAccountMigration = "20261117001520_AddServiceAccount";
+    // Estes testes verificam a AddUserProvisioning: migram até ela, sem aplicar as migrações que vieram depois (NEW-12 em diante).
+    private const string UserProvisioningMigration = "20261204004614_AddUserProvisioning";
     private const string GroupManagerId = "01900000-0000-7000-8000-000000000004";
     private const string Hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA";
 
@@ -64,7 +66,7 @@ public class M05CadastroUsuarioTests
             $"INSERT INTO user_account (id, email, password_hash, name, created_at, updated_at) " +
             $"VALUES ('01900000-0000-7000-8000-0000000000a1','pessoa@example.test','{Hash}','Pessoa Teste', now(), now())");
 
-        await M11Module.MigrateDatabaseAsync(connStr);
+        await MigrateToAsync(connStr, UserProvisioningMigration);
 
         // Dados existentes preservados, com os defaults novos.
         Assert.Equal("false|", await ScalarAsync(connStr,
@@ -121,7 +123,7 @@ public class M05CadastroUsuarioTests
 
         // O resultado do script é igual ao da migração EF.
         var viaEf = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(viaEf);
+        await MigrateToAsync(viaEf, UserProvisioningMigration);
         Assert.Equal(await SchemaFingerprintAsync(viaEf), afterFirst);
 
         // O histórico tem a migração uma única vez, com o ID real.
