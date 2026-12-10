@@ -56,7 +56,36 @@ Limite estourado no pedido continua `202` (sem enviar); na redefinição vira o 
 Valor fora da faixa derruba a subida citando só o nome da variável. Ligada, mas sem a chave ou o remetente: aviso na subida (só os nomes) e o pedido segue `202` sem enviar.
 
 ### 2.1 VPS
-Escreva as variáveis no arquivo de ambiente do serviço no servidor (`.env` na pasta do `docker-compose.yml`, **fora do Git**). O compose usa esse `.env` só para preencher a lista `x-app-environment` do `docker-compose.yml`: variável que não está nessa lista **não chega ao contêiner**. Depois do próximo deploy (blue/green) a funcionalidade passa a valer. Para desligar, `PASSWORD_RESET_ENABLED=false`.
+**Onde gravar.** As variáveis vão no `.env` **do Identity**, na pasta do `docker-compose.yml` deste serviço no servidor (**fora do Git**). **Não** no `.env` de outro serviço da mesma VPS (por exemplo, o gateway): cada serviço lê só o próprio arquivo, e uma chave gravada no arquivo de outro serviço nunca chega ao Identity. Os nomes também precisam ser exatamente estes: um nome parecido usado por outro serviço (como `RESEND_FROM`) não vale aqui.
+
+O mínimo para enviar:
+
+```
+PASSWORD_RESET_ENABLED=true
+RESEND_API_KEY=<chave-da-api-do-resend>
+PASSWORD_RESET_EMAIL_FROM=<Nome exibido> <endereco@dominio-verificado>
+```
+
+- O remetente aceita o formato `Nome <endereço>` (o nome é o que aparece na caixa de entrada) ou só o endereço. Escreva **sem aspas** e com fim de linha LF. O domínio do endereço precisa estar verificado no Resend (§3.2).
+- O compose usa esse `.env` só para preencher a lista `x-app-environment` do `docker-compose.yml`: variável que não está nessa lista **não chega ao contêiner**.
+- Faça uma cópia do `.env` antes de editar e mantenha a permissão restrita (`600`).
+
+**Como aplicar.** O serviço lê as variáveis **só quando o contêiner é criado**. Por isso, depois de mudar o `.env`, é preciso **recriar** o contêiner com um deploy blue/green (`deploy.sh`, ou um merge na `main`, que dispara o deploy). **Não basta `docker restart`**: o restart reaproveita o ambiente antigo do contêiner. Para desligar, `PASSWORD_RESET_ENABLED=false` e novo deploy.
+
+**Diagnóstico sem expor segredo.** Use o contêiner do slot ativo (`identity-service-blue` ou `identity-service-green`):
+
+```
+# Quantas das 3 variáveis chegaram ao contêiner (esperado: 3). Mostra só a contagem.
+docker exec identity-service-<slot> printenv | grep -c -E '^(PASSWORD_RESET_ENABLED|RESEND_API_KEY|PASSWORD_RESET_EMAIL_FROM)='
+
+# O interruptor está ligado? (esperado: 1)
+docker exec identity-service-<slot> printenv | grep -c -E '^PASSWORD_RESET_ENABLED=(true|1)$'
+
+# O que aconteceu com os pedidos e envios (o log nunca traz a chave nem o código; o e-mail sai mascarado).
+docker logs --since 30m identity-service-<slot> 2>&1 | grep 'Recuperação de senha'
+```
+
+No log: `aceito pelo provedor (status 200)` indica que o Resend recebeu o e-mail; `configuração ausente (...)` lista os **nomes** das variáveis que faltam; `falha no envio` traz o status ou a causa (`tempo`, `rede`). Sem nenhuma linha depois de um pedido, confira se a conta existe e é elegível (§1.1) e se o interruptor está ligado. Nunca rode `printenv` sem o `grep -c`: ele imprime a chave.
 
 ### 2.2 AWS
 Os segredos entram pela **fonte permanente da infra**, **não** pelo bloco temporário do `.env.usuarios` do bootstrap (esse bloco é regravado a cada deploy). Para a `RESEND_API_KEY`: um segredo novo no Secrets Manager (por exemplo `portal-b2b/integracao/usuarios-email`) ou uma chave nova no segredo `auth-jwt`, e o `aws-sync-env.sh` passa a escrevê-la no `.env.usuarios`, com as demais variáveis desta tabela. É um pedido à infra (PR no kit de infraestrutura).
