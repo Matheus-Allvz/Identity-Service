@@ -18,3 +18,7 @@ TestResults/
 *.key
 *.pfx
 *.p12
+.aracne/*
+!.aracne/spec/
+.mesa-antiga*/
+.aracne.migrando*
