@@ -8,6 +8,8 @@
 
 `Portal B2B <nao-responda@matheus-alves.dev>` (D-2, confirmado pela pessoa em 2026-12-08). Vem só da variável `PASSWORD_RESET_EMAIL_FROM`; não está escrito no código.
 
+O **nome exibido varia por ambiente**, pois cada um tem a sua variável: na AWS é `Portal B2B`; na VPS é `Suporte` (decisão da pessoa em 2026-12-10). O endereço de envio é o mesmo domínio verificado no Resend.
+
 ## 1. E-mail com o código
 
 **Assunto:** Seu código para redefinir a senha do Portal B2B

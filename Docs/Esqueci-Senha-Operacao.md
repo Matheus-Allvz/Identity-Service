@@ -67,6 +67,7 @@ PASSWORD_RESET_EMAIL_FROM=<Nome exibido> <endereco@dominio-verificado>
 ```
 
 - O remetente aceita o formato `Nome <endereço>` (o nome é o que aparece na caixa de entrada) ou só o endereço. Escreva **sem aspas** e com fim de linha LF. O domínio do endereço precisa estar verificado no Resend (§3.2).
+- O nome exibido pode variar por ambiente: AWS `Portal B2B`, VPS `Suporte`. É só a configuração de cada ambiente; o gateway tem outro remetente e não é alterado.
 - O compose usa esse `.env` só para preencher a lista `x-app-environment` do `docker-compose.yml`: variável que não está nessa lista **não chega ao contêiner**.
 - Faça uma cópia do `.env` antes de editar e mantenha a permissão restrita (`600`).
 
