@@ -4,6 +4,8 @@
 
 > **REVOGADA (2026-12-08, D-37):** a feature 003 foi parada sem publicação; o ADR-16 foi substituído pelo ADR-17 (feature 004, NEW-12). As tarefas T-001 a T-005 ficam como feitas na branch `feat/ma/empresa-public-sync` (só local, mantida como histórico); as T-006 a T-012 foram **canceladas**. O texto abaixo não foi apagado.
 
+> **ENCERRADA (2026-12-10, D-39):** a zzMaverick/BDSD#27 foi fechada pelos DBAs. A equipe de Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, de modo que a sincronização desta feature não tem mais como funcionar. Fornecimentos se atualiza pelo evento EV-06 `empresa_atualizada` da NEW-12 (feature 004), que **tomou o lugar** da NEW-11. A feature fica encerrada sem publicação: nada de merge, PR ou deploy da branch `feat/ma/empresa-public-sync`, que **não é apagada**, assim como o código (histórico).
+
 > **Origem:** PRD (`.aracne/spec/003-empresa-public-sync/prd.md`, REQ-001 a REQ-008, AC-001.1 a AC-008.2), ADR-16 (`adr-016.md`, mesma pasta) e a adenda §6E de `Docs/Especificacao-Melhorias-Pos-MVP.md`. Decisões: D-36 em `Etapa2/spec-v2/90-registo.md`; issue #40 do Identity; BDSD #25 e #15.
 > **Onde ficam os arquivos:** este `tasks.md` fica em `specs/003-empresa-public-sync/` porque o quadro da Aracne só lê `specs/*/tasks.md`; o PRD e o ADR ficam em `.aracne/spec/003-empresa-public-sync/`. Para rodar o `analyze`, copiar os três arquivos para uma pasta temporária fora do repositório.
 > **Branch:** `feat/ma/empresa-public-sync`, criada **a partir da `main`** (padrão `<tipo>/ma/<texto>`, D-27). **Não** parte da `feat/ma/bootstrap-admin` nem a mistura: as duas UTs são independentes. Se a outra for mesclada antes, reconciliar só a contagem canônica de testes e o quadro §9 (T-011). **Commits e PR sem coassinatura de agente** (sem `Co-Authored-By`, sem "Generated with"); commit local com a identidade pessoal via `git -c user.name=... -c user.email=...`; push só com pedido explícito.
@@ -39,7 +41,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: —
 - Repo: identity-service
 - Gate: `dotnet build --warnaserror` e `dotnet test` verdes no commit base; Docker ativo.
-- Status: done
+- Status: done (só na branch local `feat/ma/empresa-public-sync`; sem publicação, sem merge e sem deploy; encerrada pela D-39)
 
 ### T-002 — Variáveis, validação e registro condicional do trabalhador
 - What: ler `EMPRESA_SYNC_ENABLED` e `EMPRESA_SYNC_INTERVAL_SECONDS`, validar na subida e registrar o trabalhador **só quando ligado**.
@@ -51,7 +53,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [unit] `AC_001_7_Intervalo_PadraoE30SegundosEConfiguravelDentroDosLimites`; [e2e] `AC_006_1_SemInterruptor_NaoRegistraNemAcessaOPublic`; [e2e] `AC_006_3_InterruptorInvalido_FalhaASubidaSemOValor`
 - Repo: identity-service
 - Gate: Gate padrão, com `AwsConfigAndHealthTests` e `QaRobustezTests` verdes.
-- Status: done
+- Status: done (só na branch local `feat/ma/empresa-public-sync`; sem publicação, sem merge e sem deploy; encerrada pela D-39)
 - Restrições (ADR-16 §2): `EMPRESA_SYNC_ENABLED` ausente ou vazia = `false`; aceita `true/false/1/0`; `EMPRESA_SYNC_INTERVAL_SECONDS` padrão `30`, inteiro de `5` a `3600`; falha da subida só com o nome da variável.
 
 ### T-003 — Mapeamento do tenant para a empresa e os perfis
@@ -64,7 +66,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [unit] `AC_002_1_Mapeamento_IdECnpjSaoOsDoTenant`; [unit] `AC_002_2_RazaoSocialAcimaDe150_CortaNaCopiaSemAlterarOTenant`; [unit] `AC_002_3_Status_AtivaESuspensa`; [unit] `AC_002_4_EmpresaNova_EmailESenhaHashFixos`; [unit] `AC_002_5_Escopos_ParaPerfis`; [unit] `AC_002_6_TenantAdmin_NaoGeraPerfil`
 - Repo: identity-service
 - Gate: Gate padrão.
-- Status: done
+- Status: done (só na branch local `feat/ma/empresa-public-sync`; sem publicação, sem merge e sem deploy; encerrada pela D-39)
 - Restrições: corte em **caracteres de texto**, não em bytes, e com `rtrim` depois do corte (ADR-16 §2, "Diferença sem tabela de controle"); e-mail `<tenant_id>@identity.invalid` (53 caracteres); `senha_hash = '!IDENTITY_MANAGED!'`. Nenhum desses valores entra em log.
 
 ### T-004 — Destino de teste: tabelas e permissões só no banco de teste
@@ -77,7 +79,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [e2e] `T004_Destino_CriaEstruturaConcedeERevogaPermissoes`
 - Repo: identity-service
 - Gate: Gate padrão; nenhum arquivo de produção alterado.
-- Status: done
+- Status: done (só na branch local `feat/ma/empresa-public-sync`; sem publicação, sem merge e sem deploy; encerrada pela D-39)
 - Restrições: estrutura conforme o ADR-16 §1 (BDSD `01_estrutura.sql`); só no banco de teste, **não** é migração do Identity (AC-005.4); ids de perfil gerados na carga do teste, nunca constantes no código de produção.
 
 ### T-005 — Ciclo de sincronização: diferença de estado e gravação por tenant
@@ -90,7 +92,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [e2e] `AC_001_1_TenantNovo_GravaEmpresaComMesmoId`; [e2e] `AC_001_2_Suspensao_RefleteSuspensa`; [e2e] `AC_001_3_Reativacao_RefleteAtiva`; [e2e] `AC_001_4_TenantsExistentes_SaoCopiadosNoPrimeiroCiclo`; [e2e] `AC_001_5_CargaProvisoria_AtualizaSemDuplicarENaoViolaUnicidade`; [e2e] `AC_001_6_EmpresaExistente_NaoAlteraEmailNemSenhaHash`; [e2e] `AC_002_7_PerfilAtivo_RefleteIsActiveDoEscopo`; [e2e] `AC_003_1_UmaLinhaFalha_AsDemaisSeguem`; [e2e] `AC_003_3_ErroPorLinha_LogSemCnpjNemRazaoSocialETentaDeNovo`; [e2e] `AC_005_1_Gravacao_UsaIdentityAppSemBypassRls`; [e2e] `AC_005_2_TenantRemovidoOuEscopoDesativado_NaoApagaNada`; [e2e] `AC_008_1_NadaMudou_NaoGravaNenhumaLinha`; [e2e] `AC_008_2_MesmoCicloDuasVezes_MesmoEstado`
 - Repo: identity-service
 - Gate: Gate padrão, com `M04TenantsTests`, `M12EstadoTenantTests` e `M13IsolamentoTests` verdes e sem mudança nesses arquivos.
-- Status: done
+- Status: done (só na branch local `feat/ma/empresa-public-sync`; sem publicação, sem merge e sem deploy; encerrada pela D-39)
 - Restrições (ADR-16 §2): diferença calculada por `LEFT JOIN` entre o estado desejado e o atual, com `IS DISTINCT FROM` em `razao_social`, `cnpj` e `status`, e em `ativo` dos perfis; `perfil_id` obtido por `LEFT JOIN public.perfil ON nome = <mapeado>`; perfil ausente em `public.perfil` conta como erro de linha (`perfil ausente: <nome>`), nunca pulado em silêncio. Gravação por tenant: `INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash, status) ... ON CONFLICT (id) DO UPDATE SET razao_social, cnpj, status` — **nunca** `email` nem `senha_hash` em empresa existente; `INSERT INTO public.empresa_perfil (empresa_id, perfil_id, ativo) ... ON CONFLICT (empresa_id, perfil_id) DO UPDATE SET ativo`. As tabelas do `public` vão sempre com o schema escrito por extenso; as do Identity seguem o `search_path`. O log de erro leva só id do tenant, SQLSTATE e nome da restrição.
 
 ### T-006 — Trava entre instâncias, destino ausente ou sem permissão, e leitura sob RLS
@@ -103,7 +105,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [e2e] `AC_003_5_PermissaoConcedidaDepois_SincronizaNoCicloSeguinteSemReiniciar`; [e2e] `AC_004_1_DuasInstanciasJuntas_UmaEmpresaPorTenantSemErro`; [e2e] `AC_004_2_InstanciaInterrompida_AOutraConclui`; [e2e] `AC_005_3_SemPermissao_ServicoSobeAvisaEConta`; [e2e] `AC_005_5_LeituraDeEscopos_SemPrivilegioNovoELiberacaoLocalATransacao`; [e2e] `AC_006_2_DestinoAusente_ServicoSobeEAvisa`
 - Repo: identity-service
 - Gate: Gate padrão, com `M13IsolamentoTests` verde e sem mudança no arquivo.
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 - Restrições (ADR-16 §2): cada ciclo abre uma transação e chama `pg_try_advisory_xact_lock(<chave própria>)`, distinta das chaves da migração e dos bootstraps; sem a trava, pula o ciclo sem erro (desfecho `skipped_lock`). Início de cada ciclo: `to_regclass('public.empresa')`, `to_regclass('public.empresa_perfil')`, `to_regclass('public.perfil')` e `has_table_privilege` da role para `INSERT` e `UPDATE` nas duas primeiras e `SELECT` em `perfil`; faltando algo, um aviso por ciclo (`destino ausente` ou `sem permissão: <tabela>`), sem tentativa de escrita. Leitura de `tenant_scope`: `set_config('app.auth_flow', 'true', true)` (local à transação). Erro inesperado no ciclo: rollback, aviso com o SQLSTATE, desfecho `failed`.
 
 ### T-007 — Trabalhador em segundo plano e isolamento do cadastro
@@ -116,7 +118,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [e2e] `AC_003_2_FalhaNaSincronizacao_Ep06Ep08ContinuamIguais`; [e2e] `AC_003_4_Cadastro_NaoExecutaSincronizacaoNoPedidoNemNaTransacao`
 - Repo: identity-service
 - Gate: Gate padrão, com `M04TenantsTests`, `M12EstadoTenantTests` e `M14EventosTests` verdes e sem mudança nesses arquivos.
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 - Restrições (ADR-16 §2): primeiro ciclo 5 s depois da subida; intervalo contado do fim do ciclo anterior; nada roda dentro de pedido HTTP nem na transação do cadastro; o trabalhador é do M-04 (exceção declarada ao ADR-10, D-36).
 
 ### T-008 — Métricas e log
@@ -129,7 +131,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: [e2e] `AC_007_1_CicloTerminado_ContaLinhasSincronizadasEComErro`; [e2e] `AC_007_2_CicloTerminado_LogComQuantidades`; [e2e] `AC_007_3_Metrica_SemTenantCnpjNemRazaoSocialComoEtiqueta`; [e2e] `AC_007_4_SincronizacaoDesligada_NaoEmiteMetrica`
 - Repo: identity-service
 - Gate: Gate padrão, com `TelemetryTests` e `Observabilidade09Tests` verdes e sem mudança nesses arquivos.
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 - Restrições (ADR-16 §2): instrumentos `identity.empresa_sync.rows` (contador, etiqueta `result` = `synced` ou `error`) e `identity.empresa_sync.cycles` (contador, etiqueta `outcome` = `ok`, `skipped_lock`, `no_target`, `no_permission` ou `failed`); nenhum dado de empresa em etiqueta, log ou atributo de span.
 
 ### T-009 — Documentação e registro da UT
@@ -142,7 +144,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: —
 - Repo: identity-service
 - Gate: revisão do diff (G3); `git diff --quiet HEAD -- <os 23 caminhos do spec.sha256>` saindo 0 (não usar `sha256sum -c`, que falha no Windows por CRLF).
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 
 ### T-010 — Aviso às equipes na issue #40 (SÓ COM CONFIRMAÇÃO EXPLÍCITA DA PESSOA)
 - What: preparar o texto do aviso às equipes na issue #40 do Identity (e, se a pessoa quiser, na BDSD #25) e publicá-lo **somente depois** de a pessoa aprovar o texto.
@@ -154,7 +156,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação explícita da pessoa registrada no `STATE.md` antes de publicar; revisão do texto (G3).
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 - Restrições: o agente não publica nada sem o sim da pessoa.
 
 ### T-011 — Fecho: suíte inteira, contagem canônica e quadro §9
@@ -167,7 +169,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: suíte inteira (G1)
 - Repo: identity-service
 - Gate: `dotnet build --warnaserror`, `dotnet test`, e `git diff --quiet HEAD -- <os 23 caminhos do spec.sha256>` saindo 0.
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 
 ### T-012 — Operação: conferir as permissões dos DBAs, publicar e conferir na AWS (SÓ COM CONFIRMAÇÃO EXPLÍCITA DA PESSOA)
 - What: conferir que os DBAs concederam as permissões, publicar a versão e ligar a sincronização na AWS "integracao", e conferir que as empresas aparecem no `public`. **Tarefa de operação, não de código. O agente NÃO a executa sozinho: ela só roda depois de a pessoa confirmar explicitamente, passo a passo.**
@@ -179,7 +181,7 @@ Dependências reais: T-002←T-001; T-003←T-002; T-004←T-003; T-005←T-003,
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação explícita da pessoa registrada no `STATE.md` a cada passo; nenhum valor sensível escrito em lugar nenhum; nenhuma execução por agente sem esse sim.
-- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17; não será construída; o texto fica como histórico)
+- Status: cancelada (D-37: a feature 003 foi revogada e o ADR-16 foi substituído pelo ADR-17. Encerramento confirmado em 2026-12-10, D-39: com a BDSD#27 fechada, Fornecimentos assumiu `public.empresa` e `public.empresa_perfil` (migration 018) e revogou os acessos da `identity_app`, então a tarefa não tem mais como funcionar. O EV-06 `empresa_atualizada` da NEW-12 tomou o lugar dela. Não será construída; o texto fica como histórico)
 - Restrições: **nenhum SQL direto em produção.** Qualquer conferência no banco é feita pelos DBAs pelo pipeline deles ou pela pessoa. O agente não lê `.env`, segredos nem credenciais da AWS, e não aplica SQL em banco nenhum.
 
 ---
