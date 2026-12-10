@@ -194,7 +194,7 @@ Dependências reais: T-002←T-001; T-003←T-001; T-004←T-002,T-003; T-005←
 - Tests: —
 - Repo: identity-service
 - Gate: confirmação explícita da pessoa registrada no `STATE.md` a cada passo; nenhum valor sensível escrito em lugar nenhum; nenhuma execução por agente sem esse sim.
-- Status: todo
+- Status: doing — feito na VPS (C-083 a C-085, 2026-12-10): tópico compactado (3 partições), publicação ligada, carga inicial de 9 empresas sem erro, variável temporária removida e aviso publicado na BDSD#27 e na Identity#40. **Pendente na AWS "integracao":** tópico compactado e `EMPRESA_EVENT_ENABLED` na fonte permanente dependem da infraestrutura (portal-b2b-kit-infra#15); depois a carga inicial (C-094). Um EV-06 novo, por suspensão e reativação de uma empresa de teste, ainda não foi conferido.
 - Restrições: **nenhum SQL direto em produção.** O DDL é aplicado pelos DBAs pelo pipeline deles. Nada de escrita em schema de outro serviço. O agente não lê `.env`, segredos nem credenciais da AWS. Só no ambiente "integracao". Se o tópico não existir no broker antes de ligar, a mensagem pode ficar `FAILED` sem reenvio (a outbox não reprocessa `FAILED`), por isso o passo (3) vem antes do (4).
 
 ---
