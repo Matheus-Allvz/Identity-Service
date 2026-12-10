@@ -56,7 +56,7 @@ Limite estourado no pedido continua `202` (sem enviar); na redefinição vira o 
 Valor fora da faixa derruba a subida citando só o nome da variável. Ligada, mas sem a chave ou o remetente: aviso na subida (só os nomes) e o pedido segue `202` sem enviar.
 
 ### 2.1 VPS
-Escreva as variáveis no arquivo de ambiente do serviço no servidor (`.env`, **fora do Git**). Depois do próximo deploy (blue/green) a funcionalidade passa a valer. Para desligar, `PASSWORD_RESET_ENABLED=false`.
+Escreva as variáveis no arquivo de ambiente do serviço no servidor (`.env` na pasta do `docker-compose.yml`, **fora do Git**). O compose usa esse `.env` só para preencher a lista `x-app-environment` do `docker-compose.yml`: variável que não está nessa lista **não chega ao contêiner**. Depois do próximo deploy (blue/green) a funcionalidade passa a valer. Para desligar, `PASSWORD_RESET_ENABLED=false`.
 
 ### 2.2 AWS
 Os segredos entram pela **fonte permanente da infra**, **não** pelo bloco temporário do `.env.usuarios` do bootstrap (esse bloco é regravado a cada deploy). Para a `RESEND_API_KEY`: um segredo novo no Secrets Manager (por exemplo `portal-b2b/integracao/usuarios-email`) ou uma chave nova no segredo `auth-jwt`, e o `aws-sync-env.sh` passa a escrevê-la no `.env.usuarios`, com as demais variáveis desta tabela. É um pedido à infra (PR no kit de infraestrutura).

@@ -19,6 +19,17 @@ x-app-environment: &app-environment
   JWT_KEY_ID: ${JWT_KEY_ID:-key-2026-02}
   TEMP_PASSWORD_TTL_HOURS: ${TEMP_PASSWORD_TTL_HOURS:-72}
   JWT_RSA_PRIVATE_KEY_PEM: ${JWT_RSA_PRIVATE_KEY_PEM:?Defina JWT_RSA_PRIVATE_KEY_PEM no .env}
+  # "Esqueci minha senha" (NEW-13). O compose não repassa o .env inteiro ao contêiner: só o que está listado aqui.
+  # Ausentes, a funcionalidade fica desligada (padrão) e os limites usam os padrões do serviço.
+  PASSWORD_RESET_ENABLED: ${PASSWORD_RESET_ENABLED:-false}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  PASSWORD_RESET_EMAIL_FROM: ${PASSWORD_RESET_EMAIL_FROM:-}
+  PASSWORD_RESET_CODE_TTL_MINUTES: ${PASSWORD_RESET_CODE_TTL_MINUTES:-}
+  PASSWORD_RESET_MAX_ATTEMPTS: ${PASSWORD_RESET_MAX_ATTEMPTS:-}
+  PASSWORD_RESET_LIMIT_PER_EMAIL: ${PASSWORD_RESET_LIMIT_PER_EMAIL:-}
+  PASSWORD_RESET_LIMIT_PER_IP: ${PASSWORD_RESET_LIMIT_PER_IP:-}
+  PASSWORD_RESET_LIMIT_CONFIRM_PER_IP: ${PASSWORD_RESET_LIMIT_CONFIRM_PER_IP:-}
+  PASSWORD_RESET_LIMIT_GLOBAL: ${PASSWORD_RESET_LIMIT_GLOBAL:-}
   # Primeiro admin da plataforma (NEW-10). Deixe comentado: só o ambiente "integracao" da AWS recebe estas variáveis,
   # injetadas pela infraestrutura. Em teste local, descomente e defina os valores no .env (fora do Git), depois remova.
   # O hash tem `$`: no .env use aspas simples (PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$argon2id$...'), senão o
