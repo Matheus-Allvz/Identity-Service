@@ -286,10 +286,10 @@ classDiagram
 #### Especificação das 4 Personas Pré-Configuradas:
 | Persona | Ícone | Credenciais Seed | Perfil / Função | Tenants e Escopos Vinculados | Ação do Botão 1-Clique |
 |:---|:---:|:---|:---|:---|:---|
-| **Administrador** | 👑 | `admin@agrobrasil.com.br`<br>`SenhaForte@2026!` | `GROUP_MANAGER` | AgroBrasil Matriz (`11222333000181`)<br>Escopos: `TENANT_ADMIN`, `BUYER`, `SUPPLIER` | Preenche login, submete `POST /api/v1/auth/login`, obtém tokens e atualiza console. |
-| **Fornecedor** | 🌾 | `fornecedor@agrobrasil.com.br`<br>`SenhaForte@2026!` | `SUPPLIER_SALES` | AgroBrasil Matriz (`11222333000181`)<br>Escopos: `SUPPLIER` | Autentica vendedor corporativo de grãos/insumos. |
-| **Comprador** | 🛒 | `comprador@agrobrasil.com.br`<br>`SenhaForte@2026!` | `BUYER_OPERATOR` | Matriz (`11222333000181`) e Filial Sul (`44555666000192`)<br>Escopos: `BUYER` | Autentica operador multi-tenant para testes de troca de empresa. |
-| **Transportador** | 🚚 | `transportador@agrobrasil.com.br`<br>`SenhaForte@2026!` | `CARRIER_DISPATCHER` | AgroLog Cargas (`77888999000103`)<br>Escopos: `CARRIER` | Autentica operador de fretes e logística. |
+| **Administrador** | 👑 | `admin@agrobrasil.com.br`<br>`<senha-recebida-do-admin>` | `GROUP_MANAGER` | AgroBrasil Matriz (`11222333000181`)<br>Escopos: `TENANT_ADMIN`, `BUYER`, `SUPPLIER` | Preenche login, submete `POST /api/v1/auth/login`, obtém tokens e atualiza console. |
+| **Fornecedor** | 🌾 | `fornecedor@agrobrasil.com.br`<br>`<senha-recebida-do-admin>` | `SUPPLIER_SALES` | AgroBrasil Matriz (`11222333000181`)<br>Escopos: `SUPPLIER` | Autentica vendedor corporativo de grãos/insumos. |
+| **Comprador** | 🛒 | `comprador@agrobrasil.com.br`<br>`<senha-recebida-do-admin>` | `BUYER_OPERATOR` | Matriz (`11222333000181`) e Filial Sul (`44555666000192`)<br>Escopos: `BUYER` | Autentica operador multi-tenant para testes de troca de empresa. |
+| **Transportador** | 🚚 | `transportador@agrobrasil.com.br`<br>`<senha-recebida-do-admin>` | `CARRIER_DISPATCHER` | AgroLog Cargas (`77888999000103`)<br>Escopos: `CARRIER` | Autentica operador de fretes e logística. |
 
 #### Feedback Visual do Componente:
 - Em repouso: Card com borda sutil `border-white/10`, background `bg-slate-900/60`, avatar circular com gradiente tonal suave.

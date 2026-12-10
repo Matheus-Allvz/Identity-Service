@@ -28,7 +28,7 @@ O **Identity-Service B2B** é um serviço de identidade, autenticação e autori
 | **Transportadora** | AgroLog Transportes e Cargas Ltda | `77888999000103` | `01900000-0000-7000-8000-000000000030` | `CARRIER` |
 
 ### 2.3 Usuários de Demonstração
-> **Senha Padrão para Todos os Usuários:** `SenhaForte@2026!`
+> **Senha Padrão para Todos os Usuários:** `<senha-recebida-do-admin>`
 
 | E-mail | Nome | Perfil / Papel | Vínculos de Tenant |
 |:---|:---|:---|:---|
@@ -86,7 +86,7 @@ curl -s -X POST https://identity.matheus-alves.dev/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "admin@agrobrasil.com.br",
-    "password": "SenhaForte@2026!"
+    "password": "<senha-recebida-do-admin>"
   }' | jq .
 ```
 > O retorno contém `access_token` (token temporário), `refresh_token` e a lista `available_contexts` com os tenants vinculados.
@@ -98,7 +98,7 @@ curl -s -X POST https://identity.matheus-alves.dev/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "admin@agrobrasil.com.br",
-    "password": "SenhaForte@2026!",
+    "password": "<senha-recebida-do-admin>",
     "target_tenant_id": "01900000-0000-7000-8000-000000000010",
     "target_scope": "TENANT_ADMIN"
   }' | jq .
@@ -161,7 +161,7 @@ Para chamadas entre serviços ou rotinas sem utilizador, use Client Credentials:
 curl -s -X POST https://identity.matheus-alves.dev/api/v1/auth/token \
   -d grant_type=client_credentials \
   -d client_id=order-service \
-  -d client_secret='SenhaForte@2026!' | jq .
+  -d client_secret='<senha-recebida-do-admin>' | jq .
 ```
 > Devolve `access_token` (900 s), sem refresh token. O JWT traz `token_use: "service"` e `client_id`, além de `tenant_id`, `active_scope`, `roles` e `permissions` do papel da conta. Contas de demonstração: `order-service` (comprador da Matriz) e `catalog-service` (fornecedor da Matriz).
 
