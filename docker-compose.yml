@@ -30,6 +30,10 @@ x-app-environment: &app-environment
   PASSWORD_RESET_LIMIT_PER_IP: ${PASSWORD_RESET_LIMIT_PER_IP:-}
   PASSWORD_RESET_LIMIT_CONFIRM_PER_IP: ${PASSWORD_RESET_LIMIT_CONFIRM_PER_IP:-}
   PASSWORD_RESET_LIMIT_GLOBAL: ${PASSWORD_RESET_LIMIT_GLOBAL:-}
+  # Evento empresa_atualizada, EV-06 (NEW-12). O compose repassa só o que está listado: sem estas linhas, ligar no .env não tem efeito.
+  # Ausentes, ficam desligados (padrão). A carga inicial é temporária: ligue, confira o log e remova do .env.
+  EMPRESA_EVENT_ENABLED: ${EMPRESA_EVENT_ENABLED:-false}
+  EMPRESA_EVENT_INITIAL_LOAD: ${EMPRESA_EVENT_INITIAL_LOAD:-false}
   # Primeiro admin da plataforma (NEW-10). Deixe comentado: só o ambiente "integracao" da AWS recebe estas variáveis,
   # injetadas pela infraestrutura. Em teste local, descomente e defina os valores no .env (fora do Git), depois remova.
   # O hash tem `$`: no .env use aspas simples (PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$argon2id$...'), senão o
