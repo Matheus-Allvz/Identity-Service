@@ -55,13 +55,13 @@ Política da senha nova: 12 a 128 caracteres, com maiúscula, minúscula, númer
 
 Duas rotas anônimas:
 
-1. `POST /api/v1/auth/password-reset/request` com `{"email"}`. **Sempre `202`**, mesmo corpo, exista a conta ou não. Não diga "e-mail enviado" nem "e-mail não encontrado": use algo como "se o e-mail estiver cadastrado, você receberá um código" e mostre o campo do código.
+1. `POST /api/v1/auth/password-reset/request` com `{"email"}`. **Sempre `202`**, mesmo corpo, exista a conta ou não (só e-mail malformado dá `422 ERR-VAL-003` e corpo malformado dá `400`). Não diga "e-mail enviado" nem "e-mail não encontrado": use algo como "se o e-mail estiver cadastrado, você receberá um código" e mostre o campo do código.
 2. A pessoa recebe um e-mail com o código `XXXX-XXXX` (vale 30 minutos, uso único; um novo pedido substitui o anterior).
 3. `POST /api/v1/auth/password-reset/confirm` com `{"email","code","new_password"}`. Sucesso: `204`; depois a pessoa entra com a senha nova (todas as sessões antigas são encerradas).
 
 Telas sugeridas: (a) pedir e-mail; (b) código + nova senha, com link "pedir novo código"; (c) sucesso, voltando ao login.
 
-Erros: `401 ERR-AUTH-001` na confirmação cobre, sem distinguir, código errado/vencido/usado/esgotado (5 tentativas), limite de uso estourado e recurso desligado: mostre uma mensagem única ("código inválido ou vencido; peça um novo"). `422 ERR-VAL-003`: senha fora da política (mesma regra da seção 3) ou igual à atual; esse erro não gasta o código. `400 ERR-VAL-001`: corpo malformado. `415 ERR-REQ-004`: Content-Type errado. O pedido não tem `429` nem `Retry-After`.
+Erros: `401 ERR-AUTH-001` na confirmação cobre, sem distinguir, código errado/vencido/usado/esgotado (5 tentativas), conta suspensa ou com troca de senha pendente, limite de uso estourado e recurso desligado: mostre uma mensagem única ("código inválido ou vencido; peça um novo"). `422 ERR-VAL-003`: senha fora da política (mesma regra da seção 3) ou igual à atual; esse erro não consome o código (se a senha for igual à atual, a tentativa conta entre as 5). `400 ERR-VAL-001`: corpo malformado. `415 ERR-REQ-004`: Content-Type errado. O pedido não tem `429` nem `Retry-After`.
 
 **Estado real:** funciona na VPS. Na AWS o recurso ainda depende da infra (kit-infra#15): lá, o pedido responde `202` mas nada é enviado, e a confirmação responde `401`.
 
