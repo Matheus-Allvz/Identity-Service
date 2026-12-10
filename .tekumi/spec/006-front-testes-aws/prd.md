@@ -1,7 +1,7 @@
 # PRD 006 — Playground de testes consumindo o Identity na AWS, com o fluxo feliz e opções de teste
 
 - **Feature:** `006-front-testes-aws`
-- **Versão:** 1.2.0 · **Data:** 2026-12-09 · **Status:** Aprovado/Entregue (decisões fechadas; entrega registrada na §7.5)
+- **Versão:** 1.2.0 · **Data:** 2026-12-09 · **Status:** Aprovado/Entregue (exceto C-078 em andamento: rótulos da Q-5; decisões fechadas; entrega registrada na §7.5)
 - **v1.2 (2026-12-09), decisões da pessoa e entrega:** D-3 decidida (trocar a senha de demonstração exposta e tirar as credenciais do código); Q-3 (o administrador cria as contas de teste dos parceiros e envia a senha temporária por canal seguro); Q-4 (a VPS fica no seletor, como legado); Q-5 (rótulos "PRD (AWS, integração)", padrão, e "VPS (legado)"). Q-1 e Q-2 resolvidas pelos cartões C-072, C-074 e C-076: o CORS foi evitado por um repasse `/aws-api` no Caddy da VPS, sem CORS no serviço e sem depender do gateway. O que os cartões C-071 a C-076 entregaram está na §7.5. Nenhum AC foi criado, alterado nem renumerado: os IDs seguem congelados.
 - **v1.1 (2026-12-08), decisões da pessoa:** D-1 aceita (hospedagem em `pages-identity.matheus-alves.dev`); **D-2: sem CORS no serviço** (AC-003.3 a AC-003.9 deprecados; se o bloqueio se confirmar, o pedido vai à infra, para o gateway); a **validação do bloqueio** (preflight `OPTIONS` e teste no navegador) é o primeiro passo da implementação (AC-003.10 a AC-003.13); D-4: o ambiente padrão e preferido é a AWS de integração (AC-001.7 e AC-001.8; a pessoa chama esse ambiente de "PRD", ver Q-5); D-3 segue a confirmar.
 - **Autor(es):** Curie (PO) · **Cartão:** C-070 · **Prioridade global:** P1
@@ -13,7 +13,7 @@ Estamos construindo, **sobre o playground que já existe em `pages/`**, o acesso
 **Brownfield (reuso vs novo):**
 - Reuso: `pages/index.html` e `pages/js/` (`api.js` com os ambientes, `app.js`, `catalog.js` com as ações A01 a A23, `runner.js` com as jornadas J-01 a J-08, `personas.js`, `chaos.js`, `crypto.js` com a validação do JWKS), o especificado em `Docs/Pipeline-Acoes-Test-Page.md`, e a sessão guardada no armazenamento de sessão do navegador.
 - O catálogo atual **já cobre** as chamadas: login, contexto, refresh, logout, `me`, troca de senha (EP-16), usuário (EP-15), reemissão (EP-17 e EP-21), grupo (EP-19), equipe da plataforma (EP-20), empresa (EP-06), vínculo (EP-07) e status de empresa e de usuário (EP-08 e EP-10). Falta: o ambiente AWS, a **detecção** do certificado e do CORS, o **fluxo guiado** com o tratamento do `403 ERR-AUTH-011`, as ações de recuperação de senha (EP-24 e EP-25), o armazenamento das credenciais fora do código e a hospedagem acessível à equipe externa.
-- **Investigação (2026-12-08):** o código do serviço **não tem CORS** (nenhuma política de origens em `src/`), e o repositório não traz a configuração do gateway (fica no kit de infraestrutura). Portanto, hoje uma página servida de outro domínio **só funciona se o gateway devolver os cabeçalhos de CORS**, e isso não está confirmado `[PRECISA CLAREZA: Q-1]`.
+- **Investigação (2026-12-08):** o código do serviço **não tem CORS** (nenhuma política de origens em `src/`), e o repositório não traz a configuração do gateway (fica no kit de infraestrutura). Portanto, hoje uma página servida de outro domínio **só funciona se o gateway devolver os cabeçalhos de CORS**, e isso não estava confirmado na v1.0; a Q-1 foi respondida em 2026-12-08 (§7.2).
 - `Docs/Pipeline-Acoes-Test-Page.md` descreve só as ações A01 a A12 e quatro ambientes; está defasado em relação ao código (A01 a A23).
 - **Problema de segurança existente:** `personas.js` e `runner.js` trazem e-mails e senhas de seed escritos no código do repositório. Isso contraria o item 5 do pedido e é tratado no REQ-009.
 
@@ -53,8 +53,8 @@ Tags: `[unit]` = lógica pura do playground (módulos sem tela), rodável em Nod
 
 - `AC-001.1` `[unit]` — QUANDO a lista de ambientes é montada ENTÃO o sistema DEVE incluir um ambiente AWS de integração além de produção, stage, dev e local.
 - `AC-001.2` `[unit]` — QUANDO o ambiente AWS é selecionado ENTÃO o sistema DEVE usar a base configurada para ele em todas as chamadas e na busca do JWKS.
-- `AC-001.3` `[unit]` — QUANDO a base do ambiente AWS é definida ENTÃO ela DEVE vir de um único ponto de configuração, para ser trocada quando a infraestrutura confirmar o endereço oficial `[PRECISA CLAREZA: Q-2]`.
-- `AC-001.4` `[manual]` — QUANDO o seletor é exibido ENTÃO ele DEVE mostrar, para o ambiente AWS e para o da VPS, rótulos, selos e descrições que os distingam sem ambiguidade `[PRECISA CLAREZA: Q-5, rótulos]`.
+- `AC-001.3` `[unit]` — QUANDO a base do ambiente AWS é definida ENTÃO ela DEVE vir de um único ponto de configuração, para ser trocada quando a infraestrutura confirmar o endereço oficial (Q-2 resolvida, ver §7.2).
+- `AC-001.4` `[manual]` — QUANDO o seletor é exibido ENTÃO ele DEVE mostrar, para o ambiente AWS e para o da VPS, rótulos, selos e descrições que os distingam sem ambiguidade (rótulos decididos em Q-5: "PRD (AWS, integração)" e "VPS (legado)").
 - `AC-001.7` `[unit]` — QUANDO a página abre sem ambiente salvo pela pessoa ENTÃO o sistema DEVE selecionar o ambiente AWS de integração como padrão (D-4).
 - `AC-001.8` `[manual]` — QUANDO a pessoa já escolheu outro ambiente ENTÃO a página DEVE manter a escolha dela na próxima abertura.
 - `AC-001.5` `[unit]` — QUANDO o ambiente selecionado muda ENTÃO o sistema DEVE descartar tokens e contexto da sessão anterior.
@@ -167,17 +167,19 @@ Tags: `[unit]` = lógica pura do playground (módulos sem tela), rodável em Nod
 
 | REQ | ACs | Status |
 |-----|-----|--------|
-| REQ-001 | AC-001.1 a AC-001.8 | Pendente |
-| REQ-002 | AC-002.1 a AC-002.6 | Pendente |
-| REQ-003 | AC-003.1, AC-003.2 e AC-003.10 a AC-003.13 (os de número 3 a 9 foram deprecados) | Pendente |
-| REQ-004 | AC-004.1 a AC-004.8 | Pendente |
-| REQ-005 | AC-005.1 a AC-005.6 | Pendente |
-| REQ-006 | AC-006.1 a AC-006.7 | Pendente |
-| REQ-007 | AC-007.1 a AC-007.6 | Pendente |
-| REQ-008 | AC-008.1 a AC-008.6 | Pendente |
-| REQ-009 | AC-009.1 a AC-009.8 | Pendente |
-| REQ-010 | AC-010.1 a AC-010.6 | Pendente |
-| REQ-011 | AC-011.1 a AC-011.3 | Pendente |
+| REQ-001 | AC-001.1 a AC-001.8 | Entregue, exceto os rótulos da Q-5 (AC-001.4): C-078 em andamento (o código publicado ainda mostra "AWS (integração)" e "VPS (dados reais)") |
+| REQ-002 | AC-002.1 a AC-002.6 | Entregue (C-071) |
+| REQ-003 | AC-003.1, AC-003.2 e AC-003.10 a AC-003.13 (os de número 3 a 9 foram deprecados) | Entregue (C-072 validou o bloqueio; C-074 resolveu por repasse, sem CORS) |
+| REQ-004 | AC-004.1 a AC-004.8 | Entregue (C-071, C-076) |
+| REQ-005 | AC-005.1 a AC-005.6 | Entregue (C-071) |
+| REQ-006 | AC-006.1 a AC-006.7 | Entregue (C-071, C-076) |
+| REQ-007 | AC-007.1 a AC-007.6 | Entregue (C-071) |
+| REQ-008 | AC-008.1 a AC-008.6 | Entregue (C-071) |
+| REQ-009 | AC-009.1 a AC-009.8 | Código do front (`pages/`) entregue (C-071); troca da senha nos ambientes expostos pendente (D-3, C-078). A senha de seed ainda existe fora do front (`seed-demo.sql`, `Docs/*`, `openapi.json`, testes de C#): limpeza fora do escopo deste PRD, a decidir |
+| REQ-010 | AC-010.1 a AC-010.6 | Entregue (C-073, C-074) |
+| REQ-011 | AC-011.1 a AC-011.3 | Parcial (C-074 atualizou `Docs/Playground-Testes-AWS.md`; `Docs/Pipeline-Acoes-Test-Page.md` a conferir) |
+
+A conferência visual em navegador (os ACs `[manual]`) é feita pela pessoa.
 
 ## 5. Métricas de sucesso
 
@@ -211,7 +213,7 @@ Tags: `[unit]` = lógica pura do playground (módulos sem tela), rodável em Nod
 
 | ID | Decisão | Proposta do PO |
 |----|---------|----------------|
-| D-1 | **Hospedagem:** (a) o domínio `pages-identity.matheus-alves.dev` já descrito na documentação (VPS, certificado público); (b) GitHub Pages; (c) arquivo local distribuído à equipe. Conferir se a (a) já está no ar: o repositório não tem rotina de publicação de `pages/`. | (a), por ter origem fixa e certificado público, desde que a pessoa confirme que a publicação existe ou crie. A (c) tem origem nula e piora o CORS. A (b) só serve se o repositório (ou uma cópia só de `pages/`) puder ser público, sem credenciais. `[PRECISA CLAREZA]` |
+| D-1 | **Hospedagem:** (a) o domínio `pages-identity.matheus-alves.dev` já descrito na documentação (VPS, certificado público); (b) GitHub Pages; (c) arquivo local distribuído à equipe. Conferir se a (a) já está no ar: o repositório não tem rotina de publicação de `pages/`. | (a), por ter origem fixa e certificado público, desde que a pessoa confirme que a publicação existe ou crie. A (c) tem origem nula e piora o CORS. A (b) só serve se o repositório (ou uma cópia só de `pages/`) puder ser público, sem credenciais. **Decidida em 2026-12-08: (a); publicada pela C-073.** |
 | D-2 | **CORS no serviço?** | **Decidida pela pessoa em 2026-12-08: NÃO.** Se o bloqueio se confirmar (REQ-003), o pedido de CORS vai à infra, para o gateway. |
 | D-3 | **Senha de demonstração na VPS:** trocar a senha de seed, hoje escrita no código e pública no repositório. | **Decidida pela pessoa em 2026-12-09:** trocar a senha de demonstração exposta e tirar as credenciais do código (REQ-009). A remoção do código está entregue (C-071); a **troca da senha nos ambientes expostos é uma operação fora do repositório, pendente**. |
 | D-4 | **Ambiente padrão do front.** | **Decidida pela pessoa em 2026-12-08:** o padrão e preferido é a AWS de integração (que a pessoa chama de "PRD"). A VPS segue selecionável, com aviso de dados reais (AC-010.6). Reafirmada em 2026-12-09 por Q-4 e Q-5. |
@@ -238,8 +240,23 @@ Como diagnosticar certificado versus CORS no navegador; como executar a validaç
 | Certificado autoassinado muda de endereço quando o balanceador é recriado | Risco | Infraestrutura | `[PREMISSA]` mitigado por AC-001.3 |
 | Senha de seed já exposta no histórico do repositório | Risco | A pessoa | D-3 decidida; troca nos ambientes expostos pendente de operação |
 | Escrita acidental em produção pelo playground público | Risco | A pessoa | mitigado por AC-010.6 e D-4 |
-| O pedido de CORS ao gateway demora e bloqueia o uso da página | Risco | Infraestrutura | `[PRECISA CLAREZA: Q-1]` mitigado por AC-003.10 (validar antes de tudo) e AC-003.12 |
+| O pedido de CORS ao gateway demora e bloqueia o uso da página | Risco | Infraestrutura | Mitigado: o repasse `/aws-api` dispensa o CORS; AC-003.10 a AC-003.12 cumpridos (bloqueio confirmado e pedido aberto) |
 | O diagnóstico de certificado versus CORS não é confiável em todos os navegadores | Risco | Arquiteto | `[PREMISSA]` mitigado por AC-002.4 |
+
+### 7.5 Entrega registrada (cartões C-071 a C-076)
+
+| Cartão | Entregou | REQ/AC atendidos |
+|--------|----------|------------------|
+| C-071 | Extensão do playground: ambiente AWS, diagnóstico de certificado e CORS, fluxo guiado, primeiro acesso, opções do administrador e de erros, recuperação de senha atrás de interruptor, credenciais só em campos | REQ-001, REQ-002, REQ-004 a REQ-009 |
+| C-072 | Validação do bloqueio de CORS no gateway e pedido à infra | AC-003.1, AC-003.10 a AC-003.12 |
+| C-073 | Publicação de `pages/` em `pages-identity.matheus-alves.dev` por passo de deploy | REQ-010 |
+| C-074 | Repasse `/aws-api` no Caddy e base relativa no front; `Docs/Playground-Testes-AWS.md` atualizado | REQ-003 (sem CORS), AC-001.2, AC-001.3, AC-010.5 |
+| C-075 | Pedidos de operação das features 004 e 005 | fora do escopo deste PRD |
+| C-076 | Correção dos marcadores do catálogo e do fluxo guiado; documentação indisponível na AWS | REQ-004, AC-006.4 |
+
+**Em andamento:** C-078 (Hertz): rótulos da Q-5 ("PRD (AWS, integração)" e "VPS (legado)", AC-001.4), ainda sem commit; hoje o código publicado (93fa674) usa "AWS (integração)" e "VPS (dados reais)", e o teste de `pages/tests/playground.test.mjs` ainda proíbe "PRD".
+
+**Pendente fora do repositório:** troca da senha de demonstração nos ambientes expostos (D-3); criação das contas dos parceiros pelo administrador, com envio da senha temporária por canal seguro (Q-3); conferir `Docs/Pipeline-Acoes-Test-Page.md` (AC-011.1 e AC-011.2).
 
 ---
 
@@ -283,6 +300,6 @@ Sem constitution no projeto — nada a checar.
 - [x] Desenho técnico (o "COMO") → **`tdd`** (Arquiteto: diagnóstico certificado versus CORS, validação do bloqueio, testes do JS, remoção das credenciais)
 - [ ] Especificar e implementar → **`spec`**
 
-Antes do `spec`, a pessoa responde D-3, Q-3, Q-4 e Q-5 e a infraestrutura responde Q-1 e Q-2. A validação do bloqueio (AC-003.10 e AC-003.11) é o primeiro passo da implementação.
+Todas as decisões (D-1 a D-4) e perguntas (Q-1 a Q-5) estão fechadas na v1.2.0 e a feature foi implementada, exceto os rótulos da Q-5 (C-078 em andamento) (§7.5); resta a operação listada na §7.5.
 
 **Notas de handoff (o "COMO" fora dos requisitos):** diagnóstico por chamada opaca; cabeçalhos de CORS e resposta ao `OPTIONS` no serviço ou no gateway; organização do fluxo guiado; executor de testes do JS; publicação de `pages/`.
