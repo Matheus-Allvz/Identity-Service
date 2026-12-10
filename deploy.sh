@@ -97,6 +97,14 @@ if [ "${APPLY_DEMO_SEED:-false}" = "true" ] && [ -f seed-demo.sql ]; then
     docker exec -i identity-postgres psql -U "${POSTGRES_USER:-identity}" -d "${POSTGRES_DB:-identity}" < seed-demo.sql >/dev/null 2>&1 || true
 fi
 
+# Playground de testes: sincroniza pages/ com a pasta estática servida pelo Caddy em
+# pages-identity.matheus-alves.dev. Só essa pasta é tocada; uma falha aqui não derruba o deploy.
+PAGES_DIR="${PAGES_DIR:-/home/deploy/identity-service-pages}"
+if [ -d pages ] && [ -d "$PAGES_DIR" ]; then
+    echo "==> Sincronizando pages/ -> $PAGES_DIR"
+    rsync -rlpt --delete --exclude 'tests/' pages/ "$PAGES_DIR/" || echo "Aviso: falha ao sincronizar pages/ (o serviço não foi afetado)."
+fi
+
 echo "=================================================="
 echo "🎉 DEPLOY BLUE/GREEN CONCLUÍDO COM SUCESSO!"
 echo "Slot em produção: $TARGET_SERVICE (porta $TARGET_PORT)"

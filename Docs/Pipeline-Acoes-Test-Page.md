@@ -2,6 +2,9 @@
 ## Test & Homologation Playground — `pages-identity.matheus-alves.dev`
 ### Identity-Service B2B Multi-Tenant (.NET 10, RS256, RLS, Redis Denylist, RFC 9457)
 
+> **Atualização (feature 006, playground na AWS):** o playground em `pages/` hoje tem cinco ambientes (AWS (integração), VPS (dados reais), Stage, Dev e Local), com a AWS como padrão, e as ações A01 a A25 (A24 e A25: recuperação de senha, atrás de interruptor). As credenciais **não ficam no código**: a pessoa digita e-mail e senha em "Credenciais" (opção "lembrar nesta aba" usa só o `sessionStorage`). Para o fluxo guiado, o certificado autoassinado e o CORS, veja [`Playground-Testes-AWS.md`](Playground-Testes-AWS.md). As senhas citadas abaixo foram trocadas por marcadores.
+
+
 > **Documento Oficial de Engenharia de QA, Testes Automatizados e Homologação**  
 > **Serviço Central:** `Identity-Service` (Autoridade de Identidade, Autenticação B2B, Emissão JWT e Governança Multi-Tenant)  
 > **Destinatários:** Engenheiros de Microsserviços (Equipes 2, 8, 9 e parceiros de domínio), Engenheiros de QA, Arquitetos de Software e DevOps  
@@ -195,7 +198,7 @@ classDiagram
   ```json
   {
     "email": "admin@agrobrasil.com.br",
-    "password": "SenhaForte@2026!"
+    "password": "<senha-informada-na-página>"
   }
   ```
 - **Códigos de Resposta:**
@@ -615,7 +618,7 @@ sequenceDiagram
      - Bloqueia o ID do usuário na denylist distribuída do Redis (`denylist:user:{id}`).
      - Registra log de auditoria `USER_LOCKED` e enfileira evento Kafka `usuario_bloqueado`.
      - Responde com `401 Unauthorized` (`ERR-AUTH-001`).
-  4. Uma 6ª requisição de login é submetida (mesmo com a senha correta `SenhaForte@2026!`):
+  4. Uma 6ª requisição de login é submetida (mesmo com a senha correta `<senha-informada-na-página>`):
      - A conta está em lockout ativo; o sistema rejeita a autenticação sem sequer reprocessar o hash pesado do Argon2id, preservando os recursos da CPU.
 - **Critérios de Aceite (Asserções de QA):**
   * Todas as 5 requisições iniciais retornam `401 Unauthorized`.
@@ -773,17 +776,17 @@ X-Correlation-Id: 01900000-0000-7000-9000-000000000004
 
 Para garantir que desenvolvedores de microsserviços e analistas de QA possam validar instantaneamente todos os papéis de negócio, o banco de dados de desenvolvimento, stage e produção conta com o **Seed Corporativo do Grupo AgroBrasil** provisionado:
 
-> **Senha Padrão para Todas as Personas de Teste:** `SenhaForte@2026!`  
+> **Senha Padrão para Todas as Personas de Teste:** `<senha-informada-na-página>`  
 > **Hash Argon2id Cadastrado:** `$argon2id$v=19$m=19456,t=2,p=1$7m2IQEyIfIzFPA0zM1SDWg==$7Z8NHKBD22ZikghTgYpEIHOR2kfHNYnJTr6wniv5InM=`
 
 ### 5.1 Matriz de Personas de Teste
 
 | Persona | E-mail / Credencial | Papel Corporativo | Vínculos de Organização (Tenants) | Escopos Permitidos | Capacidades de Teste no Playground |
 |:---|:---|:---|:---|:---|:---|
-| **👑 Administrador** | `admin@agrobrasil.com.br`<br>`SenhaForte@2026!` | `GROUP_MANAGER` (Proprietário) | **Matriz AgroBrasil**<br>`11222333000181` | `TENANT_ADMIN`, `BUYER`, `SUPPLIER` | Governança completa de empresas, criação de filiais, suspensão de usuários, logout e visualização macro. |
-| **🌾 Fornecedor** | `fornecedor@agrobrasil.com.br`<br>`SenhaForte@2026!` | `SUPPLIER_SALES` (Vendedor) | **Matriz AgroBrasil**<br>`11222333000181` | `SUPPLIER` | Emissão de ofertas de grãos/insumos, negociação B2B, validação em microsserviço de fornecimentos. |
-| **🛒 Comprador** | `comprador@agrobrasil.com.br`<br>`SenhaForte@2026!` | `BUYER_OPERATOR` (Comprador) | **Matriz AgroBrasil** e<br>**Filial Sul** (`44555666000192`) | `BUYER` | **Teste Multi-Tenant:** comutação dinâmica de contexto entre Matriz e Filial sem deslogar (`switch-context`). |
-| **🚚 Transportador** | `transportador@agrobrasil.com.br`<br>`SenhaForte@2026!` | `CARRIER_DISPATCHER` (Despachante) | **AgroLog Transportes**<br>`77888999000103` | `CARRIER` | Emissão de propostas de frete, aceitação de cargas e validação de rotas em serviços de logística. |
+| **👑 Administrador** | `admin@agrobrasil.com.br`<br>`<senha-informada-na-página>` | `GROUP_MANAGER` (Proprietário) | **Matriz AgroBrasil**<br>`11222333000181` | `TENANT_ADMIN`, `BUYER`, `SUPPLIER` | Governança completa de empresas, criação de filiais, suspensão de usuários, logout e visualização macro. |
+| **🌾 Fornecedor** | `fornecedor@agrobrasil.com.br`<br>`<senha-informada-na-página>` | `SUPPLIER_SALES` (Vendedor) | **Matriz AgroBrasil**<br>`11222333000181` | `SUPPLIER` | Emissão de ofertas de grãos/insumos, negociação B2B, validação em microsserviço de fornecimentos. |
+| **🛒 Comprador** | `comprador@agrobrasil.com.br`<br>`<senha-informada-na-página>` | `BUYER_OPERATOR` (Comprador) | **Matriz AgroBrasil** e<br>**Filial Sul** (`44555666000192`) | `BUYER` | **Teste Multi-Tenant:** comutação dinâmica de contexto entre Matriz e Filial sem deslogar (`switch-context`). |
+| **🚚 Transportador** | `transportador@agrobrasil.com.br`<br>`<senha-informada-na-página>` | `CARRIER_DISPATCHER` (Despachante) | **AgroLog Transportes**<br>`77888999000103` | `CARRIER` | Emissão de propostas de frete, aceitação de cargas e validação de rotas em serviços de logística. |
 
 ### 5.2 Estrutura do Grupo Econômico e Empresas (Tenants)
 
