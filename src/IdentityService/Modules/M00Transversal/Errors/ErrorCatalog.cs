@@ -27,6 +27,7 @@ public static class ErrorCatalog
         ["ERR-CTX-006"] = (422, "Papel incompatível com os escopos ativos do Tenant"),
         ["ERR-CTX-007"] = (403, "Violação de isolamento de contexto ou permissão insuficiente"),
         ["ERR-CTX-008"] = (404, "Recurso de domínio não encontrado"),
+        ["ERR-CTX-009"] = (409, "Operação recusada por regra de proteção da conta ou do tenant"),
         ["ERR-SYS-001"] = (500, "Erro interno do servidor"),
         ["ERR-SYS-002"] = (503, "Dependência indisponível"),
     };
