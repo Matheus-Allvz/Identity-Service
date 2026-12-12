@@ -18,6 +18,8 @@ namespace IdentityService.Tests;
 public class M11EmpresaEstadoTopicoTests
 {
     private const string PreviousMigration = "20261204004614_AddUserProvisioning";
+    // Fixa o alvo nesta migração: as seguintes (ex.: AddUserManagement, gestão de usuários) mudam o esquema e os tópicos.
+    private const string ThisMigration = "20261208101733_AddEmpresaAtualizadaTopic";
     private const string NewTopic = "empresa_atualizada";
     private static readonly string[] OldTopics =
         ["empresa_cadastrada", "tenant_bloqueado", "usuario_bloqueado", "sessao_comprometida", "usuario_cadastrado"];
@@ -33,7 +35,7 @@ public class M11EmpresaEstadoTopicoTests
     public async Task AC_004_1_Migracao_AceitaOTopicoNovoEOsCincoAntigos()
     {
         var connStr = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(connStr);
+        await MigrateToAsync(connStr, ThisMigration);
 
         // A restrição tem exatamente 6 tópicos, o novo incluído.
         Assert.Equal("6", await ScalarAsync(connStr, TopicCountSql));
@@ -68,7 +70,7 @@ public class M11EmpresaEstadoTopicoTests
         var before = await ScalarAsync(connStr,
             "SELECT string_agg(id::text || '|' || topic || '|' || partition_key || '|' || headers::text || '|' || payload::text || '|' || status || '|' || retry_count::text, ';' ORDER BY id) FROM outbox_message");
 
-        await M11Module.MigrateDatabaseAsync(connStr);
+        await MigrateToAsync(connStr, ThisMigration);
 
         // As linhas anteriores ficam exatamente como estavam.
         var after = await ScalarAsync(connStr,
@@ -136,7 +138,7 @@ public class M11EmpresaEstadoTopicoTests
 
         // O resultado do script é igual ao da migração EF.
         var viaEf = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(viaEf);
+        await MigrateToAsync(viaEf, ThisMigration);
         Assert.Equal(await SchemaFingerprintAsync(viaEf), afterFirst);
 
         // O histórico tem a migração uma única vez, com o ID real que a migração EF usa, e o script o cita.
@@ -150,7 +152,7 @@ public class M11EmpresaEstadoTopicoTests
         Assert.Contains(realId, script);
 
         // Depois do script, a migração EF não tem nada pendente e o banco aceita o tópico novo.
-        await M11Module.MigrateDatabaseAsync(viaScript);
+        await MigrateToAsync(viaScript, ThisMigration);
         await InsertOutboxAsync(viaScript, NewTopic);
         Assert.Equal("6", await ScalarAsync(viaScript, TopicCountSql));
     }

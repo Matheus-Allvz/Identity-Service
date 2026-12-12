@@ -14,6 +14,12 @@ public class UserAccount
     public DateTimeOffset? LockedUntil { get; set; }
     public bool MustChangePassword { get; set; }
     public DateTimeOffset? TemporaryPasswordExpiresAt { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+    public Guid? DeletedBy { get; set; }
+    public DateTimeOffset? AnonymizedAt { get; set; }
+
+    /// <summary>Status a devolver na restauração (só ACTIVE ou SUSPENDED); preenchido se e só se Status = DELETED (ADR-26).</summary>
+    public UserStatus? StatusBeforeDelete { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

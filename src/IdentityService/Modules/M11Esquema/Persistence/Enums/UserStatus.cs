@@ -4,5 +4,6 @@ public enum UserStatus
 {
     ACTIVE,
     LOCKED,
-    SUSPENDED
+    SUSPENDED,
+    DELETED
 }
