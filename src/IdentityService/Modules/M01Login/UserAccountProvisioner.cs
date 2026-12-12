@@ -64,9 +64,10 @@ public class UserAccountProvisioner : IUserAccountProvisioner
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now.Add(_ttl.Value);
 
-        // Compare-and-set: só muda se a troca ainda está pendente e a conta não está suspensa.
+        // Compare-and-set: só muda se a troca ainda está pendente e a C1 permite a reemissão (nem suspensa, nem excluída).
         var updated = await _dbContext.UserAccounts
-            .Where(u => u.Id == userId && u.MustChangePassword && u.Status != UserStatus.SUSPENDED)
+            .Where(u => u.Id == userId && u.MustChangePassword)
+            .Where(AccountStatusRule.CanBeReactivatedFilter(ReactivationPath.TemporaryPasswordReissue))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.PasswordHash, hash)
                 .SetProperty(u => u.TemporaryPasswordExpiresAt, expiresAt)
@@ -87,12 +88,13 @@ public class UserAccountProvisioner : IUserAccountProvisioner
             .Select(u => new { u.Status })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (current == null)
+        // Conta excluída não aparece nas rotas de gestão: responde como inexistente (ERR-CTX-008, RT-6).
+        if (current == null || !AccountStatusRule.AppearsInListing(current.Status))
         {
             return new ReissueResult(ReissueOutcome.NotFound, null, null);
         }
 
-        return current.Status == UserStatus.SUSPENDED
+        return !AccountStatusRule.CanBeReactivated(current.Status, ReactivationPath.TemporaryPasswordReissue)
             ? new ReissueResult(ReissueOutcome.Suspended, null, null)
             : new ReissueResult(ReissueOutcome.NotPending, null, null);
     }

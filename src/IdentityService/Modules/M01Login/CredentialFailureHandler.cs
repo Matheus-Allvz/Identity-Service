@@ -25,7 +25,8 @@ public static class CredentialFailureHandler
         IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
-        if (user.Status == UserStatus.SUSPENDED)
+        // C1: só ACTIVE/LOCKED contam falha. SUSPENDED e DELETED (defesa em profundidade) nunca viram LOCKED.
+        if (!AccountStatusRule.CountsPasswordFailure(user.Status))
         {
             auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);

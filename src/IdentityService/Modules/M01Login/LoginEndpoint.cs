@@ -42,15 +42,21 @@ public static class LoginEndpoint
         var user = await dbContext.UserAccounts
             .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
 
-        if (user == null)
+        // C1 (TDD §4.6.1): conta DELETED é tratada como inexistente, conferida antes do bloco LOCKED e da senha,
+        // sem passar pelo contador de falhas (AC-005.4, RT-6).
+        var treatment = user == null
+            ? LoginAttemptTreatment.TreatAsNonexistent
+            : AccountStatusRule.LoginAttempt(user.Status);
+
+        if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
         {
             passwordHasher.VerifyPasswordDummy(password);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, null, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
         }
 
-        if (user.Status == UserStatus.LOCKED)
+        if (treatment == LoginAttemptTreatment.CheckLock)
         {
             if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
             {
@@ -76,7 +82,7 @@ public static class LoginEndpoint
         }
 
         // Password is valid
-        if (user.Status == UserStatus.SUSPENDED)
+        if (treatment == LoginAttemptTreatment.RejectAsSuspended)
         {
             // RN-33, RG-05: sem alterar BD
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
