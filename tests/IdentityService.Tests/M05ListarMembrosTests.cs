@@ -220,35 +220,26 @@ public class M05ListarMembrosTests
         return JsonDocument.Parse(text).RootElement.Clone();
     }
 
+    private string Url(Scenario s, string query = "") => $"/api/v1/tenants/{s.TenantId:D}/members{query}";
+
     [Fact(Timeout = 120000)]
-    public async Task AC_001_1_a_AC_001_4_Pagina2De20_ForaDaListaOExcluido_Ordenada()
+    public async Task AC_001_1_Lista_Item_ComCamposDoTdd_PapeisOrdenados_Ordenada()
     {
-        var s = await SeedAsync(25); // 1 excluído, 2 vínculos suspensos → 24 visíveis
+        var s = await SeedAsync(25);
         await using var app = CreateTestApp();
         await app.StartAsync();
         var client = ClientFor(app, s);
 
-        var page1 = await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members");
+        var page1 = await client.GetAsync(Url(s));
         Assert.Equal(HttpStatusCode.OK, page1.StatusCode);
         Assert.True(page1.Headers.CacheControl!.NoStore);
         var body1 = await ReadAsync(page1);
-        Assert.Equal(1, body1.GetProperty("page").GetInt32());
-        Assert.Equal(20, body1.GetProperty("page_size").GetInt32());
-        Assert.Equal(24, body1.GetProperty("total_items").GetInt32());
-        Assert.Equal(2, body1.GetProperty("total_pages").GetInt32());
-        Assert.Equal(20, body1.GetProperty("items").GetArrayLength());
-
-        var page2 = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?page=2"));
-        Assert.Equal(4, page2.GetProperty("items").GetArrayLength());
+        var page2 = await ReadAsync(await client.GetAsync(Url(s, "?page=2")));
 
         var names = body1.GetProperty("items").EnumerateArray().Concat(page2.GetProperty("items").EnumerateArray())
             .Select(i => i.GetProperty("name").GetString()!).ToList();
         Assert.Equal(names.OrderBy(n => n.ToLowerInvariant(), StringComparer.Ordinal).ToList(), names);
 
-        var beyond = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?page=9"));
-        Assert.Equal(0, beyond.GetProperty("items").GetArrayLength());
-
-        // item conforme o TDD §4.4 e papéis ordenados por nome
         var ana = body1.GetProperty("items").EnumerateArray().First(i => i.GetProperty("name").GetString() == "Ana Souza");
         foreach (var field in new[] { "member_id", "user_id", "name", "email", "user_status", "member_status", "is_owner", "can_view_group", "roles", "created_at" })
         {
@@ -260,23 +251,175 @@ public class M05ListarMembrosTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_001_2_FiltroDeStatusDoVinculo_E_ValoresInvalidos()
+    public async Task AC_001_2_Paginacao_Pagina2ETotais()
+    {
+        var s = await SeedAsync(25); // 1 excluído → 24 visíveis
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        var body1 = await ReadAsync(await client.GetAsync(Url(s)));
+        Assert.Equal(1, body1.GetProperty("page").GetInt32());
+        Assert.Equal(24, body1.GetProperty("total_items").GetInt32());
+        Assert.Equal(2, body1.GetProperty("total_pages").GetInt32());
+        Assert.Equal(20, body1.GetProperty("items").GetArrayLength());
+
+        var page2 = await ReadAsync(await client.GetAsync(Url(s, "?page=2")));
+        Assert.Equal(2, page2.GetProperty("page").GetInt32());
+        Assert.Equal(4, page2.GetProperty("items").GetArrayLength());
+
+        var beyond = await ReadAsync(await client.GetAsync(Url(s, "?page=9")));
+        Assert.Equal(0, beyond.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_3_FiltroDeStatusDoVinculo_E_ValoresInvalidos()
     {
         var s = await SeedAsync(25);
         await using var app = CreateTestApp();
         await app.StartAsync();
         var client = ClientFor(app, s);
 
-        var suspended = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?status=SUSPENDED"));
+        var suspended = await ReadAsync(await client.GetAsync(Url(s, "?status=SUSPENDED")));
         Assert.Equal(2, suspended.GetProperty("total_items").GetInt32());
         Assert.All(suspended.GetProperty("items").EnumerateArray(), i => Assert.Equal("SUSPENDED", i.GetProperty("member_status").GetString()));
 
-        var active = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?status=ACTIVE&page_size=100"));
+        var active = await ReadAsync(await client.GetAsync(Url(s, "?status=ACTIVE&page_size=100")));
         Assert.Equal(22, active.GetProperty("total_items").GetInt32());
 
-        foreach (var bad in new[] { "status=LOCKED", "status=active", "status=", "page=0", "page=abc", "page_size=101", "page_size=0", "q=", "q=%20%20", $"q={new string('a', 101)}" })
+        foreach (var bad in new[] { "status=LOCKED", "status=active", "status=", "status=ACTIVE&status=SUSPENDED" })
         {
-            var r = await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?{bad}");
+            var r = await client.GetAsync(Url(s, "?" + bad));
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+            Assert.Contains("ERR-VAL-001", await r.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_4_BuscaPorNomeOuEmail_SemDiferenciarMaiusculas_Trim_E_Literais()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        var ana = await ReadAsync(await client.GetAsync(Url(s, "?q=ANA")));
+        Assert.Equal(2, ana.GetProperty("total_items").GetInt32()); // "Ana Souza" (nome) e anaflora (e-mail)
+
+        var trimmed = await ReadAsync(await client.GetAsync(Url(s, "?q=%20ana%20")));
+        Assert.Equal(2, trimmed.GetProperty("total_items").GetInt32());
+
+        var percent = await ReadAsync(await client.GetAsync(Url(s, "?q=%25")));
+        Assert.Equal(1, percent.GetProperty("total_items").GetInt32()); // só "Bruno 100% Real"
+
+        foreach (var bad in new[] { "q=", "q=%20%20", $"q={new string('a', 101)}" })
+        {
+            var r = await client.GetAsync(Url(s, "?" + bad));
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+            Assert.Contains("ERR-VAL-001", await r.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_5_NenhumMembroCasa_Retorna200ComListaVazia()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        foreach (var q in new[] { "_", "%5C", "zzzinexistente" })
+        {
+            var r = await client.GetAsync(Url(s, "?q=" + q));
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            var body = await ReadAsync(r);
+            Assert.Equal(0, body.GetProperty("total_items").GetInt32());
+            Assert.Equal(0, body.GetProperty("items").GetArrayLength());
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_6_TenantAlheioOuInexistente_Retorna404()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var client = ClientFor(app, s);
+        var alheio = await client.GetAsync(Url(new Scenario(s.GroupId, s.OtherTenantId, s.TenantId)));
+        Assert.Equal(HttpStatusCode.NotFound, alheio.StatusCode);
+        Assert.Contains("ERR-CTX-008", await alheio.Content.ReadAsStringAsync());
+
+        var platform = ClientFor(app, s, platformAdmin: true);
+        Assert.Equal(HttpStatusCode.OK, (await platform.GetAsync(Url(new Scenario(s.GroupId, s.OtherTenantId, s.TenantId)))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await platform.GetAsync($"/api/v1/tenants/{Guid.NewGuid():D}/members")).StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_7_SemPermissaoOuSemToken_Retorna403Ou401()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var anon = app.GetTestClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync(Url(s))).StatusCode);
+
+        var noPerm = ClientFor(app, s, permissions: ["membro:vincular"]);
+        var forbidden = await noPerm.GetAsync(Url(s));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Contains("ERR-CTX-007", await forbidden.Content.ReadAsStringAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_8_UsuarioExcluido_NaoApareceNaLista_NemPelaBusca()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        var all = await ReadAsync(await client.GetAsync(Url(s, "?page_size=100")));
+        Assert.Equal(24, all.GetProperty("total_items").GetInt32());
+        Assert.DoesNotContain(all.GetProperty("items").EnumerateArray(), i => i.GetProperty("email").GetString() == "user0000@example.test");
+
+        var deleted = await ReadAsync(await client.GetAsync(Url(s, "?q=user0000")));
+        Assert.Equal(0, deleted.GetProperty("total_items").GetInt32());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_9_RespostaSemSegredo()
+    {
+        var s = await SeedAsync(25);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        var raw = await (await client.GetAsync(Url(s, "?page_size=100"))).Content.ReadAsStringAsync();
+        foreach (var forbiddenText in new[] { "password", "argon2", "hash", "token", "secret", "code" })
+        {
+            Assert.DoesNotContain(forbiddenText, raw, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_10_TamanhoPadrao20_LimiteMaximo100()
+    {
+        var s = await SeedAsync(125);
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = ClientFor(app, s);
+
+        var def = await ReadAsync(await client.GetAsync(Url(s)));
+        Assert.Equal(20, def.GetProperty("page_size").GetInt32());
+        Assert.Equal(20, def.GetProperty("items").GetArrayLength());
+
+        var max = await ReadAsync(await client.GetAsync(Url(s, "?page_size=100")));
+        Assert.Equal(100, max.GetProperty("items").GetArrayLength());
+
+        foreach (var bad in new[] { "page_size=101", "page_size=0", "page=0", "page=abc" })
+        {
+            var r = await client.GetAsync(Url(s, "?" + bad));
             Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
             Assert.Contains("ERR-VAL-001", await r.Content.ReadAsStringAsync());
         }
@@ -284,85 +427,21 @@ public class M05ListarMembrosTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/tenants/nao-e-uuid/members")).StatusCode);
     }
 
-    [Fact(Timeout = 120000)]
-    public async Task AC_001_3_BuscaPorNomeOuEmail_SemDiferenciarMaiusculas_E_Literais()
-    {
-        var s = await SeedAsync(25);
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var client = ClientFor(app, s);
-
-        var ana = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=ANA"));
-        Assert.Equal(2, ana.GetProperty("total_items").GetInt32()); // "Ana Souza" (nome) e anaflora (e-mail)
-
-        var trimmed = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=%20ana%20"));
-        Assert.Equal(2, trimmed.GetProperty("total_items").GetInt32());
-
-        var percent = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=%25"));
-        Assert.Equal(1, percent.GetProperty("total_items").GetInt32()); // só "Bruno 100% Real"
-
-        var underscore = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=_"));
-        Assert.Equal(0, underscore.GetProperty("total_items").GetInt32());
-
-        var backslash = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=%5C"));
-        Assert.Equal(0, backslash.GetProperty("total_items").GetInt32());
-
-        // excluído nunca aparece, nem pela busca
-        var deleted = await ReadAsync(await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?q=user0000"));
-        Assert.Equal(0, deleted.GetProperty("total_items").GetInt32());
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_001_5_a_AC_001_9_Autorizacao_Isolamento_E_SemSegredo()
-    {
-        var s = await SeedAsync(25);
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-
-        // sem token → 401
-        var anon = app.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members")).StatusCode);
-
-        // sem membro:listar → 403
-        var noPerm = ClientFor(app, s, permissions: ["membro:vincular"]);
-        var forbidden = await noPerm.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members");
-        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        Assert.Contains("ERR-CTX-007", await forbidden.Content.ReadAsStringAsync());
-
-        // tenant fora do alcance → 404 (RT-2)
-        var client = ClientFor(app, s);
-        var alheio = await client.GetAsync($"/api/v1/tenants/{s.OtherTenantId:D}/members");
-        Assert.Equal(HttpStatusCode.NotFound, alheio.StatusCode);
-        Assert.Contains("ERR-CTX-008", await alheio.Content.ReadAsStringAsync());
-
-        // PLATFORM_ADMIN: tenant existente lista; inexistente → 404
-        var platform = ClientFor(app, s, platformAdmin: true);
-        Assert.Equal(HttpStatusCode.OK, (await platform.GetAsync($"/api/v1/tenants/{s.OtherTenantId:D}/members")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await platform.GetAsync($"/api/v1/tenants/{Guid.NewGuid():D}/members")).StatusCode);
-
-        // JSON sem segredo
-        var raw = await (await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members?page_size=100")).Content.ReadAsStringAsync();
-        foreach (var forbiddenText in new[] { "password", "argon2", "hash", "token", "secret", "code" })
-        {
-            Assert.DoesNotContain(forbiddenText, raw, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
     [Fact(Timeout = 300000)]
-    public async Task AC_001_10_Desempenho_P95Abaixo500msCom1000Membros()
+    public async Task Desempenho_EP26_P95Abaixo500msCom1000Membros()
     {
         var s = await SeedAsync(1000);
         await using var app = CreateTestApp();
         await app.StartAsync();
         var client = ClientFor(app, s);
 
-        await client.GetAsync($"/api/v1/tenants/{s.TenantId:D}/members"); // aquecimento
+        await client.GetAsync(Url(s)); // aquecimento
         var samples = new List<double>();
         for (var i = 0; i < 40; i++)
         {
             var url = i % 2 == 0
-                ? $"/api/v1/tenants/{s.TenantId:D}/members?page={1 + i % 5}&page_size=20"
-                : $"/api/v1/tenants/{s.TenantId:D}/members?q=pessoa%2005&status=ACTIVE";
+                ? Url(s, $"?page={1 + i % 5}&page_size=20")
+                : Url(s, "?q=pessoa%2005&status=ACTIVE");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var r = await client.GetAsync(url);
             sw.Stop();
@@ -372,7 +451,7 @@ public class M05ListarMembrosTests
 
         samples.Sort();
         var p95 = samples[(int)Math.Ceiling(samples.Count * 0.95) - 1];
-        Console.WriteLine($"AC-001.10 p95 = {p95:F1} ms (n={samples.Count}, 1000 membros, max {samples[^1]:F1} ms)");
+        Console.WriteLine($"EP-26 p95 = {p95:F1} ms (n={samples.Count}, 1000 membros, max {samples[^1]:F1} ms)");
         Assert.True(p95 < 500, $"p95 = {p95:F1} ms");
     }
 }
