@@ -24,7 +24,10 @@ public class UserAccountStatusWriter : IUserAccountStatusWriter
         }
 
         var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
-        if (user == null)
+
+        // C1: conta DELETED não passa pelo PATCH (nem ACTIVE nem SUSPENDED); só a restauração a tira de DELETED.
+        // Responde como inexistente (ERR-CTX-008, AC-009.5, RT-6).
+        if (user == null || !AccountStatusRule.CanBeReactivated(user.Status, ReactivationPath.StatusPatch))
         {
             return null;
         }

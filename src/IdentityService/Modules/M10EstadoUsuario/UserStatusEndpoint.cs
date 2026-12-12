@@ -12,6 +12,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using IdentityService.Modules.M01Login;
 
 namespace IdentityService.Modules.M10EstadoUsuario;
 
@@ -69,7 +70,9 @@ public static class UserStatusEndpoint
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Id == targetUserId, cancellationToken);
 
-            if (targetUser == null || targetUser.PlatformRole != PlatformRole.NONE)
+            // C1: conta DELETED é tratada como inexistente (RT-6).
+            if (targetUser == null || targetUser.PlatformRole != PlatformRole.NONE ||
+                !AccountStatusRule.AppearsInListing(targetUser.Status))
             {
                 // Non-existent target or platform role != NONE makes C9 false -> 403 ERR-CTX-007
                 throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
