@@ -233,6 +233,49 @@ public class M08ContaExcluidaSessaoTests
         ContinuaExcluida(await EstadoAsync(conta.Id));
     }
 
+    // ---- RT-6: contexto único (login com contexto SINGLE, explícito ou automático) ----
+
+    /// <summary>
+    /// O login com contexto único não chama o <c>CheckUserAsync</c>: a conta <c>DELETED</c> é recusada antes, pela C1
+    /// do login (<c>LoginEndpoint</c>, "TreatAsNonexistent"), antes do <c>SingleContextResolver</c>. A troca de
+    /// contexto SINGLE com token já emitido, que passa pelo <c>CheckUserAsync</c>, está no teste AC_005_6_.
+    /// </summary>
+    [Fact(Timeout = 120000)]
+    public async Task RT_6_LoginComContextoUnico_ContaExcluida_RecusadoComoInexistenteSemSessao()
+    {
+        var conta = await SeedAsync("ACTIVE");
+        var (_, tenantId) = await SeedTenantComMembroAsync(conta.Id);
+        await ExcluirNoBancoAsync(conta.Id);
+
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        var explicito = await Send(client, HttpMethod.Post, "/api/v1/auth/login", null, new
+        {
+            email = conta.Email,
+            password = conta.Password,
+            target_tenant_id = tenantId.ToString("D"),
+            target_scope = "BUYER"
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, explicito.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCode(explicito));
+
+        var automatico = await Send(client, HttpMethod.Post, "/api/v1/auth/login", null, new
+        {
+            email = conta.Email,
+            password = conta.Password,
+            auto_context = true
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, automatico.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCode(automatico));
+
+        // Nenhuma sessão, nenhum contexto registrado, contador intacto e a conta continua DELETED.
+        Assert.Empty(await RefreshStatusesAsync(conta.Id));
+        Assert.Equal(0, await CountAuditAsync(conta.Id, "CONTEXT_SWITCHED"));
+        Assert.Equal(0, await CountAuditAsync(conta.Id, "LOGIN_SUCCESS"));
+        ContinuaExcluida(await EstadoAsync(conta.Id));
+    }
+
     // ---- RT-6: impersonation ----
 
     [Fact(Timeout = 120000)]
