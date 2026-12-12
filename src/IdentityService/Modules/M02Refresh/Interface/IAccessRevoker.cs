@@ -5,10 +5,10 @@ namespace IdentityService.Modules.M02Refresh.Interface;
 /// </summary>
 public enum RevocationOperation
 {
-    /// <summary>EP-28, EP-29, EP-32, EP-38 e suspensão por grupo: famílias que tocam os tenants, mais denylist.</summary>
+    /// <summary>EP-28, EP-29, EP-32, EP-38 e suspensão por grupo: famílias que tocam os tenants, mais denylist. EP-42 por admin também usa esta operação, com os tenants do alcance do admin.</summary>
     UserInTenants,
 
-    /// <summary>EP-30, EP-35, EP-47, suspensão global e EP-42 pelo titular: todas as famílias, mais denylist.</summary>
+    /// <summary>EP-30, EP-35, EP-47, suspensão global e EP-42 pelo titular (o EP-42 por admin usa <see cref="UserInTenants"/>): todas as famílias, mais denylist.</summary>
     UserEverywhere,
 
     /// <summary>EP-41 pelo titular: só a família, sem denylist.</summary>
@@ -41,7 +41,10 @@ public static class RevocationMatrix
 /// </summary>
 public interface IAccessRevoker
 {
-    /// <summary>Revoga conforme a matriz da operação e devolve o número de linhas de refresh revogadas.</summary>
+    /// <summary>
+    /// Revoga conforme a matriz da operação e devolve o número de <b>famílias</b> (sessões) revogadas, não de linhas
+    /// de refresh: é o valor de <c>sessions_revoked</c> da auditoria. Em operação de uma família devolve 1 se havia algo a revogar, senão 0.
+    /// </summary>
     /// <param name="tenantIds">Obrigatório em <see cref="RevocationOperation.UserInTenants"/>.</param>
     /// <param name="familyId">Obrigatório nas operações de uma família.</param>
     Task<int> RevokeAsync(

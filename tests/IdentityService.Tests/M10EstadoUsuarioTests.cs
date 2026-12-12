@@ -8,6 +8,7 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
@@ -453,6 +454,63 @@ public class M10EstadoUsuarioTests
         var member = await db.TenantMembers.AsNoTracking().FirstAsync(m => m.TenantId == tenantId && m.UserId == targetId);
         Assert.Equal(EntityStatus.ACTIVE, member.Status);
         Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetId));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(RevocationOperation.UserInTenants)]
+    [InlineData(RevocationOperation.UserEverywhere)]
+    [InlineData(RevocationOperation.FamilyByAdmin)]
+    public async Task T009_RevogadorContaFamiliasEmVezDeLinhas(RevocationOperation operation)
+    {
+        var (groupId, tenantId, _, targetId, familyId) = await SeedGroupSuspensionScenarioAsync();
+        var now = _timeProvider.GetUtcNow();
+
+        // A família gira: a linha original vira CONSUMED e nasce uma ACTIVE (2 linhas, 1 família).
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var original = await db.RefreshTokens.FirstAsync(r => r.FamilyId == familyId);
+            original.Status = RefreshTokenStatus.CONSUMED;
+            original.ConsumedAt = now;
+            db.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                FamilyId = familyId,
+                UserId = targetId,
+                TokenHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("rotated-" + familyId))),
+                Status = RefreshTokenStatus.ACTIVE,
+                ViewMode = ViewMode.SINGLE,
+                GroupId = groupId,
+                ActiveTenantId = tenantId,
+                AllowedTenants = [tenantId],
+                ActiveScope = OperationalScope.BUYER,
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        using var scope = app.Services.CreateScope();
+        var revoker = scope.ServiceProvider.GetRequiredService<IAccessRevoker>();
+
+        var count = await revoker.RevokeAsync(
+            operation,
+            targetId,
+            operation == RevocationOperation.UserInTenants ? [tenantId] : null,
+            operation == RevocationOperation.FamilyByAdmin ? familyId : null);
+        Assert.Equal(1, count);
+
+        await using var check = _fixture.CreateDbContext();
+        Assert.All(await check.RefreshTokens.AsNoTracking().Where(r => r.FamilyId == familyId).ToListAsync(),
+            r => Assert.Equal(RefreshTokenStatus.REVOKED, r.Status));
+
+        // Nada mais a revogar: segunda chamada devolve 0.
+        Assert.Equal(0, await revoker.RevokeAsync(
+            operation,
+            targetId,
+            operation == RevocationOperation.UserInTenants ? [tenantId] : null,
+            operation == RevocationOperation.FamilyByAdmin ? familyId : null));
     }
 
     private sealed class BlockUserFailingDenylist : IDenylist

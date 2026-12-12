@@ -23,30 +23,39 @@ public class AccessRevoker : IAccessRevoker
     {
         var rule = RevocationMatrix.For(operation);
 
-        int revoked;
+        if (rule.RefreshSingleFamily && familyId is null)
+        {
+            throw new ArgumentException("familyId é obrigatório para revogar uma família.", nameof(familyId));
+        }
+
+        if (rule.RefreshInTenantsOnly && tenantIds is null)
+        {
+            throw new ArgumentException("tenantIds é obrigatório para revogar por tenants.", nameof(tenantIds));
+        }
+
+        // Conta famílias (sessões), não linhas: uma família que girou N vezes tem N+1 linhas.
+        var families = (rule.RefreshInTenantsOnly && tenantIds!.Count == 0)
+            ? Array.Empty<Guid>()
+            : await _sessionStore.GetRevocableFamilyIdsAsync(
+                userId,
+                rule.RefreshInTenantsOnly ? tenantIds : null,
+                rule.RefreshSingleFamily ? familyId : null,
+                cancellationToken);
+
         if (rule.RefreshSingleFamily)
         {
-            if (familyId is null)
-            {
-                throw new ArgumentException("familyId é obrigatório para revogar uma família.", nameof(familyId));
-            }
-
-            revoked = await _sessionStore.RevokeFamilyAsync(familyId.Value, cancellationToken);
+            await _sessionStore.RevokeFamilyAsync(familyId!.Value, cancellationToken);
         }
         else if (rule.RefreshInTenantsOnly)
         {
-            if (tenantIds is null)
+            if (tenantIds!.Count > 0)
             {
-                throw new ArgumentException("tenantIds é obrigatório para revogar por tenants.", nameof(tenantIds));
+                await _sessionStore.RevokeByUserAndTenantsAsync(userId, tenantIds, cancellationToken);
             }
-
-            revoked = tenantIds.Count == 0
-                ? 0
-                : await _sessionStore.RevokeByUserAndTenantsAsync(userId, tenantIds, cancellationToken);
         }
         else
         {
-            revoked = await _sessionStore.RevokeByUserAsync(userId, cancellationToken);
+            await _sessionStore.RevokeByUserAsync(userId, cancellationToken);
         }
 
         if (rule.WritesDenylist)
@@ -55,6 +64,6 @@ public class AccessRevoker : IAccessRevoker
             await _denylist.BlockUserAsync(userId, cancellationToken);
         }
 
-        return revoked;
+        return families.Count;
     }
 }

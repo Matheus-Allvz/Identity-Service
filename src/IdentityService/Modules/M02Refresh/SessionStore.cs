@@ -85,6 +85,35 @@ public class SessionStore : ISessionStore
         return true;
     }
 
+    public async Task<IReadOnlyList<Guid>> GetRevocableFamilyIdsAsync(
+        Guid userId,
+        IReadOnlyList<Guid>? tenantIds,
+        Guid? familyId,
+        CancellationToken cancellationToken = default)
+    {
+        var live = _dbContext.RefreshTokens
+            .Where(r => r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED);
+
+        if (familyId.HasValue)
+        {
+            return await live.Where(r => r.FamilyId == familyId.Value)
+                .Select(r => r.FamilyId).Distinct().ToListAsync(cancellationToken);
+        }
+
+        if (tenantIds is null)
+        {
+            return await live.Where(r => r.UserId == userId)
+                .Select(r => r.FamilyId).Distinct().ToListAsync(cancellationToken);
+        }
+
+        // Mesma regra de RevokeByUserAndTenantsAsync: família que tem linha ACTIVE tocando o tenant.
+        return await _dbContext.RefreshTokens
+            .Where(r => r.UserId == userId && r.Status == RefreshTokenStatus.ACTIVE)
+            .Where(r => (r.ActiveTenantId.HasValue && tenantIds.Contains(r.ActiveTenantId.Value)) ||
+                        r.AllowedTenants.Any(t => tenantIds.Contains(t)))
+            .Select(r => r.FamilyId).Distinct().ToListAsync(cancellationToken);
+    }
+
     public async Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default)
     {
         var now = _timeProvider.GetUtcNow();

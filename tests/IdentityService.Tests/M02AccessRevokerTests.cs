@@ -31,7 +31,7 @@ public class M02AccessRevokerTests
 
         var n = await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.UserInTenants, user, [Guid.NewGuid()]);
 
-        Assert.Equal(2, n);
+        Assert.Equal(2, n); // famílias, não linhas
         Assert.Equal(["tenants"], store.Calls);
         Assert.Equal([user], deny.Blocked);
     }
@@ -58,7 +58,7 @@ public class M02AccessRevokerTests
 
         var n = await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.UserEverywhere, user);
 
-        Assert.Equal(3, n);
+        Assert.Equal(2, n);
         Assert.Equal(["user"], store.Calls);
         Assert.Equal([user], deny.Blocked);
     }
@@ -69,6 +69,7 @@ public class M02AccessRevokerTests
         var store = new FakeStore();
         var deny = new FakeDenylist();
 
+        store.Families = [Guid.NewGuid()];
         var n = await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.OwnFamily, Guid.NewGuid(), familyId: Guid.NewGuid());
 
         Assert.Equal(1, n);
@@ -108,6 +109,9 @@ public class M02AccessRevokerTests
     private sealed class FakeStore : ISessionStore
     {
         public List<string> Calls { get; } = [];
+        public IReadOnlyList<Guid> Families { get; set; } = [Guid.NewGuid(), Guid.NewGuid()];
+
+        public Task<IReadOnlyList<Guid>> GetRevocableFamilyIdsAsync(Guid userId, IReadOnlyList<Guid>? tenantIds, Guid? familyId, CancellationToken cancellationToken = default) => Task.FromResult(Families);
 
         public Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default) { Calls.Add("family"); return Task.FromResult(1); }
         public Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default) { Calls.Add("user"); return Task.FromResult(3); }
