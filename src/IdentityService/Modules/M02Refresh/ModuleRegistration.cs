@@ -10,6 +10,7 @@ public static class ModuleRegistration
     public static IServiceCollection AddM02Refresh(this IServiceCollection services)
     {
         services.AddScoped<ISessionStore, SessionStore>();
+        services.AddScoped<IAccessRevoker, AccessRevoker>();
         return services;
     }
 
