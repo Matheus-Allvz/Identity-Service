@@ -42,7 +42,9 @@ public class M11GestaoUsuariosPedido1ScriptTests
         var upper = script.ToUpperInvariant();
         Assert.DoesNotContain("CREATE ROLE", upper);
         Assert.DoesNotContain("CREATE USER", upper);
-        Assert.DoesNotContain("EXECUTE FORMAT", upper); // sem SQL dinâmico
+        // SQL dinâmico só no ALTER que fixa o search_path da função no schema corrente; o corpo é conferido no banco.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(upper, "EXECUTE FORMAT"));
+        Assert.Contains("EXECUTE format('ALTER FUNCTION anonymize_user_audit(uuid) SET search_path = %I, pg_temp', current_schema())", script);
         // O cabeçalho diz a ordem dos pedidos (Pedido 1 antes da fase 0, Pedido 2 antes da fase 4, antes do merge).
         Assert.Contains("ANTES da fase 0", script);
         Assert.Contains("ANTES da fase 4", script);
@@ -61,6 +63,15 @@ public class M11GestaoUsuariosPedido1ScriptTests
         await M11Module.MigrateDatabaseAsync(viaEf);
         Assert.Equal(await SchemaFingerprintAsync(viaEf), afterFirst);
         Assert.Contains("user_account.status_before_delete:character varying:16:YES", afterFirst);
+
+        // Corpo da função estático (LANGUAGE sql, sem EXECUTE/format) e search_path = schema em que o script rodou.
+        var body = (await ScalarAsync(viaScript, "SELECT prosrc FROM pg_proc WHERE proname = 'anonymize_user_audit'")).ToUpperInvariant();
+        Assert.DoesNotContain("EXECUTE", body);
+        Assert.DoesNotContain("FORMAT", body);
+        Assert.Equal("sql", await ScalarAsync(viaScript,
+            "SELECT l.lanname FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.proname = 'anonymize_user_audit'"));
+        Assert.Equal("search_path=public, pg_temp", await ScalarAsync(viaScript,
+            "SELECT array_to_string(proconfig, ';') FROM pg_proc WHERE proname = 'anonymize_user_audit'"));
 
         // 36 tipos no check de auditoria, inclusive SESSIONS_LISTED.
         Assert.Equal("36", await ScalarAsync(viaScript,
@@ -183,6 +194,50 @@ public class M11GestaoUsuariosPedido1ScriptTests
         Assert.Equal("10.2.2.2|{\"reason\": \"r\"}", await ScalarAsync(cs,
             $"SELECT ip_address||'|'||metadata::text FROM auth_audit_log WHERE user_id = '{person}' AND actor_user_id = '{admin}'"));
         Assert.Equal(adminRowBefore, await ScalarAsync(cs, $"SELECT ip_address||'|'||metadata::text FROM auth_audit_log WHERE user_id = '{admin}'"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task REQ_015_ScriptNoSchemaUsuarios_FuncaoUsaOSchemaDoServico()
+    {
+        // Como na AWS (DB_SCHEMA=usuarios, C-027): tabelas só em usuarios, nada do Identity no public, e o DBA roda o
+        // script numa sessão com search_path "usuarios, public".
+        var script = await File.ReadAllTextAsync(FindRepoFile(ScriptPath));
+        var plain = await CreateDatabaseAsync();
+        await ExecAsync(plain, "CREATE SCHEMA usuarios; GRANT USAGE ON SCHEMA usuarios TO identity_app;");
+        var cs = new NpgsqlConnectionStringBuilder(plain) { SearchPath = "usuarios,public" }.ConnectionString;
+        await MigrateToAsync(cs, PreviousMigration);
+        Assert.Equal("0", await ScalarAsync(plain,
+            "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'public'"));
+        Assert.Equal("usuarios", await ScalarAsync(cs, "SELECT current_schema()"));
+
+        // Tabela isca com o mesmo nome no public (schema compartilhado): a função não pode tocá-la.
+        await ExecAsync(plain,
+            "CREATE TABLE public.auth_audit_log (user_id uuid, actor_user_id uuid, ip_address text, metadata jsonb); " +
+            "GRANT SELECT, INSERT, UPDATE ON public.auth_audit_log TO PUBLIC;");
+
+        await ExecAsync(cs, script);
+
+        Assert.Equal("usuarios|search_path=usuarios, pg_temp", await ScalarAsync(cs,
+            "SELECT pronamespace::regnamespace::text||'|'||array_to_string(proconfig, ';') FROM pg_proc WHERE proname = 'anonymize_user_audit'"));
+        Assert.Equal("1", await ScalarAsync(cs, HistorySql));
+
+        var person = await InsertUserAsync(cs, "ACTIVE");
+        await InsertAuditAsync(cs, person, null, "{\"email\":\"x@exemplo.test\",\"reason\":\"r\"}");
+        await ExecAsync(plain,
+            $"INSERT INTO public.auth_audit_log VALUES ('{person}', NULL, '10.9.9.9', '{{\"email\":\"isca@exemplo.test\"}}'::jsonb)");
+
+        // identity_app chama a função com o search_path da sessão sem usuarios: ela acha auth_audit_log mesmo assim.
+        await using (var conn = new NpgsqlConnection(plain))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SET ROLE identity_app; SET search_path TO public; SELECT usuarios.anonymize_user_audit('{person}');";
+            Assert.Equal(1, Convert.ToInt32(await cmd.ExecuteScalarAsync()));
+        }
+        Assert.Equal("0.0.0.0|{\"reason\": \"r\"}", await ScalarAsync(cs,
+            $"SELECT ip_address||'|'||metadata::text FROM auth_audit_log WHERE user_id = '{person}'"));
+        Assert.Equal("10.9.9.9|{\"email\": \"isca@exemplo.test\"}", await ScalarAsync(plain,
+            $"SELECT ip_address||'|'||metadata::text FROM public.auth_audit_log WHERE user_id = '{person}'"));
     }
 
     private static async Task<Guid> InsertUserAsync(string cs, string status)

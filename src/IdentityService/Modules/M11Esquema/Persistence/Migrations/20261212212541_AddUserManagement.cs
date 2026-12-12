@@ -113,14 +113,16 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
             migrationBuilder.Sql("GRANT DELETE ON tenant_member, member_role TO identity_app;");
 
             // ADR-25: limpeza da auditoria na anonimização. SECURITY DEFINER (roda como o dono das tabelas, porque a
-            // aplicação não tem UPDATE em auth_audit_log), search_path fixo, uma única instrução e sem SQL dinâmico.
-            // O IP só é zerado nas linhas em que ele é da pessoa (ela agiu, ou a ação é dela mesma sem ator); as chaves
-            // pessoais de metadata saem de todas as linhas em que ela aparece. Nenhuma linha é apagada.
+            // aplicação não tem UPDATE em auth_audit_log), search_path fixo, uma única instrução e sem SQL dinâmico no
+            // corpo. O IP só é zerado nas linhas em que ele é da pessoa (ela agiu, ou a ação é dela mesma sem ator); as
+            // chaves pessoais de metadata saem de todas as linhas em que ela aparece. Nenhuma linha é apagada.
+            // O search_path da função é fixado no schema em que a migração roda (current_schema(): public localmente,
+            // usuarios na AWS), e não num schema compartilhado: senão a função procuraria auth_audit_log no lugar errado
+            // (42P01) e ficaria exposta a sequestro por nome. O format só monta este ALTER, nunca o corpo.
             migrationBuilder.Sql(@"
 CREATE OR REPLACE FUNCTION anonymize_user_audit(p_user_id uuid) RETURNS integer
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_temp
 AS $fn$
   WITH touched AS (
     UPDATE auth_audit_log
@@ -134,6 +136,11 @@ AS $fn$
   )
   SELECT count(*)::integer FROM touched;
 $fn$;
+DO $sp$
+BEGIN
+  EXECUTE format('ALTER FUNCTION anonymize_user_audit(uuid) SET search_path = %I, pg_temp', current_schema());
+END
+$sp$;
 REVOKE ALL ON FUNCTION anonymize_user_audit(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION anonymize_user_audit(uuid) TO identity_app;
 ");

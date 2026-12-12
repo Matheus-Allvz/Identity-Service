@@ -6,6 +6,9 @@
 -- erro antes de alterar qualquer coisa (a transação é desfeita) e a volta é SÓ DO CÓDIGO (TDD §9): o esquema novo
 -- fica, porque é aditivo e a versão anterior do serviço funciona com ele.
 -- Antes de rodar: subir a versão anterior do serviço (a que não tem esta migração).
+-- Se a volta falhar com erro de check (e não com "Volta recusada"), a versão nova gravou um dado novo durante a
+--   volta; nada foi alterado (a transação é desfeita). Confirme que a versão anterior já está no ar e rode de novo.
+-- Rodar no mesmo schema e search_path do Pedido 1 (DB_SCHEMA primeiro).
 -- Remove a linha da migração em "__EFMigrationsHistory"; sem isso, uma nova subida da versão nova tentaria pular a
 -- migração. Rodar duas vezes tem o mesmo efeito de rodar uma. Roda numa transação.
 -- Atenção: apaga as colunas novas (deleted_at, deleted_by, anonymized_at, status_before_delete, origin_ip); os IPs

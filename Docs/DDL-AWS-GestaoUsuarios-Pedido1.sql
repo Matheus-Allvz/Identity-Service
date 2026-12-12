@@ -6,8 +6,10 @@
 --   * Nos dois casos, o script tem de estar aplicado e confirmado pelos DBAs ANTES do merge que leva a migração.
 --     Com AUTO_MIGRATE=false, a imagem nova NÃO sobe com migração pendente; a linha em "__EFMigrationsHistory"
 --     no fim deste script é o que libera a subida.
--- Onde: no schema do serviço (o search_path do DB_SCHEMA), com o usuário dono das tabelas (o mesmo das migrações
---   anteriores). A função anonymize_user_audit fica com esse dono (SECURITY DEFINER).
+-- Onde: no schema do serviço (DB_SCHEMA; na AWS, usuarios), numa sessão em que ele é o primeiro do search_path
+--   (por exemplo, SET search_path TO usuarios, public), com o usuário dono das tabelas (o mesmo das migrações
+--   anteriores). A função anonymize_user_audit fica com esse dono (SECURITY DEFINER) e o script fixa o search_path
+--   dela no schema corrente (current_schema()), sem ajuste à mão.
 -- Pré-requisito: as migrações até 20261208101733_AddEmpresaAtualizadaTopic já aplicadas.
 -- Aditivo: a versão atual do serviço continua funcionando com o esquema novo (colunas novas são nulas, os checks
 --   antigos ficam mais largos, nada é removido).
@@ -20,7 +22,8 @@
 --   auth_audit_log ck_auth_audit_log_event_type de 16 para 36 tipos (os 20 novos, inclusive SESSIONS_LISTED, o 36º).
 --   outbox_message ck_outbox_message_topic ganha 'usuario_atualizado'.
 --   identity_app   GRANT DELETE em tenant_member e member_role (auth_audit_log e user_account seguem sem DELETE).
---   função         anonymize_user_audit(uuid): SECURITY DEFINER, search_path fixo, uma instrução, sem SQL dinâmico;
+--   função         anonymize_user_audit(uuid): SECURITY DEFINER, search_path fixo no schema do serviço, uma
+--                  instrução, sem SQL dinâmico no corpo;
 --                  REVOKE ALL FROM PUBLIC e EXECUTE só para identity_app. Altera só ip_address e metadata.
 --   role           GROUP_MANAGER ganha membro:editar, membro:remover, auditoria:ler e papel:gerenciar.
 --
@@ -88,7 +91,6 @@ GRANT DELETE ON tenant_member, member_role TO identity_app;
 CREATE OR REPLACE FUNCTION anonymize_user_audit(p_user_id uuid) RETURNS integer
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_temp
 AS $fn$
   WITH touched AS (
     UPDATE auth_audit_log
@@ -102,6 +104,13 @@ AS $fn$
   )
   SELECT count(*)::integer FROM touched;
 $fn$;
+-- search_path da função = schema em que este script roda (nunca um schema compartilhado). O format só monta este
+-- ALTER; o corpo da função continua estático.
+DO $sp$
+BEGIN
+  EXECUTE format('ALTER FUNCTION anonymize_user_audit(uuid) SET search_path = %I, pg_temp', current_schema());
+END
+$sp$;
 REVOKE ALL ON FUNCTION anonymize_user_audit(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION anonymize_user_audit(uuid) TO identity_app;
 
