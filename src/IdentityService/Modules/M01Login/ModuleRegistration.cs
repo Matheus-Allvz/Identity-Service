@@ -62,6 +62,8 @@ public static class ModuleRegistration
         app.MapPost("/api/v1/platform/users/{user_id}/temporary-password", ReissuePlatformUserPasswordEndpoint.HandleAsync);
         app.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
         app.MapPatch(DeleteUserEndpoint.Path, UpdateUserEndpoint.HandleAsync);
+        app.MapPost(RequestEmailChangeEndpoint.Path, RequestEmailChangeEndpoint.HandleAsync);
+        app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync);
         app.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
         app.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
         app.MapPasswordReset();
