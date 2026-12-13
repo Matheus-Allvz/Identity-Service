@@ -73,4 +73,33 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
         return new AccountUnlockResult(true, changed, user.Status, user.FailedLoginAttempts, user.LockedUntil);
     }
+
+    public async Task<AccountRestoreResult> RestoreAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user == null)
+        {
+            return new AccountRestoreResult(AccountRestoreOutcome.NotFound, null);
+        }
+
+        if (user.AnonymizedAt != null)
+        {
+            return new AccountRestoreResult(AccountRestoreOutcome.Anonymized, null);
+        }
+
+        if (user.Status != UserStatus.DELETED)
+        {
+            return new AccountRestoreResult(AccountRestoreOutcome.NotDeleted, user);
+        }
+
+        // C1 (ADR-26): SUSPENDED continua SUSPENDED; ACTIVE (e o LOCKED de antes, já normalizado na exclusão) volta ACTIVE.
+        // O check ck_user_account_deleted_state exige limpar status_before_delete junto com a saída de DELETED.
+        user.Status = AccountStatusRule.RestoreTarget(user.StatusBeforeDelete);
+        user.StatusBeforeDelete = null;
+        user.DeletedAt = null;
+        user.DeletedBy = null;
+        user.UpdatedAt = _timeProvider.GetUtcNow();
+
+        return new AccountRestoreResult(AccountRestoreOutcome.Restored, user);
+    }
 }

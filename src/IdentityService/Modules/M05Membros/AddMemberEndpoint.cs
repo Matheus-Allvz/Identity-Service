@@ -3,6 +3,7 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -65,7 +66,8 @@ public static class AddMemberEndpoint
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
-        if (user == null)
+        // C1: conta DELETED é tratada como inexistente (REQ-005, RT-6); não ganha vínculo.
+        if (user == null || !AccountStatusRule.AppearsInListing(user.Status))
         {
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
         }

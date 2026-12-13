@@ -9,6 +9,7 @@ using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -38,10 +39,16 @@ public class M01ExcluirUsuarioTests
         _fixture = fixture;
     }
 
-    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null) =>
+    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null,
+        bool eventoLigado = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            if (eventoLigado)
+            {
+                builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
+            }
+
             builder.UseSetting("DB_CONNECTION_STRING", connectionString ?? _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
             builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
@@ -673,5 +680,163 @@ public class M01ExcluirUsuarioTests
         await using var cmd = new NpgsqlCommand(sql, c);
         cmd.Parameters.AddWithValue("id", id);
         return (string)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    // ==== T-018: EP-31 restaurar (AC-005.12 a AC-005.14) ====
+
+    private static Task<HttpResponseMessage> Restore(HttpClient client, string bearer, Guid target)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{target:D}/restore");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return client.SendAsync(req);
+    }
+
+    private async Task<string?> RestoredStatusAuditAsync(Guid userId)
+    {
+        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
+        await c.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "SELECT metadata->>'restored_status' FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_RESTORED'", c);
+        cmd.Parameters.AddWithValue("id", userId);
+        return (string?)await cmd.ExecuteScalarAsync();
+    }
+
+    /// <summary>
+    /// Volta ao status de antes da exclusão (ADR-26): ACTIVE entra com a senha de antes, SUSPENDED continua recusado
+    /// como suspenso, LOCKED de antes volta ACTIVE. Mesmo id, e-mail e vínculo; as três colunas de exclusão ficam nulas;
+    /// auditoria USER_RESTORED com restored_status. Uma segunda chamada responde 200 sem nova auditoria.
+    /// </summary>
+    [Theory(Timeout = 120000)]
+    [InlineData("ACTIVE", false, 0, "ACTIVE")]
+    [InlineData("LOCKED", true, 5, "ACTIVE")]
+    [InlineData("SUSPENDED", false, 0, "SUSPENDED")]
+    public async Task AC_005_12_AC_005_14_Restauracao_VoltaAoStatusDeAntesComVinculoEAuditoria(
+        string status, bool locked, int failed, string esperado)
+    {
+        var admin = await SeedAdminAsync();
+        var alvo = await SeedAsync(status, failedAttempts: failed, locked: locked);
+        await SeedTenantComMembroAsync(alvo.Id);
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
+
+        var response = await Restore(client, Token(admin.Id), alvo.Id);
+
+        await Is(response, HttpStatusCode.OK);
+        using (var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()))
+        {
+            var root = doc.RootElement;
+            Assert.Equal(alvo.Id.ToString("D"), root.GetProperty("user_id").GetString());
+            Assert.Equal(alvo.Email, root.GetProperty("email").GetString());
+            Assert.Equal("Conta Teste", root.GetProperty("name").GetString());
+            Assert.Equal(esperado, root.GetProperty("status").GetString());
+            Assert.Equal("NONE", root.GetProperty("platform_role").GetString());
+            Assert.NotNull(root.GetProperty("restored_at").GetString());
+        }
+
+        var estado = await EstadoAsync(alvo.Id);
+        Assert.Equal(esperado, estado.Status);
+        Assert.Null(estado.StatusBeforeDelete);
+        Assert.Null(estado.DeletedAt);
+        Assert.Null(estado.DeletedBy);
+        Assert.Equal(1, await ScalarAsync("SELECT count(*) FROM tenant_member WHERE user_id = @id", alvo.Id));
+        Assert.Equal(esperado, await RestoredStatusAuditAsync(alvo.Id));
+        Assert.Equal(0, await CountOutboxAsync(alvo.Id));
+
+        var login = await client.PostAsync("/api/v1/auth/login", Json(new { email = alvo.Email, password = alvo.Password }));
+        if (esperado == "ACTIVE")
+        {
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        }
+        else
+        {
+            await Is(login, HttpStatusCode.Forbidden, "ERR-AUTH-004");
+        }
+
+        // Repetida (inclusive logo depois de voltar SUSPENDED): 200 com o estado atual, sem efeito.
+        var repetida = await Restore(client, Token(admin.Id), alvo.Id);
+        await Is(repetida, HttpStatusCode.OK);
+        using (var doc = JsonDocument.Parse(await repetida.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("restored_at").ValueKind);
+        }
+
+        Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_RESTORED"));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData("SUPPORT_AGENT")]
+    [InlineData("ACT")]
+    public async Task AC_005_13_SoPlatformAdminSemAct_SenaoRecebe403(string ator)
+    {
+        var admin = await SeedAdminAsync();
+        var alvo = await SeedAsync();
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
+
+        var token = ator == "ACT"
+            ? Token(admin.Id, act: new ActorClaim(admin.Id, "TCK-018"))
+            : Token(admin.Id, PlatformRole.SUPPORT_AGENT);
+        await Is(await Restore(client, token, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        Assert.Equal("DELETED", (await EstadoAsync(alvo.Id)).Status);
+        Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_RESTORED"));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_12_Restauracao_Inexistente404_EAnonimizada409SemMudar()
+    {
+        var admin = await SeedAdminAsync();
+        var anonimizada = await SeedAsync();
+        await ExecAsync(_fixture.GetConnectionString(),
+            "UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now(), anonymized_at = now() " +
+            $"WHERE id = '{anonimizada.Id}'");
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        await Is(await Restore(client, Token(admin.Id), Guid.NewGuid()), HttpStatusCode.NotFound, "ERR-CTX-008");
+        await Is(await Restore(client, Token(admin.Id), anonimizada.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
+
+        var estado = await EstadoAsync(anonimizada.Id);
+        Assert.Equal("DELETED", estado.Status);
+        Assert.Equal("ACTIVE", estado.StatusBeforeDelete);
+        Assert.Equal(0, await CountAuditAsync(anonimizada.Id, "USER_RESTORED"));
+    }
+
+    /// <summary>Com o interruptor ligado, o EV-07 leva change RESTORED e o status restaurado (não DELETED).</summary>
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_14_ComEventoLigado_RestauracaoGravaRestoredComOStatusRestaurado()
+    {
+        var admin = await SeedAdminAsync();
+        var alvo = await SeedAsync("SUSPENDED");
+        await using var factory = Criar(eventoLigado: true);
+        var client = factory.CreateClient();
+        await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
+
+        await Is(await Restore(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK);
+
+        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
+        await c.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @k", c);
+        cmd.Parameters.AddWithValue("k", alvo.Id.ToString("D"));
+        var payloads = new List<string>();
+        await using (var reader = await cmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                payloads.Add(reader.GetString(0));
+            }
+        }
+
+        Assert.Equal(2, payloads.Count);
+        var mudancas = payloads.Select(p =>
+        {
+            using var doc = JsonDocument.Parse(p);
+            var payload = doc.RootElement.GetProperty("payload");
+            return (Change: payload.GetProperty("change").GetString(), Status: payload.GetProperty("status").GetString());
+        }).ToList();
+        Assert.Contains(("DELETED", "DELETED"), mudancas);
+        Assert.Contains(("RESTORED", "SUSPENDED"), mudancas);
     }
 }
