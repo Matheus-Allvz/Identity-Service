@@ -894,6 +894,27 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant_id}/members/{member_id}/status": {
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "setMemberStatus",
+        "summary": "Suspender ou reativar membro no tenant",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] }, "reason": { "type": "string", "minLength": 1, "maxLength": 500 } }, "additionalProperties": false } } } },
+        "responses": {
+          "200": { "description": "Detalhe do membro" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members/{member_id}/roles": {
       "put": {
         "tags": ["Governança"],
