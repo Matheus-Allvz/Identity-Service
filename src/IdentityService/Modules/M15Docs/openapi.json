@@ -760,6 +760,25 @@
         }
       }
     },
+    "/api/v1/roles": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listRoles",
+        "summary": "Catálogo de papéis",
+        "description": "Exige `PLATFORM_ADMIN` ou token com `membro:listar`. `tenant_id` opcional: quem não é `PLATFORM_ADMIN` usa o do token e, se informar outro, ele tem de estar em `allowed_tenants` (senão 404). Sem paginação; ordem por escopo e nome. Antes dos papéis personalizados só devolve os globais (`tenant_id` nulo). Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "tenant_id", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Papéis visíveis", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" }, "permissions": { "type": "array", "items": { "type": "string" } }, "tenant_id": { "type": ["string", "null"], "format": "uuid" } } } } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `tenant_id` malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem `membro:listar`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance ou inexistente" }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
       "post": {
         "tags": ["Governança"],

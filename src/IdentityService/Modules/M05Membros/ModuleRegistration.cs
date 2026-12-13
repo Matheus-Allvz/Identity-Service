@@ -18,6 +18,7 @@ public static class ModuleRegistration
         endpoints.MapPost("/api/v1/tenants/{tenant_id}/members", AddMemberEndpoint.HandleAsync);
         endpoints.MapPost("/api/v1/tenants/{tenant_id}/users", CreateUserEndpoint.HandleAsync);
         endpoints.MapPost("/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password", ReissueTemporaryPasswordEndpoint.HandleAsync);
+        endpoints.MapGet("/api/v1/roles", ListRolesEndpoint.HandleAsync);
         return endpoints;
     }
 }
