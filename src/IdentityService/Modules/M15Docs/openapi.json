@@ -1183,6 +1183,21 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/restore": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "restoreUser",
+        "summary": "Restaurar usuário excluído",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Conta restaurada ao status de antes da exclusão (ou já não estava excluída)" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` conta anonimizada" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/status": {
       "patch": {
         "tags": ["Governança"],
