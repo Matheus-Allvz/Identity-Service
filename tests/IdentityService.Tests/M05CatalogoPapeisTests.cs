@@ -154,6 +154,9 @@ public class M05CatalogoPapeisTests
     private async Task<Scenario> SeedAsync()
     {
         await _fixture.CleanDatabaseAsync();
+        // Outras classes semeiam papéis extras e a limpeza não os apaga; o catálogo global só tem os 4 semeados.
+        await using (var cleanup = _fixture.CreateDbContext())
+            await cleanup.Roles.Where(r => !SeededNames.Contains(r.Name)).ExecuteDeleteAsync();
         var now = _timeProvider.GetUtcNow();
         var groupId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
