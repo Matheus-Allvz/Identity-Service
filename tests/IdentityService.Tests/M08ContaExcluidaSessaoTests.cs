@@ -4,12 +4,15 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M07Chaves;
+using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -85,7 +88,7 @@ public class M08ContaExcluidaSessaoTests
         Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
     }
 
-    private async Task<(Guid GroupId, Guid TenantId)> SeedTenantComMembroAsync(Guid userId)
+    private async Task<(Guid GroupId, Guid TenantId)> SeedTenantComMembroAsync(Guid userId, bool isOwner = true)
     {
         var now = DateTimeOffset.UtcNow;
         var groupId = Guid.NewGuid();
@@ -95,7 +98,7 @@ public class M08ContaExcluidaSessaoTests
         db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = "Grupo Teste", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
         db.Tenants.Add(new Tenant { Id = tenantId, GroupId = groupId, Cnpj = cnpj, LegalName = "Tenant Teste", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
         db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now });
-        db.TenantMembers.Add(new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.TenantMembers.Add(new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = isOwner, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync();
         return (groupId, tenantId);
     }
@@ -325,6 +328,55 @@ public class M08ContaExcluidaSessaoTests
         Assert.Equal("ERR-CTX-008", await ErrorCode(response));
         ContinuaExcluida(await EstadoAsync(alvo.Id), failedAttempts: 3);
         Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_STATUS_CHANGED"));
+    }
+
+    // ---- AC-009.5 + RT-6: PATCH de status por grupo ----
+
+    /// <summary>
+    /// Caminho por grupo (TENANT_ADMIN com <c>usuario:suspender</c>): alvo inexistente responde <c>403 ERR-CTX-007</c>
+    /// (contrato anterior, a C9 fica falsa), e a conta excluída responde igual, para não se distinguir de inexistente.
+    /// O <c>404</c> é só do caminho global. O alvo é membro comum (não dono) do grupo: sem a C1 no endpoint, o PATCH
+    /// passaria e gravaria o vínculo.
+    /// </summary>
+    [Theory(Timeout = 120000)]
+    [InlineData("ACTIVE")]
+    [InlineData("SUSPENDED")]
+    public async Task AC_009_5_RT_6_PatchDeStatusPorGrupo_ContaExcluida_403IgualAInexistenteENadaMuda(string novoStatus)
+    {
+        var admin = await SeedAsync("ACTIVE");
+        var alvo = await SeedAsync("ACTIVE", failedAttempts: 3);
+        var (groupId, tenantId) = await SeedTenantComMembroAsync(alvo.Id, isOwner: false);
+        await ExcluirNoBancoAsync(alvo.Id);
+
+        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: admin.Id,
+            FamilyId: Guid.NewGuid(),
+            PlatformRole: PlatformRole.NONE,
+            ViewMode: ViewMode.SINGLE,
+            GroupId: groupId,
+            TenantId: tenantId,
+            AllowedTenants: [tenantId],
+            ActiveScope: OperationalScope.TENANT_ADMIN,
+            Roles: [],
+            Permissions: ["usuario:suspender"])).AccessToken;
+
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        var body = new { status = novoStatus, reason = "Teste de conta excluida" };
+
+        var inexistente = await Send(client, HttpMethod.Patch, $"/api/v1/users/{Guid.NewGuid():D}/status", token, body);
+        var excluida = await Send(client, HttpMethod.Patch, $"/api/v1/users/{alvo.Id:D}/status", token, body);
+
+        Assert.Equal(HttpStatusCode.Forbidden, inexistente.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, excluida.StatusCode);
+        Assert.Equal("ERR-CTX-007", await ErrorCode(inexistente));
+        Assert.Equal("ERR-CTX-007", await ErrorCode(excluida));
+        ContinuaExcluida(await EstadoAsync(alvo.Id), failedAttempts: 3);
+        Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_STATUS_CHANGED"));
+
+        await using var db = _fixture.CreateDbContext();
+        var vinculo = db.TenantMembers.Single(m => m.TenantId == tenantId && m.UserId == alvo.Id);
+        Assert.Equal(EntityStatus.ACTIVE, vinculo.Status);
     }
 
     // ---- RT-6: cadastro com o e-mail reservado por conta excluída (AC-005.10 completo é da T-017) ----
