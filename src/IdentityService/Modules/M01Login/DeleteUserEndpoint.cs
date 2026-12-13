@@ -7,6 +7,7 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 
 namespace IdentityService.Modules.M01Login;
@@ -30,6 +31,7 @@ public static class DeleteUserEndpoint
         IUserPendingCodes pendingCodes,
         IAccessRevoker accessRevoker,
         IAuditLog auditLog,
+        IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
@@ -86,6 +88,9 @@ public static class DeleteUserEndpoint
                 reason,
                 previous_status = result.PreviousStatus!.Value.ToString()
             });
+
+        // C12 (EV-07, AC-005.8): na mesma transação; com o interruptor desligado nada é gravado.
+        eventOutbox.EnqueueUserUpdated(targetUserId, "DELETED", "DELETED");
 
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
