@@ -24,6 +24,8 @@ public class ArquiteturaEscritaTests
         "UpdateUserEndpoint",       // EP-33
         "UnlockUserEndpoint",       // EP-37
         "SetMemberStatusEndpoint",  // EP-38
+        "AnonymizationRequestEndpoint", // EP-46
+        "AnonymizeUserEndpoint",    // EP-47
     };
 
     // Rotas de escrita que já existiam antes da gestão de usuários (fora do escopo do C14 desta fase) ou que são

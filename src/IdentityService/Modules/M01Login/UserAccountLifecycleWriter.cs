@@ -102,4 +102,44 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
         return new AccountRestoreResult(AccountRestoreOutcome.Restored, user);
     }
+
+    public async Task<AccountAnonymizeResult> AnonymizeAsync(Guid userId, Guid actorUserId, string discardedPasswordHash, CancellationToken cancellationToken = default)
+    {
+        // Leitura com trava de linha (TDD §4.6.8 passo 1); a entidade fica rastreada para a gravação.
+        var user = await _dbContext.UserAccounts
+            .FromSql($"SELECT * FROM user_account WHERE id = {userId} FOR UPDATE")
+            .SingleOrDefaultAsync(cancellationToken);
+        if (user == null)
+        {
+            return new AccountAnonymizeResult(AccountAnonymizeOutcome.NotFound, false);
+        }
+
+        if (user.AnonymizedAt != null)
+        {
+            return new AccountAnonymizeResult(AccountAnonymizeOutcome.AlreadyAnonymized, true);
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var previouslyDeleted = user.Status == UserStatus.DELETED;
+        if (!previouslyDeleted)
+        {
+            // ck_user_account_deleted_state: status_before_delete junto com DELETED (ADR-26).
+            user.StatusBeforeDelete = AccountStatusRule.StatusToKeepOnDelete(user.Status);
+            user.DeletedAt = now;
+            user.DeletedBy = actorUserId;
+            user.Status = UserStatus.DELETED;
+        }
+
+        user.Name = "Usuário anonimizado";
+        user.Email = $"anon-{userId:D}@anonimizado.invalid";
+        user.PasswordHash = discardedPasswordHash;
+        user.AnonymizedAt = now;
+        user.FailedLoginAttempts = 0;
+        user.LockedUntil = null;
+        user.MustChangePassword = false;
+        user.TemporaryPasswordExpiresAt = null;
+        user.UpdatedAt = now;
+
+        return new AccountAnonymizeResult(AccountAnonymizeOutcome.Anonymized, previouslyDeleted);
+    }
 }
