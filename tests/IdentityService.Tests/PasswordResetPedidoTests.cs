@@ -6,13 +6,17 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using StackExchange.Redis;
 using Xunit;
@@ -62,6 +66,16 @@ public class PasswordResetPedidoTests
 
         public Task<bool> SendPasswordChangedAsync(string email, DateTimeOffset changedAt, CancellationToken cancellationToken = default) =>
             Task.FromResult(true);
+
+        // T-026 (C6): os outros tipos chegam já montados pelo modelo.
+        public ConcurrentQueue<(MailMessageKind Kind, string Email, PasswordResetEmailContent Content)> Messages { get; } = new();
+
+        public Task<bool> SendMessageAsync(
+            MailMessageKind kind, string email, PasswordResetEmailContent content, CancellationToken cancellationToken = default)
+        {
+            Messages.Enqueue((kind, email, content));
+            return Task.FromResult(Accept);
+        }
     }
 
     private sealed class FakeMetrics : IPasswordResetMetrics
@@ -622,5 +636,116 @@ public class PasswordResetPedidoTests
         Assert.Contains(amb.Logs.Entries, e => e.Level == LogLevel.Warning && e.Text.Contains("fila cheia") && e.Text.Contains(PasswordResetMask.Email(descartado)));
         Assert.DoesNotContain(descartado, amb.Logs.All);
         liberar.SetResult();
+    }
+
+    // ---- T-026 (C6): tipo de mensagem na fila e modelos ----
+
+    private static string Codigo() => "K7Q2-" + Random.Shared.Next(1000, 9999).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    [Fact(Timeout = 120000)]
+    public async Task T026_CadaTipo_ChegaAoDubleComOSeuModelo_EResetSegueIgual()
+    {
+        await using var amb = Criar();
+        var (convite, troca, aviso) = (NewEmail("convite"), NewEmail("troca"), NewEmail("antigo"));
+        var (codigoConvite, codigoTroca) = (Codigo(), Codigo());
+        var trocadoEm = new DateTimeOffset(2026, 12, 13, 15, 0, 0, TimeSpan.Zero);
+
+        using (var scope = amb.Factory.Services.CreateScope())
+        {
+            var mail = scope.ServiceProvider.GetRequiredService<ITransactionalMail>();
+            Assert.True(mail.SendingEnabled);
+            mail.EnqueueCodeOrFail(MailMessageKind.InviteCode, convite, codigoConvite, TimeSpan.FromHours(72));
+            mail.EnqueueCodeOrFail(MailMessageKind.EmailChangeCode, troca, codigoTroca, TimeSpan.FromMinutes(30));
+            Assert.True(mail.TryEnqueueEmailChangedNotice(aviso, trocadoEm));
+        }
+
+        // RESET_CODE pela rota de sempre: continua no SendCodeAsync, sem passar pelos modelos novos.
+        await Sentinela(amb);
+        await Esperar(() => amb.Mailer.Messages.Count == 3);
+
+        var porTipo = amb.Mailer.Messages.ToDictionary(m => m.Kind);
+        Assert.Equal(3, porTipo.Count);
+
+        var c = porTipo[MailMessageKind.InviteCode];
+        Assert.Equal(convite, c.Email);
+        Assert.Equal("Seu convite para o Portal B2B", c.Content.Subject);
+        Assert.Contains(codigoConvite, c.Content.Text);
+        Assert.Contains(codigoConvite, c.Content.Html);
+        Assert.Contains("vale por 72 horas", c.Content.Text);
+
+        var t = porTipo[MailMessageKind.EmailChangeCode];
+        Assert.Equal(troca, t.Email);
+        Assert.Equal("Seu código para confirmar o novo e-mail no Portal B2B", t.Content.Subject);
+        Assert.Contains(codigoTroca, t.Content.Text);
+        Assert.Contains("vale por 30 minutos", t.Content.Html);
+
+        var a = porTipo[MailMessageKind.EmailChangedNotice];
+        Assert.Equal(aviso, a.Email);
+        Assert.Equal("O e-mail da sua conta no Portal B2B foi alterado", a.Content.Subject);
+        Assert.Contains("13/12/2026 às 12:00 (horário de Brasília)", a.Content.Text);
+
+        Assert.DoesNotContain(amb.Mailer.Sent, s => s.Email == convite || s.Email == troca || s.Email == aviso);
+        Assert.Contains("emails:InviteCode:Ok", amb.Metrics.Calls);
+        Assert.Contains("emails:EmailChangeCode:Ok", amb.Metrics.Calls);
+        Assert.Contains("emails:EmailChangedNotice:Ok", amb.Metrics.Calls);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task T026_FilaCheiaOuEnvioDesligado_503ErrSys002_EAvisoSoRegistra()
+    {
+        await using var amb = Criar();
+        var liberar = new TaskCompletionSource();
+        var entrou = new TaskCompletionSource();
+        amb.Mailer.Before = async () =>
+        {
+            entrou.TrySetResult();
+            await liberar.Task;
+        };
+
+        // O trabalhador fica preso no primeiro pedido de reset; a fila enche com 100 convites.
+        var (_, primeiro, _) = await SeedUserAsync();
+        await Pedir(amb.Client, primeiro);
+        await entrou.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        using (var scope = amb.Factory.Services.CreateScope())
+        {
+            var mail = scope.ServiceProvider.GetRequiredService<ITransactionalMail>();
+            for (var i = 0; i < PasswordResetQueue.Capacity; i++)
+            {
+                mail.EnqueueCodeOrFail(MailMessageKind.InviteCode, NewEmail("fila"), Codigo(), TimeSpan.FromHours(72));
+            }
+
+            var recusado = NewEmail("recusado");
+            var ex = Assert.Throws<ApiErrorException>(() =>
+                mail.EnqueueCodeOrFail(MailMessageKind.EmailChangeCode, recusado, Codigo(), TimeSpan.FromMinutes(30)));
+            Assert.Equal("ERR-SYS-002", ex.Code);
+            Assert.Contains(amb.Logs.Entries, e => e.Level == LogLevel.Warning && e.Text.Contains("fila cheia") && e.Text.Contains(EmailMask.Mask(recusado)));
+            Assert.DoesNotContain(recusado, amb.Logs.All);
+
+            // Aviso ao endereço antigo: melhor esforço, não lança.
+            Assert.False(mail.TryEnqueueEmailChangedNotice(NewEmail("antigo"), DateTimeOffset.UtcNow));
+            Assert.Contains("emails:EmailChangeCode:Falha", amb.Metrics.Calls);
+            Assert.Contains("emails:EmailChangedNotice:Falha", amb.Metrics.Calls);
+        }
+
+        liberar.SetResult();
+
+        // Envio desligado (interruptor falso, ou ligado sem chave/remetente): 503 sem enfileirar.
+        foreach (var config in new[]
+                 {
+                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "false" },
+                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "true" }
+                 })
+        {
+            var settings = PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(config).Build());
+            var queue = new PasswordResetQueue();
+            var desligado = new TransactionalMail(queue, settings, new FakeMetrics(), new AuthContext(), NullLogger<TransactionalMail>.Instance);
+            Assert.False(desligado.SendingEnabled);
+            var ex = Assert.Throws<ApiErrorException>(() =>
+                desligado.EnqueueCodeOrFail(MailMessageKind.InviteCode, NewEmail(), Codigo(), TimeSpan.FromHours(72)));
+            Assert.Equal("ERR-SYS-002", ex.Code);
+            Assert.False(desligado.TryEnqueueEmailChangedNotice(NewEmail(), DateTimeOffset.UtcNow));
+            Assert.False(queue.Reader.TryRead(out _));
+        }
     }
 }

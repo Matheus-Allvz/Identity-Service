@@ -1,0 +1,17 @@
+Olá,
+
+Recebemos um pedido para trocar o e-mail da sua conta no Portal B2B para este endereço. Para confirmar, digite o código abaixo no portal.
+
+Seu código é:
+
+    {{CODIGO}}
+
+Ele vale por {{VALIDADE}} e só pode ser usado uma vez.
+
+Se você não pediu, ignore este e-mail: nada muda na conta.
+
+Nunca compartilhe este código com ninguém.
+
+Esta é uma mensagem automática; não responda a este e-mail.
+
+Portal B2B

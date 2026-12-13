@@ -54,6 +54,66 @@ public static partial class PasswordResetEmailTemplates
             Fill(t.ChangedText, html: false, ("DATA_HORA", when)));
     }
 
+    /// <summary>T-026 (C6): convite com o código e a validade (<c>INVITE_CODE</c>).</summary>
+    public static PasswordResetEmailContent InviteCode(string code, TimeSpan validity) =>
+        CodeMessage(Loaded.Value.Invite, code, validity);
+
+    /// <summary>T-026 (C6): código de confirmação do novo e-mail, enviado ao endereço novo (<c>EMAIL_CHANGE_CODE</c>).</summary>
+    public static PasswordResetEmailContent EmailChangeCode(string code, TimeSpan validity) =>
+        CodeMessage(Loaded.Value.EmailChange, code, validity);
+
+    /// <summary>T-026 (C6): aviso ao endereço antigo de que o e-mail foi trocado (<c>EMAIL_CHANGED_NOTICE</c>).</summary>
+    public static PasswordResetEmailContent EmailChangedNotice(DateTimeOffset changedAt)
+    {
+        var when = FormatChangedAt(changedAt);
+        var t = Loaded.Value.EmailChangedNotice;
+        return new PasswordResetEmailContent(
+            t.Subject, Fill(t.Html, html: true, ("DATA_HORA", when)), Fill(t.Text, html: false, ("DATA_HORA", when)));
+    }
+
+    /// <summary>T-026 (C6): o modelo de cada tipo de mensagem (o trabalhador escolhe por aqui).</summary>
+    public static PasswordResetEmailContent Compose(MailMessageKind kind, string? code, TimeSpan validity, DateTimeOffset occurredAt) =>
+        kind switch
+        {
+            MailMessageKind.ResetCode => Code(code!, validity),
+            MailMessageKind.InviteCode => InviteCode(code!, validity),
+            MailMessageKind.EmailChangeCode => EmailChangeCode(code!, validity),
+            MailMessageKind.EmailChangedNotice => EmailChangedNotice(occurredAt),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+    /// <summary>Validade por extenso: horas inteiras viram <c>72 horas</c>; o resto, <c>30 minutos</c>.</summary>
+    public static string FormatValidity(TimeSpan validity)
+    {
+        var minutes = (int)Math.Round(validity.TotalMinutes);
+        if (minutes >= 60 && minutes % 60 == 0)
+        {
+            var hours = minutes / 60;
+            return hours == 1 ? "1 hora" : hours.ToString(CultureInfo.InvariantCulture) + " horas";
+        }
+
+        return minutes == 1 ? "1 minuto" : minutes.ToString(CultureInfo.InvariantCulture) + " minutos";
+    }
+
+    private static PasswordResetEmailContent CodeMessage(Template t, string code, TimeSpan validity)
+    {
+        if (code is null || !CodePattern().IsMatch(code))
+        {
+            throw new ArgumentException("Código fora do formato XXXX-XXXX.", nameof(code));
+        }
+
+        if (validity <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(validity));
+        }
+
+        var text = FormatValidity(validity);
+        return new PasswordResetEmailContent(
+            t.Subject,
+            Fill(t.Html, html: true, ("CODIGO", code), ("VALIDADE", text)),
+            Fill(t.Text, html: false, ("CODIGO", code), ("VALIDADE", text)));
+    }
+
     /// <summary>Ex.: <c>08/12/2026 às 14:30 (horário de Brasília)</c>.</summary>
     public static string FormatChangedAt(DateTimeOffset changedAt) =>
         changedAt.ToOffset(BrasiliaOffset).ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture) + " (horário de Brasília)";
@@ -86,8 +146,14 @@ public static partial class PasswordResetEmailTemplates
             Read(assembly, "PasswordResetCode.txt"),
             Read(assembly, "PasswordChanged.subject.txt").Trim(),
             Read(assembly, "PasswordChanged.html"),
-            Read(assembly, "PasswordChanged.txt"));
+            Read(assembly, "PasswordChanged.txt"),
+            ReadTemplate(assembly, "InviteCode"),
+            ReadTemplate(assembly, "EmailChangeCode"),
+            ReadTemplate(assembly, "EmailChangedNotice"));
     }
+
+    private static Template ReadTemplate(Assembly assembly, string name) =>
+        new(Read(assembly, name + ".subject.txt").Trim(), Read(assembly, name + ".html"), Read(assembly, name + ".txt"));
 
     private static string Read(Assembly assembly, string file)
     {
@@ -101,5 +167,8 @@ public static partial class PasswordResetEmailTemplates
     private static partial Regex CodePattern();
 
     private sealed record Templates(
-        string CodeSubject, string CodeHtml, string CodeText, string ChangedSubject, string ChangedHtml, string ChangedText);
+        string CodeSubject, string CodeHtml, string CodeText, string ChangedSubject, string ChangedHtml, string ChangedText,
+        Template Invite, Template EmailChange, Template EmailChangedNotice);
+
+    private sealed record Template(string Subject, string Html, string Text);
 }

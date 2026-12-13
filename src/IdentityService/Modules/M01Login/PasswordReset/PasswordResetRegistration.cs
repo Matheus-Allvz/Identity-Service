@@ -19,6 +19,7 @@ public static class PasswordResetRegistration
             sp.GetRequiredService<PasswordResetSettings>(),
             sp.GetRequiredService<ILogger<RedisPasswordResetLimiter>>()));
         services.TryAddSingleton<PasswordResetQueue>();
+        services.TryAddScoped<Mail.ITransactionalMail, Mail.TransactionalMail>();
         services.AddHostedService<PasswordResetWorker>();
         return services;
     }

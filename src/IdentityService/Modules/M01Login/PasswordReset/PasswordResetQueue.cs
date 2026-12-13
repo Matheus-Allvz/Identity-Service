@@ -2,8 +2,32 @@ using System.Threading.Channels;
 
 namespace IdentityService.Modules.M01Login.PasswordReset;
 
-/// <summary>Um pedido aceito pelo EP-24, para o trabalhador. O e-mail já vem normalizado.</summary>
-public sealed record PasswordResetWorkItem(string Email, string? Ip, Guid CorrelationId);
+/// <summary>
+/// Um item da fila, para o trabalhador. O e-mail já vem normalizado. <see cref="MailMessageKind.ResetCode"/> é o pedido
+/// do EP-24 (o trabalhador busca a conta e gera o código). Os outros tipos (T-026, C6) já trazem o código formatado
+/// (<c>XXXX-XXXX</c>) e a validade, ou a data da troca no aviso: o trabalhador só monta o modelo e envia.
+/// </summary>
+public sealed record PasswordResetWorkItem(
+    string Email,
+    string? Ip,
+    Guid CorrelationId,
+    MailMessageKind Kind = MailMessageKind.ResetCode,
+    string? Code = null,
+    TimeSpan Validity = default,
+    DateTimeOffset OccurredAt = default)
+{
+    /// <summary>Nunca o e-mail completo nem o código (o <c>ToString</c> gerado do record mostraria os dois).</summary>
+    public override string ToString() => $"PasswordResetWorkItem {{ Kind = {Kind}, CorrelationId = {CorrelationId} }}";
+
+    /// <summary>A etiqueta da métrica <c>emails{kind}</c> de cada tipo.</summary>
+    public static PasswordResetEmailKind MetricKind(MailMessageKind kind) => kind switch
+    {
+        MailMessageKind.InviteCode => PasswordResetEmailKind.InviteCode,
+        MailMessageKind.EmailChangeCode => PasswordResetEmailKind.EmailChangeCode,
+        MailMessageKind.EmailChangedNotice => PasswordResetEmailKind.EmailChangedNotice,
+        _ => PasswordResetEmailKind.Code
+    };
+}
 
 /// <summary>
 /// NEW-13 (ADR-18 §2.2): fila em memória, limitada a 100 itens, entre o EP-24 e o <see cref="PasswordResetWorker"/>.

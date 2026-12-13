@@ -1,0 +1,11 @@
+Olá,
+
+O e-mail da sua conta no Portal B2B foi trocado em {{DATA_HORA}}. Este endereço não recebe mais as mensagens da conta.
+
+Se foi você, não precisa fazer nada.
+
+Se não foi você, procure o administrador do portal o quanto antes.
+
+Esta é uma mensagem automática; não responda a este e-mail.
+
+Portal B2B

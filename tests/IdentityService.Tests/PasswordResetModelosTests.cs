@@ -109,4 +109,38 @@ public class PasswordResetModelosTests
             Assert.DoesNotContain("{{", body);
         }
     }
+
+    [Fact]
+    public void T026_ModelosNovos_ComCodigoEValidade_SemLinkESemDadoPessoal()
+    {
+        var code = SampleCode();
+        var emails = new[]
+        {
+            PasswordResetEmailTemplates.Compose(Modules.M01Login.PasswordReset.MailMessageKind.InviteCode, code, TimeSpan.FromHours(72), default),
+            PasswordResetEmailTemplates.Compose(Modules.M01Login.PasswordReset.MailMessageKind.EmailChangeCode, code, TimeSpan.FromMinutes(30), default),
+            PasswordResetEmailTemplates.Compose(Modules.M01Login.PasswordReset.MailMessageKind.EmailChangedNotice, null, default, DateTimeOffset.UtcNow)
+        };
+
+        Assert.Equal(3, emails.Select(e => e.Subject).Distinct().Count());
+        Assert.Contains("vale por 72 horas", emails[0].Text);
+        Assert.Contains("vale por 30 minutos", emails[1].Text);
+        foreach (var email in emails.Take(2))
+        {
+            Assert.Contains(code, email.Html);
+            Assert.Contains(code, email.Text);
+        }
+
+        foreach (var part in emails.SelectMany(AllParts))
+        {
+            Assert.DoesNotContain("{{", part);
+            Assert.DoesNotContain("http", part, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("www.", part, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("href", part, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("<img", part, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("@", part);
+        }
+
+        Assert.Throws<ArgumentException>(() =>
+            PasswordResetEmailTemplates.InviteCode("abcd-1234", TimeSpan.FromHours(72)));
+    }
 }
