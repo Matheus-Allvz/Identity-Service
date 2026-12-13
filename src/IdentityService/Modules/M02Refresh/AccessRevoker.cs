@@ -61,7 +61,15 @@ public class AccessRevoker : IAccessRevoker
         if (rule.WritesDenylist)
         {
             // Antes do commit: se o Redis falhar a exceção sobe e a transação desfaz (falha fechada).
-            await _denylist.BlockUserAsync(userId, cancellationToken);
+            if (rule.RefreshInTenantsOnly)
+            {
+                // ADR-20: as famílias dos outros tenants seguem ativas; só o access token cai.
+                await _denylist.BlockUserInTenantsAsync(userId, cancellationToken);
+            }
+            else
+            {
+                await _denylist.BlockUserAsync(userId, cancellationToken);
+            }
         }
 
         return families.Count;

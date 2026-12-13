@@ -339,10 +339,10 @@ public class M10EstadoUsuarioTests
             Assert.Equal(groupId, audit.GroupId);
         }
 
-        // T-009 (ADR-20): a suspensão por grupo agora grava denylist:user, via C4
+        // T-009 (ADR-20): a suspensão por grupo grava a denylist limitada a tenants (C-135), que não derruba o refresh dos outros
         var redisMux = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
         var redisDb = redisMux.GetDatabase();
-        var isBlocked = await redisDb.KeyExistsAsync($"denylist:user:{targetUserId:D}");
+        var isBlocked = await redisDb.KeyExistsAsync($"denylist:user-scope:{targetUserId:D}");
         Assert.True(isBlocked);
     }
 

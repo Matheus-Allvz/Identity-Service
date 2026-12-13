@@ -33,7 +33,7 @@ public class AccessQueries : IAccessQueries
         _tenantIsolation = tenantIsolation;
     }
 
-    public async Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default)
+    public async Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default, bool forRefresh = false)
     {
         var user = await _dbContext.UserAccounts
             .AsNoTracking()
@@ -47,7 +47,9 @@ public class AccessQueries : IAccessQueries
 
         if (tRef.HasValue)
         {
-            var revokedAt = await _denylist.GetUserRevokedAtAsync(userId, cancellationToken);
+            var revokedAt = forRefresh
+                ? await _denylist.GetUserFullRevokedAtAsync(userId, cancellationToken)
+                : await _denylist.GetUserRevokedAtAsync(userId, cancellationToken);
             if (revokedAt.HasValue)
             {
                 if (tRef.Value == 0 || tRef.Value <= revokedAt.Value)

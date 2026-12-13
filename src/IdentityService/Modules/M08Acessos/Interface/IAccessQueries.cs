@@ -4,7 +4,7 @@ namespace IdentityService.Modules.M08Acessos.Interface;
 
 public interface IAccessQueries
 {
-    Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default);
+    Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default, bool forRefresh = false);
     Task<AccessResult> CheckTenantAsync(Guid tenantId, CancellationToken cancellationToken = default);
     Task<AccessResult> CheckMembershipAsync(Guid userId, Guid tenantId, CancellationToken cancellationToken = default);
     Task<AccessResult<RoleSet>> ResolveRolesAsync(Guid userId, Guid tenantId, OperationalScope scope, CancellationToken cancellationToken = default);
