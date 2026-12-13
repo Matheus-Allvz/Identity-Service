@@ -314,6 +314,35 @@ public class M01ContaExcluidaAutenticacaoTests
         Assert.All(auditoria, t => Assert.Equal("LOGIN_FAILED", t));
     }
 
+    /// <summary>
+    /// Destravamento por prazo (RN-31): uma conta que estava <c>LOCKED</c> e foi excluída. O banco não deixa
+    /// <c>DELETED</c> com <c>locked_until</c> (<c>ck_user_account_locked_until</c>), e o bloco de <c>LOCKED</c> trata
+    /// <c>locked_until</c> nulo como prazo vencido: se a checagem de <c>DELETED</c> viesse depois dele, a conta seria
+    /// destravada (<c>ACTIVE</c>, contador zerado) e a senha certa entraria.
+    /// </summary>
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_4_Login_DestravamentoPorPrazo_ContaExcluidaNaoEDestravada()
+    {
+        await using var amb = Criar();
+        // Contador no limite do bloqueio: a conta estava LOCKED quando foi excluída.
+        var conta = await SeedAsync("DELETED", failedAttempts: 5);
+        var antes = await EstadoAsync(conta.Id);
+        var inexistente = await Login(amb.Client, NewEmail(), conta.Password);
+
+        var senhaErrada = await Login(amb.Client, conta.Email, "Senha#Errada-123");
+        Assert.Equal(HttpStatusCode.Unauthorized, senhaErrada.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCode(senhaErrada));
+        ContinuaExcluida(await EstadoAsync(conta.Id), 5, antes.Hash);
+
+        var senhaCerta = await Login(amb.Client, conta.Email, conta.Password);
+        Assert.Equal(HttpStatusCode.Unauthorized, senhaCerta.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCode(senhaCerta));
+        Assert.Equal(await Assinatura(inexistente), await Assinatura(senhaCerta));
+
+        ContinuaExcluida(await EstadoAsync(conta.Id), 5, antes.Hash);
+        Assert.Equal(["LOGIN_FAILED", "LOGIN_FAILED"], await AuditTypesAsync(conta.Id));
+    }
+
     // ---- AC-005.4 + RT-6: troca de senha ----
 
     [Fact(Timeout = 120000)]
