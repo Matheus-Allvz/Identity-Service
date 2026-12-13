@@ -69,16 +69,16 @@ public static class RequestEmailChangeEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
+        // Conta no limite ANTES do 409, para que testar e-mails alheios também esbarre no 429 (TDD §6, enumeração).
+        if (await codeStore.RegisterRequestAsync(UserCodeFamily.EmailChange, targetUserId, Window) > MaxRequestsPerWindow)
+        {
+            throw new ApiErrorException("ERR-REQ-005", "Limite de pedidos excedido");
+        }
+
         // Qualquer conta, inclusive DELETED não anonimizada (a anonimizada já não tem o e-mail) → 409 genérico (AC-007.6).
         if (await dbContext.UserAccounts.AnyAsync(u => u.Email == newEmail, cancellationToken))
         {
             throw new ApiErrorException("ERR-CTX-005", "Conflito de unicidade de registo");
-        }
-
-        // Só pedidos válidos contam no limite → 429.
-        if (await codeStore.RegisterRequestAsync(UserCodeFamily.EmailChange, targetUserId, Window) > MaxRequestsPerWindow)
-        {
-            throw new ApiErrorException("ERR-REQ-005", "Limite de pedidos excedido");
         }
 
         // Pedido novo substitui o anterior; no Redis só o hash do código + o novo e-mail.

@@ -201,9 +201,10 @@ public class M01PedirTrocaEmailTests
         Assert.Equal(3, (await AuditAsync(titular.Id)).Count);
     }
 
-    // E-mail de outra conta, ativa ou excluída (não anonimizada) → 409 com a mesma resposta; igual ao atual → 400.
+    // E-mail de outra conta, ativa ou excluída (não anonimizada) → 409 com a mesma resposta; igual ao atual → 400;
+    // os 409 contam no limite por hora (enumeração).
     [Fact(Timeout = 120000)]
-    public async Task AC_007_6_EmailDeOutraContaInclusiveExcluida_409Generico_IgualAoAtual400()
+    public async Task AC_007_6_EmailDeOutraContaInclusiveExcluida_409Generico_IgualAoAtual400_409ContaNoLimite()
     {
         var titular = await SeedAsync();
         var ativa = await SeedAsync();
@@ -224,6 +225,10 @@ public class M01PedirTrocaEmailTests
         }
 
         await Is(await Pedir(client, token, titular.Id, Corpo(titular.Email)), HttpStatusCode.BadRequest, "ERR-VAL-001");
+
+        // Os 409 contam no limite de 3 por hora: o 3º 409 esgota a hora e o pedido seguinte, mesmo válido, → 429.
+        await Is(await Pedir(client, token, titular.Id, Corpo(ativa.Email.ToUpperInvariant())), HttpStatusCode.Conflict, "ERR-CTX-005");
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail())), HttpStatusCode.TooManyRequests, "ERR-REQ-005");
 
         Assert.Empty(mail.Sent);
         Assert.Null(await RedisCodeAsync(titular.Id));
