@@ -45,9 +45,8 @@ public static class MemberDetail
     public static async Task<object?> LoadAsync(
         IdentityDbContext dbContext, Guid tenantId, Guid memberId, CancellationToken cancellationToken)
     {
-        var row = await dbContext.TenantMembers
+        var row = await Visible(dbContext, tenantId, memberId)
             .AsNoTracking()
-            .Where(m => m.Id == memberId && m.TenantId == tenantId && m.User.Status != UserStatus.DELETED)
             .Select(m => new
             {
                 m.Id,
@@ -96,6 +95,14 @@ public static class MemberDetail
             updated_at = Format(row.UpdatedAt)
         };
     }
+
+    /// <summary>
+    /// Vínculo visível nas rotas de membro: existe em <paramref name="tenantId"/> e o usuário não está <c>DELETED</c>
+    /// (AC-002.2 a AC-002.4, AC-003.12). Usado também pelas rotas de edição (EP-28).
+    /// </summary>
+    public static IQueryable<M11Esquema.Persistence.Entities.TenantMember> Visible(
+        IdentityDbContext dbContext, Guid tenantId, Guid memberId) =>
+        dbContext.TenantMembers.Where(m => m.Id == memberId && m.TenantId == tenantId && m.User.Status != UserStatus.DELETED);
 
     private static string Format(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
 }
