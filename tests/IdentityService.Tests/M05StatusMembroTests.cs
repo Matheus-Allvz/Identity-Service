@@ -342,7 +342,7 @@ public class M05StatusMembroTests
         await app.StartAsync();
         var admin = AdminClient(app, s);
 
-        foreach (var raw in new[] { "{}", "{\"status\":\"LOCKED\"}", "{\"status\":\"suspended\"}", "{\"status\":1}", "{\"status\":null}",
+        foreach (var raw in new[] { "{}", "{\"status\":\"LOCKED\"}", "{\"status\":\"suspended\"}", "{\"status\":1}", "{\"status\":\"1\"}", "{\"status\":\"ACTIVE,SUSPENDED\"}", "{\"status\":\" SUSPENDED\"}", "{\"status\":null}",
                      "{\"status\":\"SUSPENDED\",\"reason\":\"\"}", "{\"status\":\"SUSPENDED\",\"x\":1}", "{\"reason\":\"a\"}", "[]" })
             await AssertErrorAsync(await PatchAsync(admin, s.TenantA, s.TargetMemberA, raw), HttpStatusCode.BadRequest, "ERR-VAL-001");
 

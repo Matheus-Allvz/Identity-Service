@@ -33,12 +33,15 @@ public static class SetMemberStatusEndpoint
 
         // Corpo: status ACTIVE|SUSPENDED obrigatório; reason opcional de 1 a 500 caracteres (AC-010.7).
         var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys, requireAll: false);
-        if (!root.TryGetProperty("status", out var statusProp) || statusProp.ValueKind != System.Text.Json.JsonValueKind.String ||
-            !Enum.TryParse<EntityStatus>(statusProp.GetString(), ignoreCase: false, out var newStatus) ||
-            !Enum.IsDefined(newStatus))
+        var statusText = root.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == System.Text.Json.JsonValueKind.String
+            ? statusProp.GetString()
+            : null;
+        if (statusText is not ("ACTIVE" or "SUSPENDED"))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
+
+        var newStatus = statusText == "ACTIVE" ? EntityStatus.ACTIVE : EntityStatus.SUSPENDED;
 
         string? reason = null;
         if (root.TryGetProperty("reason", out var reasonProp))
