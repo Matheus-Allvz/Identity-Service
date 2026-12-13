@@ -1342,6 +1342,23 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/anonymization-request": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "requestUserAnonymization",
+        "summary": "Pedir anonimização",
+        "description": "Só o titular (token com `act`: 403). Corpo opcional `{\"note\": string 1..500}`, validado e descartado (não vai à auditoria). Grava `ANONYMIZATION_REQUESTED`; pedido repetido em menos de 24 h devolve 202 sem nova linha. A execução é manual, pelo `PLATFORM_ADMIN`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "202": { "description": "Pedido registrado" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` não é o titular ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/unlock": {
       "post": {
         "tags": ["Governança"],
