@@ -1144,6 +1144,27 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant_id}/users/{user_id}/invite": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "resendInvite",
+        "summary": "Reenviar convite",
+        "description": "Corpo `{}`. Autorização da reemissão de senha temporária (token com `act`: 403). Só conta com troca pendente e vínculo `ACTIVE` no tenant (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password": {
       "post": {
         "tags": [

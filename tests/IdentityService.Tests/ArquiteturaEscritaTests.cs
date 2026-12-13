@@ -13,7 +13,7 @@ namespace IdentityService.Tests;
 [Trait("Fase", "GestaoUsuarios")]
 public class ArquiteturaEscritaTests
 {
-    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-33, EP-37 e EP-38.
+    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-33, EP-37, EP-38 e EP-43.
     private static readonly HashSet<string> GuardedHandlers = new(StringComparer.Ordinal)
     {
         "SetMemberRolesEndpoint",   // EP-28
@@ -24,6 +24,7 @@ public class ArquiteturaEscritaTests
         "UpdateUserEndpoint",       // EP-33
         "UnlockUserEndpoint",       // EP-37
         "SetMemberStatusEndpoint",  // EP-38
+        "ResendInviteEndpoint",     // EP-43
     };
 
     // Rotas de escrita que já existiam antes da gestão de usuários (fora do escopo do C14 desta fase) ou que são
