@@ -1,6 +1,6 @@
 # Textos dos e-mails da gestão de usuários (convite e troca de e-mail) — proposta para confirmação (Q-4)
 
-> **Situação:** AGUARDANDO a confirmação da pessoa (Q-4). Origem: ADR-22 e TDD §4.6.6 (C6), PRD 007 (AC-007.3, AC-007.9, AC-014.2). Tarefa: T-030 da feature `006-gestao-usuarios`.
+> **Situação:** APROVADO pela pessoa em 2026-12-13 (Q-4), sem mudanças. Origem: ADR-22 e TDD §4.6.6 (C6), PRD 007 (AC-007.3, AC-007.9, AC-014.2). Tarefa: T-030 da feature `006-gestao-usuarios`.
 > **Onde está no código:** `src/IdentityService/Modules/M01Login/PasswordReset/Mail/Templates/` (`InviteCode.*`, `EmailChangeCode.*`, `EmailChangedNotice.*`: um arquivo de assunto, o corpo HTML e o corpo texto), montados por `PasswordResetEmailTemplates`. Qualquer mudança aprovada aqui é feita nesses arquivos, com a mesma redação.
 > **Regras que valem para os três (as mesmas do esqueci-senha, `Textos-Email-Esqueci-Senha.md`):** português do Brasil; tom e estrutura do e-mail de redefinição de senha; sem link nem imagem; o código só como texto para digitar, nunca num link; sem o nome do usuário; sem senha; sem nenhum endereço de e-mail no corpo; versão HTML e texto simples com a mesma redação.
 
@@ -106,4 +106,4 @@ Portal B2B
 
 | Data | Decisão | Quem |
 |---|---|---|
-| — | aguardando (Q-4) | a pessoa |
+| 2026-12-13 | aprovados os três como estão | a pessoa |
