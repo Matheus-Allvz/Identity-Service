@@ -47,16 +47,21 @@ public static class ChangePasswordEndpoint
         var user = await dbContext.UserAccounts
             .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
 
-        if (user == null)
+        // C1 (TDD §4.6.1): conta DELETED responde como inexistente, antes do bloco LOCKED e da senha, sem contador.
+        var treatment = user == null
+            ? LoginAttemptTreatment.TreatAsNonexistent
+            : AccountStatusRule.LoginAttempt(user.Status);
+
+        if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
         {
             passwordHasher.VerifyPasswordDummy(currentPassword);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, null, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw InvalidCredentials();
         }
 
         // Passo 6: LOCKED no prazo → 401; vencido → desbloqueio automático (como no login).
-        if (user.Status == UserStatus.LOCKED)
+        if (treatment == LoginAttemptTreatment.CheckLock)
         {
             if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
             {
@@ -81,7 +86,7 @@ public static class ChangePasswordEndpoint
         }
 
         // Passo 8: senha certa e conta SUSPENDED (sem alterar o banco).
-        if (user.Status == UserStatus.SUSPENDED)
+        if (treatment == LoginAttemptTreatment.RejectAsSuspended)
         {
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
         }

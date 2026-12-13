@@ -1,0 +1,49 @@
+using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M11Esquema.Persistence;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using Microsoft.EntityFrameworkCore;
+
+namespace IdentityService.Modules.M01Login;
+
+public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
+{
+    private readonly IdentityDbContext _dbContext;
+    private readonly TimeProvider _timeProvider;
+
+    public UserAccountLifecycleWriter(IdentityDbContext dbContext, TimeProvider timeProvider)
+    {
+        _dbContext = dbContext;
+        _timeProvider = timeProvider;
+    }
+
+    public async Task<AccountDeleteResult> DeleteAsync(Guid userId, Guid deletedBy, CancellationToken cancellationToken = default)
+    {
+        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user == null)
+        {
+            return new AccountDeleteResult(AccountDeleteOutcome.NotFound, null);
+        }
+
+        // C1 (ADR-26): valor de status_before_delete; null = já excluída, nada muda (AC-005.18).
+        var keep = AccountStatusRule.StatusToKeepOnDelete(user.Status);
+        if (keep == null)
+        {
+            return new AccountDeleteResult(AccountDeleteOutcome.AlreadyDeleted, null);
+        }
+
+        var previousStatus = user.Status;
+        var now = _timeProvider.GetUtcNow();
+
+        // Os checks ck_user_account_deleted e ck_user_account_deleted_state exigem deleted_at e status_before_delete
+        // juntos com DELETED, na mesma gravação.
+        user.Status = UserStatus.DELETED;
+        user.StatusBeforeDelete = keep;
+        user.DeletedAt = now;
+        user.DeletedBy = deletedBy;
+        user.FailedLoginAttempts = 0;
+        user.LockedUntil = null;
+        user.UpdatedAt = now;
+
+        return new AccountDeleteResult(AccountDeleteOutcome.Deleted, previousStatus);
+    }
+}

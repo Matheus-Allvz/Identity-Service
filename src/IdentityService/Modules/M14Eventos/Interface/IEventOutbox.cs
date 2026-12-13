@@ -18,4 +18,13 @@ public interface IEventOutbox
     /// Grava na transação corrente; quem chama faz o <c>SaveChanges</c>.
     /// </summary>
     Guid EnqueueTenantState(TenantStatePayload payload);
+
+    /// <summary>
+    /// C12 (EV-07, ADR-24): tópico <c>usuario_atualizado</c>, chave <c>user_id</c>, <c>schema_version = 1</c>, sem dado
+    /// pessoal (nem nome, nem e-mail). <paramref name="change"/> é <c>DELETED</c>, <c>RESTORED</c>, <c>ANONYMIZED</c> ou
+    /// <c>PROFILE_UPDATED</c>; <paramref name="status"/> é o status derivado da conta (no <c>RESTORED</c>, o status
+    /// restaurado, ADR-26). Só grava com <c>USUARIO_EVENT_ENABLED</c> ligado; desligado devolve <c>null</c> e não grava
+    /// nada. Grava na transação corrente; quem chama faz o <c>SaveChanges</c>.
+    /// </summary>
+    Guid? EnqueueUserUpdated(Guid userId, string status, string change);
 }

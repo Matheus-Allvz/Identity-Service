@@ -34,6 +34,8 @@ x-app-environment: &app-environment
   # Ausentes, ficam desligados (padrão). A carga inicial é temporária: ligue, confira o log e remova do .env.
   EMPRESA_EVENT_ENABLED: ${EMPRESA_EVENT_ENABLED:-false}
   EMPRESA_EVENT_INITIAL_LOAD: ${EMPRESA_EVENT_INITIAL_LOAD:-false}
+  # Evento usuario_atualizado, EV-07 (C12, ADR-24). Desligado por padrão; só a T-051 liga, depois de o tópico existir.
+  USUARIO_EVENT_ENABLED: ${USUARIO_EVENT_ENABLED:-false}
   # Primeiro admin da plataforma (NEW-10). Deixe comentado: só o ambiente "integracao" da AWS recebe estas variáveis,
   # injetadas pela infraestrutura. Em teste local, descomente e defina os valores no .env (fora do Git), depois remova.
   # O hash tem `$`: no .env use aspas simples (PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$argon2id$...'), senão o

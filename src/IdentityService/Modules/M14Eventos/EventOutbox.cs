@@ -30,14 +30,17 @@ public class EventOutbox : IEventOutbox
     private readonly ISigningKey _signingKey;
     private readonly TimeProvider _timeProvider;
     private readonly TelemetryState? _telemetryState;
+    private readonly UsuarioEventSettings? _usuarioEvent;
 
     public EventOutbox(
         IdentityDbContext dbContext,
         IAuthContext authContext,
         ISigningKey signingKey,
         TimeProvider timeProvider,
-        TelemetryState? telemetryState = null)
+        TelemetryState? telemetryState = null,
+        UsuarioEventSettings? usuarioEvent = null)
     {
+        _usuarioEvent = usuarioEvent;
         _telemetryState = telemetryState;
         _dbContext = dbContext;
         _authContext = authContext;
@@ -166,6 +169,52 @@ public class EventOutbox : IEventOutbox
             jwsGroupId: payload.GroupId,
             viewMode: _authContext.ViewMode?.ToString() ?? "NONE",
             sortedAllowedTenants: sortedAllowedTenants,
+            now: now
+        );
+    }
+
+    public Guid? EnqueueUserUpdated(Guid userId, string status, string change)
+    {
+        // C12: interruptor desligado (ou ausente) = nada é gravado.
+        if (_usuarioEvent is not { Enabled: true })
+        {
+            return null;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var eventId = Guid.CreateVersion7(now);
+
+        // Sem dado pessoal: nem nome, nem e-mail (ADR-24).
+        var payloadDict = new Dictionary<string, object?>
+        {
+            // camelCase (Padrão Kit de Infraestrutura)
+            ["userId"] = userId.ToString("D"),
+            ["status"] = status,
+            ["change"] = change,
+            ["occurredAt"] = now.ToString("O"),
+            ["schemaVersion"] = 1,
+
+            // snake_case (Compatibilidade e interoperabilidade transparente)
+            ["event_id"] = eventId.ToString("D"),
+            ["user_id"] = userId.ToString("D"),
+            ["occurred_at"] = now.ToString("O"),
+            ["schema_version"] = 1
+        };
+
+        return CreateAndAddMessage(
+            eventId: eventId,
+            topic: "usuario_atualizado",
+            partitionKey: userId.ToString("D"),
+            payloadDict: payloadDict,
+            headerTenantId: _authContext.ActiveTenantId,
+            headerGroupId: _authContext.GroupId,
+            initiatorUserId: _authContext.UserId ?? userId,
+            headerActorUserId: _authContext.ActorUserId,
+            actingScope: _authContext.ActiveScope?.ToString() ?? "NONE",
+            jwsTenantId: _authContext.ActiveTenantId,
+            jwsGroupId: _authContext.GroupId,
+            viewMode: _authContext.ViewMode?.ToString() ?? "NONE",
+            sortedAllowedTenants: _authContext.AllowedTenants.OrderBy(g => g).ToList(),
             now: now
         );
     }

@@ -102,7 +102,8 @@ public sealed class PasswordResetWorker : BackgroundService
             (userId, passwordHash, status, mustChange) = (user.Id, user.PasswordHash, user.Status, user.MustChangePassword);
         }
 
-        var ineligible = status == UserStatus.SUSPENDED ? "ineligible:suspended"
+        // C1: SUSPENDED e DELETED não recebem código (mesma resposta neutra no endpoint, AC-005.11).
+        var ineligible = !AccountStatusRule.CanReceiveCode(status) ? $"ineligible:{status.ToString().ToLowerInvariant()}"
             : mustChange ? "ineligible:pending_change"
             : null;
         if (ineligible is not null)

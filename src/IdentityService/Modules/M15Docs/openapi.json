@@ -780,6 +780,27 @@
       }
     },
     "/api/v1/tenants/{tenant_id}/members": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listMembers",
+        "summary": "Listar membros do tenant (paginado)",
+        "description": "Exige `PLATFORM_ADMIN` ou a permissão `membro:listar` com o tenant do path em `allowed_tenants` (fora do alcance: 404). Contas excluídas não aparecem. Ordem por nome (sem diferenciar maiúsculas) e `member_id`. `q` busca em nome ou e-mail (1 a 100 caracteres após trim; `%`, `_` e a contrabarra valem como literais). Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
+          { "name": "status", "in": "query", "description": "Status do vínculo", "schema": { "enum": ["ACTIVE", "SUSPENDED"] } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "Página de membros", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "member_id": { "$ref": "#/components/schemas/Uuid" }, "user_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "email": { "type": "string" }, "user_status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "member_status": { "enum": ["ACTIVE", "SUSPENDED"] }, "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" }, "roles": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" } } } }, "created_at": { "type": "string", "format": "date-time" } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant inexistente ou fora do alcance" }
+        }
+      },
       "post": {
         "tags": ["Governança"],
         "operationId": "addMember",
@@ -812,6 +833,26 @@
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant, utilizador ou papel inexistente" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` vínculo já existe" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-006` papel incompatível com os escopos do tenant" }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant_id}/members/{member_id}": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "getMember",
+        "summary": "Detalhar membro do tenant",
+        "description": "Mesma autorização do `listMembers` (`PLATFORM_ADMIN` ou `membro:listar` com o tenant do path em `allowed_tenants`). Vínculo inexistente, de outro tenant ou de conta excluída: 404. Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Detalhe do membro", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "member_id": { "$ref": "#/components/schemas/Uuid" }, "user_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "email": { "type": "string" }, "user_status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "member_status": { "enum": ["ACTIVE", "SUSPENDED"] }, "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" }, "roles": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" } } } }, "created_at": { "type": "string", "format": "date-time" }, "must_change_password": { "type": "boolean" }, "locked_until": { "type": ["string", "null"], "format": "date-time" }, "updated_at": { "type": "string", "format": "date-time", "description": "Última alteração do vínculo" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance, vínculo inexistente, de outro tenant ou de conta excluída" }
         }
       }
     },
@@ -1138,6 +1179,26 @@
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}": {
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "deleteUser",
+        "summary": "Excluir usuário (exclusão lógica global)",
+        "description": "Só `PLATFORM_ADMIN`, sem impersonation. A conta fica `DELETED` (a linha não é apagada; o e-mail continua reservado), todas as sessões são revogadas e os códigos pendentes são apagados. Conta já excluída: 204 sem efeito.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } } } } } },
+        "responses": {
+          "204": { "description": "Conta excluída (ou já estava)" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` (não é `PLATFORM_ADMIN` ou token com `act`)" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` excluir a si mesmo ou o último `PLATFORM_ADMIN` ativo" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível; nada é gravado" }
         }
       }
     },
