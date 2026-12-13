@@ -46,4 +46,31 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
         return new AccountDeleteResult(AccountDeleteOutcome.Deleted, previousStatus);
     }
+
+    public async Task<AccountUnlockResult> UnlockAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+
+        // C1: DELETED some das rotas de gestão (responde como inexistente, AC-009.5).
+        if (user == null || !AccountStatusRule.AppearsInListing(user.Status))
+        {
+            return new AccountUnlockResult(false, false, default, 0, null);
+        }
+
+        var changed = user.Status == UserStatus.LOCKED || user.FailedLoginAttempts > 0 || user.LockedUntil != null;
+        if (changed)
+        {
+            // SUSPENDED continua SUSPENDED: o destravamento só zera o contador e o prazo.
+            if (user.Status == UserStatus.LOCKED)
+            {
+                user.Status = UserStatus.ACTIVE;
+            }
+
+            user.FailedLoginAttempts = 0;
+            user.LockedUntil = null;
+            user.UpdatedAt = _timeProvider.GetUtcNow();
+        }
+
+        return new AccountUnlockResult(true, changed, user.Status, user.FailedLoginAttempts, user.LockedUntil);
+    }
 }

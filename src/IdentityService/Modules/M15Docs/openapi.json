@@ -1202,6 +1202,23 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/unlock": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "unlockUser",
+        "summary": "Desbloquear usuário",
+        "description": "`PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `usuario:suspender` e alvo com vínculo em tenant do seu alcance (fora dele: 404). `LOCKED` vira `ACTIVE`; contador e `locked_until` são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Estado da conta", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "type": "string" }, "failed_login_attempts": { "type": "integer" }, "locked_until": { "type": ["string", "null"], "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente, excluída ou fora do alcance" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/status": {
       "patch": {
         "tags": ["Governança"],
