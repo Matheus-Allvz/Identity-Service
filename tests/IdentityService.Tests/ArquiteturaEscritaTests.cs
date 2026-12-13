@@ -13,7 +13,7 @@ namespace IdentityService.Tests;
 [Trait("Fase", "GestaoUsuarios")]
 public class ArquiteturaEscritaTests
 {
-    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-34, EP-37 e EP-38.
+    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-35, EP-37 e EP-38.
     private static readonly HashSet<string> GuardedHandlers = new(StringComparer.Ordinal)
     {
         "SetMemberRolesEndpoint",   // EP-28
@@ -23,6 +23,7 @@ public class ArquiteturaEscritaTests
         "UpdateMemberEndpoint",     // EP-32
         "UpdateUserEndpoint",       // EP-33
         "RequestEmailChangeEndpoint", // EP-34
+        "ConfirmEmailChangeEndpoint", // EP-35
         "UnlockUserEndpoint",       // EP-37
         "SetMemberStatusEndpoint",  // EP-38
     };
