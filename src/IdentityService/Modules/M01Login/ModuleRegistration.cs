@@ -27,6 +27,8 @@ public static class ModuleRegistration
         services.AddScoped<IUserAccountProvisioner, UserAccountProvisioner>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IUserAccountStatusWriter, UserAccountStatusWriter>();
+        services.AddScoped<IUserAccountLifecycleWriter, UserAccountLifecycleWriter>();
+        services.AddSingleton<IUserPendingCodes, RedisUserPendingCodes>();
         return services;
     }
 
@@ -53,6 +55,7 @@ public static class ModuleRegistration
         app.MapGet("/api/v1/auth/me", MeEndpoint.Handle);
         app.MapPost("/api/v1/platform/users", CreatePlatformUserEndpoint.HandleAsync);
         app.MapPost("/api/v1/platform/users/{user_id}/temporary-password", ReissuePlatformUserPasswordEndpoint.HandleAsync);
+        app.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
         app.MapPasswordReset();
         return app;
     }

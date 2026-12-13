@@ -1163,6 +1163,26 @@
         }
       }
     },
+    "/api/v1/users/{user_id}": {
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "deleteUser",
+        "summary": "Excluir usuário (exclusão lógica global)",
+        "description": "Só `PLATFORM_ADMIN`, sem impersonation. A conta fica `DELETED` (a linha não é apagada; o e-mail continua reservado), todas as sessões são revogadas e os códigos pendentes são apagados. Conta já excluída: 204 sem efeito.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } } } } } },
+        "responses": {
+          "204": { "description": "Conta excluída (ou já estava)" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` (não é `PLATFORM_ADMIN` ou token com `act`)" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` excluir a si mesmo ou o último `PLATFORM_ADMIN` ativo" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível; nada é gravado" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/status": {
       "patch": {
         "tags": ["Governança"],

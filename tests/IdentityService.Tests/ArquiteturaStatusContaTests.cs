@@ -25,6 +25,8 @@ public class ArquiteturaStatusContaTests
     {
         // C1 — regra única de status.
         [M01 + "AccountStatusRule.cs"] = "C1: regra única de status",
+        // C2 — gravador do ciclo de vida (único que grava DELETED).
+        [M01 + "UserAccountLifecycleWriter.cs"] = "C2: gravador do ciclo de vida da conta",
         // Gravador do PATCH de status global (M10 chama por aqui).
         [M01 + "UserAccountStatusWriter.cs"] = "gravador do PATCH de status global",
         // Criação de conta (INSERT ACTIVE). A reemissão de senha temporária mora no mesmo arquivo e grava ACTIVE
@@ -44,6 +46,12 @@ public class ArquiteturaStatusContaTests
         [M01 + "PasswordReset/ConfirmPasswordResetEndpoint.cs"] = "reset destrava LOCKED; filtro da C1 na mesma gravação",
         // PATCH por grupo: compara o status pedido na requisição (não o da conta) para decidir a revogação.
         ["src/IdentityService/Modules/M10EstadoUsuario/UserStatusEndpoint.cs"] = "compara o status pedido, não o gravado",
+        // Vieram das trilhas A/C (T-012 a T-014), escritos sem este teste no tronco. Só leem; trocar pelos filtros da C1
+        // fica como sugestão para a integração da fase.
+        ["src/IdentityService/Modules/M05Membros/ListMembersEndpoint.cs"] = "EP-26: filtro fixo status <> DELETED (AC-001.8), só leitura",
+        ["src/IdentityService/Modules/M05Membros/GetMemberEndpoint.cs"] = "EP-27: DELETED responde 404 (AC-002.4), só leitura",
+        ["src/IdentityService/Modules/M05Membros/MemberProtection.cs"] = "contagem de admin do tenant: usuário ACTIVE/LOCKED (§4.6.3), só leitura",
+        ["src/IdentityService/Modules/M10EstadoUsuario/PlatformAdminProtection.cs"] = "contagem de PLATFORM_ADMIN ativo ACTIVE/LOCKED (§4.6.3), só leitura",
     };
 
     private static readonly Regex StatusLiteral =
