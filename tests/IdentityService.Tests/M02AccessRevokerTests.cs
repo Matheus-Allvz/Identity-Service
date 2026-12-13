@@ -117,7 +117,7 @@ public class M02AccessRevokerTests
         public Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default) { Calls.Add("user"); return Task.FromResult(3); }
         public Task<int> RevokeByUserAndTenantsAsync(Guid userId, IReadOnlyList<Guid> tenantIds, CancellationToken cancellationToken = default) { Calls.Add("tenants"); return Task.FromResult(2); }
         public Task<int> RevokeByTenantAsync(Guid tenantId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<NewSession> CreateFamilyAsync(Guid userId, CancellationToken cancellationToken = default, InitialSingleContext? initialContext = null) => throw new NotSupportedException();
+        public Task<NewSession> CreateFamilyAsync(Guid userId, CancellationToken cancellationToken = default, InitialSingleContext? initialContext = null, string? originIp = null) => throw new NotSupportedException();
         public Task<bool> UpdateActiveContextAsync(Guid familyId, ViewMode viewMode, Guid groupId, Guid? activeTenantId, IReadOnlyList<Guid> allowedTenants, OperationalScope activeScope, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

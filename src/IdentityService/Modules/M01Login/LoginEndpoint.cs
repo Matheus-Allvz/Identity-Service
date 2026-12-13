@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
+using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
@@ -28,6 +29,7 @@ public static class LoginEndpoint
         IDenylist denylist,
         IEventOutbox eventOutbox,
         TimeProvider timeProvider,
+        IAuthContext authContext,
         CancellationToken cancellationToken)
     {
         // 1. Read body and validate JSON
@@ -149,7 +151,8 @@ public static class LoginEndpoint
         var newSession = await sessionStore.CreateFamilyAsync(
             user.Id,
             cancellationToken,
-            resolved == null ? null : new InitialSingleContext(resolved.GroupId, resolved.TenantId, activeScope!.Value));
+            resolved == null ? null : new InitialSingleContext(resolved.GroupId, resolved.TenantId, activeScope!.Value),
+            authContext.IpAddress);
 
         var claims = new AccessTokenClaims(
             Sub: user.Id,

@@ -20,7 +20,7 @@ public class SessionStore : ISessionStore
         _timeProvider = timeProvider;
     }
 
-    public Task<NewSession> CreateFamilyAsync(Guid userId, CancellationToken cancellationToken = default, InitialSingleContext? initialContext = null)
+    public Task<NewSession> CreateFamilyAsync(Guid userId, CancellationToken cancellationToken = default, InitialSingleContext? initialContext = null, string? originIp = null)
     {
         var now = _timeProvider.GetUtcNow();
         var randomBytes = RandomNumberGenerator.GetBytes(32);
@@ -43,6 +43,8 @@ public class SessionStore : ISessionStore
             ActiveTenantId = initialContext?.TenantId,
             AllowedTenants = initialContext == null ? [] : [initialContext.TenantId],
             ActiveScope = initialContext?.Scope,
+            // Origem da sessão = IP do login (REQ-012, premissa Q-2); copiada a cada rotação.
+            OriginIp = originIp,
             CreatedAt = now,
             ExpiresAt = expiresAt,
             ConsumedAt = null,
