@@ -854,6 +854,25 @@
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance, vínculo inexistente, de outro tenant ou de conta excluída" }
         }
+      },
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "removeMember",
+        "summary": "Remover vínculo do membro",
+        "description": "`PLATFORM_ADMIN` ou `membro:remover` com o tenant em `allowed_tenants`; `act` → 403. Apaga o vínculo e os papéis neste tenant e encerra as sessões do usuário nele. Último administrador → 409 `ERR-CTX-009`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "204": { "description": "Vínculo removido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
       }
     },
     "/api/v1/tenants/{tenant_id}/members/{member_id}/roles": {
