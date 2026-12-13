@@ -40,6 +40,48 @@ public static class AuditMetadataKeys
             [AuditEventType.MEMBER_SESSIONS_REVOKED] = Set(),
         };
 
+    /// <summary>Chaves permitidas dos 16 tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
+    public static IReadOnlyDictionary<AuditEventType, IReadOnlySet<string>> LegacyAllowedKeysByType { get; } =
+        new Dictionary<AuditEventType, IReadOnlySet<string>>
+        {
+            [AuditEventType.CONTEXT_SWITCHED] = Set("view_mode", "active_scope"),
+            [AuditEventType.TENANT_CREATED] = Set("entity"),
+            [AuditEventType.TENANT_STATUS_CHANGED] = Set("status", "reason"),
+            [AuditEventType.USER_STATUS_CHANGED] = Set("status", "reason", "scope"),
+            [AuditEventType.SERVICE_TOKEN_ISSUED] = Set("client_id"),
+            [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
+            [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
+            [AuditEventType.LOGIN_FAILED] = Set("origin"),
+        };
+
+    /// <summary>
+    /// Leitura da auditoria (EP-39, C10): devolve só as chaves permitidas do tipo, no primeiro nível do <c>metadata</c>;
+    /// o resto é omitido. Tipo sem lista, JSON inválido ou que não é objeto → <c>{}</c>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, System.Text.Json.JsonElement> FilterForRead(AuditEventType type, string? metadataJson)
+    {
+        var result = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(metadataJson))
+            return result;
+        if (!AllowedKeysByType.TryGetValue(type, out var keys) && !LegacyAllowedKeysByType.TryGetValue(type, out keys))
+            return result;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(metadataJson);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return result;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (keys.Contains(prop.Name))
+                    result[prop.Name] = prop.Value.Clone();
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+        return result;
+    }
+
     /// <summary>Verdadeiro se a chave é pessoal (sai na anonimização).</summary>
     public static bool IsPersonal(string key) => PersonalKeys.Contains(key);
 

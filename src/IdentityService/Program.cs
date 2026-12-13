@@ -263,6 +263,7 @@ app.MapM10EstadoUsuario();
 app.MapM12EstadoTenant();
 app.MapM15Docs(app.Configuration);
 app.MapM16ContasServico();
+app.MapM00Auditoria();
 app.MapM00Metrics();
 
 // Probes de Saúde

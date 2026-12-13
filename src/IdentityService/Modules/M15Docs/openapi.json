@@ -1299,6 +1299,30 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/audit-events": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listUserAuditEvents",
+        "summary": "Auditoria do usuário",
+        "description": "`PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `auditoria:ler` e alvo com vínculo em tenant do seu alcance (fora dele: 404). Eventos em que o usuário é alvo ou autor, do mais recente ao mais antigo. `TENANT_ADMIN` vê só linhas dos seus tenants e sem `ip_address`. `metadata` só com chaves permitidas por tipo.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } },
+          { "name": "event_type", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Um ou mais tipos separados por vírgula." },
+          { "name": "from", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } },
+          { "name": "to", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" }, "description": "`from` ≤ `to`, janela máxima de 366 dias." },
+          { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "Página de eventos de auditoria" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/unlock": {
       "post": {
         "tags": ["Governança"],
