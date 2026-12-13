@@ -1323,6 +1323,25 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/data-export": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "exportUserData",
+        "summary": "Exportar meus dados",
+        "description": "Titular ou `PLATFORM_ADMIN` (leitura aceita `act`). JSON para download (`Content-Disposition: attachment`) com `generated_at`, `user`, `memberships`, `audit_events` (até 10.000 mais recentes, com `ip_address`) e `audit_events_truncated`. Nunca traz hash, token, código ou segredo. Grava `DATA_EXPORTED`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Exportação dos dados do titular" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/unlock": {
       "post": {
         "tags": ["Governança"],
