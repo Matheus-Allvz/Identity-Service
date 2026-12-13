@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Auth;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
@@ -255,12 +254,7 @@ public class M05RemoverMembroTests
 
     private static string Url(Guid tenantId, Guid memberId) => $"/api/v1/tenants/{tenantId:D}/members/{memberId:D}";
 
-    private static StringContent Body(params Guid[] roleIds) => Json(new { role_ids = roleIds.Select(r => r.ToString("D")).ToArray() });
-
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-
-    private static async Task<JsonElement> ReadAsync(HttpResponseMessage response) =>
-        JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
     private static async Task AssertErrorAsync(HttpResponseMessage response, HttpStatusCode status, string code)
     {
@@ -269,23 +263,13 @@ public class M05RemoverMembroTests
         Assert.Contains(code, text);
     }
 
-    private async Task<Guid[]> RolesOfAsync(Guid memberId)
-    {
-        await using var db = _fixture.CreateDbContext();
-        return await db.MemberRoles.AsNoTracking().Where(r => r.TenantMemberId == memberId).Select(r => r.RoleId).OrderBy(r => r).ToArrayAsync();
-    }
-
     private async Task<RefreshTokenStatus> FamilyStatusAsync(Guid familyId)
     {
         await using var db = _fixture.CreateDbContext();
         return (await db.RefreshTokens.AsNoTracking().SingleAsync(r => r.FamilyId == familyId)).Status;
     }
 
-    private async Task<int> RolesChangedAuditsAsync()
-    {
-        await using var db = _fixture.CreateDbContext();
-        return await db.AuthAuditLogs.AsNoTracking().CountAsync(a => a.EventType == AuditEventType.MEMBER_ROLES_CHANGED);
-    }
+
     private async Task<int> CountAsync<T>(Func<IdentityDbContext, IQueryable<T>> q)
     {
         await using var db = _fixture.CreateDbContext();
@@ -304,7 +288,7 @@ public class M05RemoverMembroTests
         }));
 
     [Fact(Timeout = 120000)]
-    public async Task AC_004_1_a_004_4_RemoveVinculoEPapeis_MantemContaEOutrosTenants_EncerraSessoesNoTenant()
+    public async Task AC_004_1_AC_004_2_AC_004_3_AC_004_4_RemoveVinculoEPapeis_MantemContaEOutrosTenants_EncerraSessoesNoTenant()
     {
         var s = await SeedAsync();
         await using var app = CreateTestApp();
