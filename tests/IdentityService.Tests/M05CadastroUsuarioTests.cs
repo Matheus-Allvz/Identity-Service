@@ -1447,4 +1447,109 @@ public class M05CadastroUsuarioTests
         Assert.False(string.IsNullOrEmpty(body.GetProperty("temporary_password").GetString()));
         Assert.Null(await store.ReadAsync(UserCodeFamily.Invite, userId));
     }
+
+    // ---- T-038: EP-44 aceitar convite (REQ-014) ----
+
+    private const string AcceptPath = "/api/v1/auth/invite/accept";
+
+    private static Task<HttpResponseMessage> AcceptAsync(HttpClient client, string email, string code, string password) =>
+        client.PostAsync(AcceptPath, new StringContent(
+            JsonSerializer.Serialize(new { email, code, new_password = password }), Encoding.UTF8, "application/json"));
+
+    private static async Task<string> InviteCodeAsync(InviteMailer mailer)
+    {
+        await WaitUntil(() => !mailer.Messages.IsEmpty);
+        return System.Text.RegularExpressions.Regex.Match(mailer.Messages.Last().Content.Text, "[0-9A-Z]{4}-[0-9A-Z]{4}").Value;
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_014_3_AC_014_7_AceitarConvite_GravaSenha_LoginFuncionaEAuditaSemSegredo()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "aceita@example.test";
+        const string password = "Senha-Do-Convite-1!";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var client = app.GetTestClient();
+
+        var response = await AcceptAsync(client, email, code, password);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        var user = await LoadUserAsync(userId);
+        Assert.False(user.MustChangePassword);
+        Assert.Null(user.TemporaryPasswordExpiresAt);
+        Assert.Null(await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId));
+
+        var login = await client.PostAsync("/api/v1/auth/login", new StringContent(
+            JsonSerializer.Serialize(new { email, password }), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+
+        // Código de uso único: a repetição é o 401 genérico.
+        var replay = await AcceptAsync(client, email, code, "Outra-Senha-Forte-2#");
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+
+        await using var db = _fixture.CreateDbContext();
+        var accepted = Assert.Single(await db.AuthAuditLogs.AsNoTracking()
+            .Where(a => a.UserId == userId && a.EventType == AuditEventType.INVITE_ACCEPTED).ToListAsync());
+        Assert.Equal("{}", accepted.Metadata);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_014_4_AceitarConvite_CodigoErradoVencidoEsgotadoOuContaExcluida_401Generico()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var client = app.GetTestClient();
+        const string password = "Senha-Do-Convite-1!";
+
+        var (_, wrongId) = await CreateInviteAsync(app, seed, "errado@example.test");
+        var wrongCode = await InviteCodeAsync(mailer);
+        var other = wrongCode.StartsWith('0') ? "1" + wrongCode[1..] : "0" + wrongCode[1..];
+        var hashBefore = (await LoadUserAsync(wrongId)).PasswordHash;
+
+        // Código errado; conta inexistente; senha fora da política (422 antes de consultar qualquer coisa).
+        var wrong = await AcceptAsync(client, "errado@example.test", other, password);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(wrong));
+        var unknown = await AcceptAsync(client, "ninguem@example.test", wrongCode, password);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(unknown));
+        var weak = await AcceptAsync(client, "errado@example.test", wrongCode, "curta");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, weak.StatusCode);
+        Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(weak));
+
+        // Esgotado: depois do máximo de tentativas o código certo também falha.
+        for (var i = 0; i < 6; i++)
+        {
+            await AcceptAsync(client, "errado@example.test", other, password);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await AcceptAsync(client, "errado@example.test", wrongCode, password)).StatusCode);
+
+        // Vencido: sem código no Redis.
+        var (_, expiredId) = await CreateInviteAsync(app, seed, "vencido@example.test");
+        var expiredCode = await InviteCodeAsync(mailer);
+        var store = app.Services.GetRequiredService<IUserCodeStore>();
+        await store.ConsumeAsync(UserCodeFamily.Invite, expiredId, (await store.ReadAsync(UserCodeFamily.Invite, expiredId))!);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await AcceptAsync(client, "vencido@example.test", expiredCode, password)).StatusCode);
+
+        // Conta excluída com convite pendente.
+        var (_, deletedId) = await CreateInviteAsync(app, seed, "excluida@example.test");
+        var deletedCode = await InviteCodeAsync(mailer);
+        await ExecSqlAsync($"UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now(), deleted_by = '{seed.PlatformAdminId}' WHERE id = '{deletedId}'");
+        var deleted = await AcceptAsync(client, "excluida@example.test", deletedCode, password);
+        Assert.Equal(HttpStatusCode.Unauthorized, deleted.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(deleted));
+
+        // Nada mudou nas contas recusadas.
+        Assert.Equal(hashBefore, (await LoadUserAsync(wrongId)).PasswordHash);
+        Assert.True((await LoadUserAsync(wrongId)).MustChangePassword);
+        Assert.True((await LoadUserAsync(deletedId)).MustChangePassword);
+        await using var db = _fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_ACCEPTED));
+    }
 }

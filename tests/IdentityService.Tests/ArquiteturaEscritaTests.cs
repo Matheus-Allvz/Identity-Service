@@ -32,7 +32,7 @@ public class ArquiteturaEscritaTests
     private static readonly HashSet<string> LegacyHandlers = new(StringComparer.Ordinal)
     {
         "LoginEndpoint", "ChangePasswordEndpoint", "IntrospectEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
-        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint",
+        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
         "CreatePlatformUserEndpoint", "ReissuePlatformUserPasswordEndpoint",
         "CreateTenantEndpoint", "CreateEconomicGroupEndpoint", "TenantStatusEndpoint", "UserStatusEndpoint",
         "AddMemberEndpoint", "CreateUserEndpoint", "ReissueTemporaryPasswordEndpoint",
