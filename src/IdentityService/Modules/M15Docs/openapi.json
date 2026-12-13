@@ -855,6 +855,25 @@
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance, vínculo inexistente, de outro tenant ou de conta excluída" }
         }
       },
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "updateMember",
+        "summary": "Editar vínculo do membro",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" } }, "additionalProperties": false, "minProperties": 1 } } } },
+        "responses": {
+          "200": { "description": "Detalhe do membro" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
+      },
       "delete": {
         "tags": ["Governança"],
         "operationId": "removeMember",

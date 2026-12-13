@@ -44,7 +44,7 @@ public static class MemberLinkValidation
     /// Lê o corpo como objeto JSON estrito: não vazio, objeto, sem chave duplicada, desconhecida ou nula,
     /// sem NUL em textos, e com exatamente todas as chaves permitidas (todas obrigatórias).
     /// </summary>
-    public static async Task<JsonElement> ReadStrictObjectAsync(HttpRequest request, HashSet<string> allowedKeys)
+    public static async Task<JsonElement> ReadStrictObjectAsync(HttpRequest request, HashSet<string> allowedKeys, bool requireAll = true)
     {
         request.EnableBuffering();
         using var reader = new StreamReader(request.Body, leaveOpen: true);
@@ -96,7 +96,8 @@ public static class MemberLinkValidation
             }
         }
 
-        if (seenKeys.Count != allowedKeys.Count)
+        // requireAll falso (PATCH): qualquer subconjunto das chaves permitidas, mas ao menos uma.
+        if (requireAll ? seenKeys.Count != allowedKeys.Count : seenKeys.Count == 0)
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }

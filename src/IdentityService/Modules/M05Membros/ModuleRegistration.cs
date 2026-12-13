@@ -20,6 +20,7 @@ public static class ModuleRegistration
         endpoints.MapGet("/api/v1/tenants/{tenant_id}/members/{member_id}", GetMemberEndpoint.HandleAsync);
         endpoints.MapPut("/api/v1/tenants/{tenant_id}/members/{member_id}/roles", SetMemberRolesEndpoint.HandleAsync);
         endpoints.MapDelete("/api/v1/tenants/{tenant_id}/members/{member_id}", RemoveMemberEndpoint.HandleAsync);
+        endpoints.MapPatch("/api/v1/tenants/{tenant_id}/members/{member_id}", UpdateMemberEndpoint.HandleAsync);
         endpoints.MapPost("/api/v1/tenants/{tenant_id}/users", CreateUserEndpoint.HandleAsync);
         endpoints.MapGet("/api/v1/roles", ListRolesEndpoint.HandleAsync);
         endpoints.MapPost("/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password", ReissueTemporaryPasswordEndpoint.HandleAsync);
