@@ -296,6 +296,80 @@ public class M05MembrosTests
         }
     }
 
+    /// <summary>
+    /// Gestão de usuários (C-133, REQ-005): vincular uma conta excluída responde como inexistente (404 ERR-CTX-008),
+    /// sem vínculo, papel nem auditoria.
+    /// </summary>
+    [Fact(Timeout = 60000)]
+    public async Task RT_6_VincularContaExcluida_404ComoInexistenteENadaGravado()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+
+        var groupId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var adminUserId = Guid.NewGuid();
+        var targetUserId = Guid.NewGuid();
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = "GRP-DEL", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.Tenants.Add(new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000133", LegalName = "Tenant Teste", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+            db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now });
+            db.UserAccounts.Add(new UserAccount { Id = adminUserId, Email = "platform_admin_del@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Platform Admin", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
+            db.UserAccounts.Add(new UserAccount { Id = targetUserId, Email = "excluida_del@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Conta Excluida", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now() WHERE id = {0}", targetUserId);
+        }
+
+        var token = CreateIssuer().Issue(new AccessTokenClaims(
+            Sub: adminUserId,
+            FamilyId: Guid.NewGuid(),
+            PlatformRole: PlatformRole.PLATFORM_ADMIN,
+            ViewMode: ViewMode.NONE,
+            GroupId: null,
+            TenantId: null,
+            AllowedTenants: [],
+            ActiveScope: null,
+            Roles: [],
+            Permissions: [],
+            Act: null));
+
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
+
+        var payload = new
+        {
+            user_id = targetUserId.ToString("D"),
+            is_owner = false,
+            can_view_group = false,
+            role_ids = new[] { BuyerRoleId.ToString("D") }
+        };
+        var response = await client.PostAsync($"/api/v1/tenants/{tenantId:D}/members",
+            new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using (var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("ERR-CTX-008", doc.RootElement.GetProperty("code").GetString());
+        }
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            Assert.False(await db.TenantMembers.AnyAsync(m => m.UserId == targetUserId));
+            Assert.False(await db.MemberRoles.AnyAsync(r => r.TenantId == tenantId));
+            Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.UserId == targetUserId && a.EventType == AuditEventType.MEMBER_ADDED));
+            Assert.False(await db.OutboxMessages.AnyAsync(o => o.PartitionKey == targetUserId.ToString()));
+        }
+    }
+
     [Fact(Timeout = 60000)]
     [Trait("Critico", "sim")]
     public async Task CA_08_3_ConflitoDeUnicidadeAoVincularMembroJaExistente()
