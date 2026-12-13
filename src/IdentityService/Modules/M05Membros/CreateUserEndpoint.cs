@@ -4,19 +4,28 @@ using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
+using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityService.Modules.M05Membros;
 
-/// <summary>EP-15: POST /api/v1/tenants/{tenant_id}/users. Cadastra a pessoa e a vincula ao tenant na mesma transação (NEW-08).</summary>
+/// <summary>
+/// EP-15: POST /api/v1/tenants/{tenant_id}/users. Cadastra a pessoa e a vincula ao tenant na mesma transação (NEW-08).
+/// T-036 (REQ-014, ADR-22): com <c>credential_mode = INVITE</c>, a conta nasce sem senha utilizável e o convidado recebe
+/// por e-mail um código para criar a senha (EP-44).
+/// </summary>
 public static class CreateUserEndpoint
 {
     private const string CredentialModeTemporaryPassword = "TEMPORARY_PASSWORD";
+    private const string CredentialModeInvite = "INVITE";
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
@@ -59,7 +68,8 @@ public static class CreateUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        if (!string.Equals(credentialMode, CredentialModeTemporaryPassword, StringComparison.Ordinal))
+        var isInvite = string.Equals(credentialMode, CredentialModeInvite, StringComparison.Ordinal);
+        if (!isInvite && !string.Equals(credentialMode, CredentialModeTemporaryPassword, StringComparison.Ordinal))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
@@ -82,6 +92,14 @@ public static class CreateUserEndpoint
         if (!isPlatformAdmin && !isTenantAdmin)
         {
             throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
+        }
+
+        // AC-014.6: convite com o envio de e-mail desligado → 503, antes de consultar ou criar qualquer coisa. As dependências
+        // do convite só são pedidas neste modo: o cadastro com senha temporária segue igual em apps sem o envio registrado.
+        var transactionalMail = isInvite ? httpContext.RequestServices.GetService<ITransactionalMail>() : null;
+        if (isInvite && transactionalMail is not { SendingEnabled: true })
+        {
+            throw new ApiErrorException("ERR-SYS-002", "Dependência indisponível");
         }
 
         // PRS-51: AuthorizeTenantWrite antes da primeira consulta ao banco.
@@ -125,7 +143,17 @@ public static class CreateUserEndpoint
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var created = provisioner.CreateUserAccount(email, name, credentialMode);
+        // INVITE: a senha gerada é descartada (ninguém a recebe), então a conta fica sem senha utilizável (AC-014.1).
+        var created = provisioner.CreateUserAccount(email, name, CredentialModeTemporaryPassword);
+        UserAccount? invited = null;
+        DateTimeOffset? inviteExpiresAt = null;
+        if (isInvite)
+        {
+            // Mesma troca pendente da senha temporária (o check exige os dois juntos), com o prazo do convite.
+            inviteExpiresAt = now.Add(httpContext.RequestServices.GetRequiredService<UserCodeTtls>().Invite);
+            invited = dbContext.UserAccounts.Local.Single(u => u.Id == created.UserId);
+            invited.TemporaryPasswordExpiresAt = inviteExpiresAt;
+        }
 
         dbContext.TenantMembers.Add(new TenantMember
         {
@@ -155,9 +183,30 @@ public static class CreateUserEndpoint
         auditLog.Append(AuditEventType.USER_CREATED, created.UserId, callerId, tenantId, tenant.GroupId, null, new { });
         auditLog.Append(AuditEventType.MEMBER_ADDED, created.UserId, callerId, tenantId, tenant.GroupId, null, new { });
 
+        if (isInvite)
+        {
+            // AC-014.7: só a chave permitida resend (falso na criação), sem e-mail, nome nem código.
+            auditLog.Append(AuditEventType.INVITE_SENT, created.UserId, callerId, tenantId, tenant.GroupId, null, new { resend = false });
+        }
+
         eventOutbox.EnqueueUserCreated(created.UserId, tenantId, tenant.GroupId, callerId, now);
 
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        if (isInvite)
+        {
+            // Código no Redis (C7) e e-mail na fila (C6) por último, ainda dentro da transação: fila cheia → 503
+            // ERR-SYS-002 e o cadastro é desfeito (TDD §4.6.6). A carga é a impressão da senha descartada.
+            var code = PasswordResetCode.Generate();
+            var codes = httpContext.RequestServices.GetRequiredService<UserCodes>();
+            await httpContext.RequestServices.GetRequiredService<IUserCodeStore>().StoreAsync(
+                UserCodeFamily.Invite, created.UserId,
+                codes.Protect(code, PasswordResetCode.Fingerprint(invited!.PasswordHash)),
+                inviteExpiresAt!.Value - now);
+            transactionalMail!.EnqueueCodeOrFail(
+                MailMessageKind.InviteCode, email, PasswordResetCode.Format(code), inviteExpiresAt.Value - now);
+        }
+
         await tx.CommitAsync(cancellationToken);
 
         var sortedRoles = roles
@@ -167,6 +216,30 @@ public static class CreateUserEndpoint
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
+
+        if (isInvite)
+        {
+            // Igual à resposta atual, sem temporary_password e com credential_mode e invite_expires_at.
+            var expires = inviteExpiresAt!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            return Results.Created($"/api/v1/tenants/{tenantId:D}/members/{memberId:D}", new
+            {
+                user_id = created.UserId.ToString("D"),
+                email,
+                name,
+                status = "ACTIVE",
+                platform_role = "NONE",
+                must_change_password = true,
+                credential_mode = CredentialModeInvite,
+                invite_expires_at = expires,
+                temporary_password_expires_at = expires,
+                member_id = memberId.ToString("D"),
+                tenant_id = tenantId.ToString("D"),
+                is_owner = isOwner,
+                can_view_group = canViewGroup,
+                roles = sortedRoles,
+                created_at = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
+            });
+        }
 
         var responsePayload = new
         {
