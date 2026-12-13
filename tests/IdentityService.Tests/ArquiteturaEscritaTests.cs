@@ -13,7 +13,7 @@ namespace IdentityService.Tests;
 [Trait("Fase", "GestaoUsuarios")]
 public class ArquiteturaEscritaTests
 {
-    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-32, EP-37 e EP-38.
+    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-33, EP-37 e EP-38.
     private static readonly HashSet<string> GuardedHandlers = new(StringComparer.Ordinal)
     {
         "SetMemberRolesEndpoint",   // EP-28
@@ -21,6 +21,7 @@ public class ArquiteturaEscritaTests
         "DeleteUserEndpoint",       // EP-30
         "RestoreUserEndpoint",      // EP-31
         "UpdateMemberEndpoint",     // EP-32
+        "UpdateUserEndpoint",       // EP-33
         "UnlockUserEndpoint",       // EP-37
         "SetMemberStatusEndpoint",  // EP-38
     };
@@ -40,7 +41,7 @@ public class ArquiteturaEscritaTests
         @"\.Map(?:Post|Put|Patch|Delete)\(\s*[^,]+,\s*(\w+)\.HandleAsync", RegexOptions.Compiled);
 
     private static readonly Regex DeniesAct = new(
-        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin)\([^;]*isWrite:\s*true|DenyImpersonatedWrite\()", RegexOptions.Compiled);
+        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin|Self)\([^;]*isWrite:\s*true|DenyImpersonatedWrite\()", RegexOptions.Compiled);
 
     [Fact]
     public void Toda_rota_de_escrita_nova_passa_pelo_C14_e_nega_act()

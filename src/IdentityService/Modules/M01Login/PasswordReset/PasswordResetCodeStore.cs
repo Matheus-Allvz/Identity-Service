@@ -40,14 +40,14 @@ public interface IPasswordResetCodeStore
 public sealed class RedisPasswordResetCodeStore : IPasswordResetCodeStore
 {
     // Substitui o código e zera as tentativas, com o mesmo TTL.
-    private const string StoreScript = """
+    internal const string StoreScript = """
         redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
         redis.call('SET', KEYS[2], '0', 'PX', ARGV[2])
         return 1
         """;
 
     // -1 = sem código; 0 = passou do máximo (código apagado); n >= 1 = número da tentativa.
-    private const string AttemptScript = """
+    internal const string AttemptScript = """
         local ttl = redis.call('PTTL', KEYS[1])
         if ttl <= 0 then
             redis.call('DEL', KEYS[2])
@@ -63,7 +63,7 @@ public sealed class RedisPasswordResetCodeStore : IPasswordResetCodeStore
         """;
 
     // Compara e apaga: uso único, inclusive com dois pedidos ao mesmo tempo.
-    private const string ConsumeScript = """
+    internal const string ConsumeScript = """
         if redis.call('GET', KEYS[1]) == ARGV[1] then
             redis.call('DEL', KEYS[1], KEYS[2])
             return 1

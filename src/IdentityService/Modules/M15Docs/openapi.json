@@ -1283,6 +1283,20 @@
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` excluir a si mesmo ou o último `PLATFORM_ADMIN` ativo" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível; nada é gravado" }
         }
+      },
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "updateUser",
+        "summary": "Editar nome do usuário",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160 } } } } } },
+        "responses": {
+          "200": { "description": "Conta com o nome atualizado" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
       }
     },
     "/api/v1/users/{user_id}/unlock": {
