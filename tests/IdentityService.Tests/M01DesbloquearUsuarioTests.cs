@@ -155,76 +155,123 @@ public class M01DesbloquearUsuarioTests
         return doc.RootElement.Clone();
     }
 
+    private async Task SeedRefreshAtivoAsync(Guid userId)
+    {
+        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
+        await c.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) " +
+            "VALUES (@id, @fam, @u, @h, 'ACTIVE', 'NONE', @at, now() + interval '1 day', now())", c);
+        cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+        cmd.Parameters.AddWithValue("fam", Guid.NewGuid());
+        cmd.Parameters.AddWithValue("u", userId);
+        cmd.Parameters.AddWithValue("h", (Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")));
+        cmd.Parameters.AddWithValue("at", Array.Empty<Guid>());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private Task<long> RefreshAtivosAsync(Guid userId) =>
+        CountAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'ACTIVE'", userId);
+
     [Fact(Timeout = 120000)]
-    public async Task AC_009_1_Locked_VoltaAActive_ZeraContadorEPrazo_ELoginFunciona()
+    public async Task AC_009_1_Locked_VoltaAActive_ZeraContadorEPrazo()
     {
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
         var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
         await using var factory = Criar();
-        var client = factory.CreateClient();
 
-        var resp = await Unlock(client, Token(admin.Id), alvo.Id);
+        var resp = await Unlock(factory.CreateClient(), Token(admin.Id), alvo.Id);
         await Is(resp, HttpStatusCode.OK);
         var body = await Body(resp);
         Assert.Equal(alvo.Id.ToString("D"), body.GetProperty("user_id").GetString());
         Assert.Equal("ACTIVE", body.GetProperty("status").GetString());
         Assert.Equal(0, body.GetProperty("failed_login_attempts").GetInt32());
         Assert.Equal(JsonValueKind.Null, body.GetProperty("locked_until").ValueKind);
-
         Assert.Equal(("ACTIVE", 0, false), await EstadoAsync(alvo.Id));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_009_2_Login_FuncionaDepoisDoDesbloqueio()
+    {
+        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
+        var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        await Is(await Unlock(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK);
+
         var login = await client.PostAsync("/api/v1/auth/login", new StringContent(
             JsonSerializer.Serialize(new { email = alvo.Email, password = alvo.Password }), Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_009_2_ActiveComContador_ApenasZera_ComAuditoria()
+    public async Task AC_009_3_Idempotente_ActiveLimpoNadaMuda_SemAuditoria()
     {
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var alvo = await SeedAsync("ACTIVE", failed: 3);
+        var limpo = await SeedAsync("ACTIVE");
+        var travado = await SeedAsync("LOCKED", failed: 5, locked: true);
         await using var factory = Criar();
+        var client = factory.CreateClient();
 
-        await Is(await Unlock(factory.CreateClient(), Token(admin.Id), alvo.Id), HttpStatusCode.OK);
-
-        Assert.Equal(("ACTIVE", 0, false), await EstadoAsync(alvo.Id));
-        Assert.Equal(1, await AuditAsync(alvo.Id));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_009_3_ActiveComContadorZero_NadaMuda_SemAuditoria()
-    {
-        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var alvo = await SeedAsync("ACTIVE");
-        await using var factory = Criar();
-
-        var resp = await Unlock(factory.CreateClient(), Token(admin.Id), alvo.Id);
+        var resp = await Unlock(client, Token(admin.Id), limpo.Id);
         await Is(resp, HttpStatusCode.OK);
         Assert.Equal("ACTIVE", (await Body(resp)).GetProperty("status").GetString());
-        Assert.Equal(0, await AuditAsync(alvo.Id));
+        Assert.Equal(0, await AuditAsync(limpo.Id));
+
+        // repetir o desbloqueio de uma conta já liberada: 200 e uma única auditoria
+        await Is(await Unlock(client, Token(admin.Id), travado.Id), HttpStatusCode.OK);
+        await Is(await Unlock(client, Token(admin.Id), travado.Id), HttpStatusCode.OK);
+        Assert.Equal(1, await AuditAsync(travado.Id));
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_009_4_Suspended_ZeraEContinuaSuspended()
+    public async Task AC_009_4_Auditoria_ComActorUserIdDoAdmin_SemMetadado_ENaoRevogaSessoes()
     {
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var alvo = await SeedAsync("SUSPENDED", failed: 4);
+        var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
+        var ativoComContador = await SeedAsync("ACTIVE", failed: 3);
+        await SeedRefreshAtivoAsync(alvo.Id);
         await using var factory = Criar();
+        var client = factory.CreateClient();
+        Assert.Equal(1, await RefreshAtivosAsync(alvo.Id));
 
-        var resp = await Unlock(factory.CreateClient(), Token(admin.Id), alvo.Id);
-        await Is(resp, HttpStatusCode.OK);
-        Assert.Equal("SUSPENDED", (await Body(resp)).GetProperty("status").GetString());
-        Assert.Equal(("SUSPENDED", 0, false), await EstadoAsync(alvo.Id));
+        await Is(await Unlock(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK);
+
+        Assert.Equal(1, await CountAsync(
+            $"SELECT count(*) FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_UNLOCKED' AND actor_user_id = '{admin.Id}'", alvo.Id));
+        Assert.Equal(1, await RefreshAtivosAsync(alvo.Id)); // sessões intactas
+
+        // ACTIVE com contador > 0 só zera, e também audita
+        await Is(await Unlock(client, Token(admin.Id), ativoComContador.Id), HttpStatusCode.OK);
+        Assert.Equal(("ACTIVE", 0, false), await EstadoAsync(ativoComContador.Id));
+        Assert.Equal(1, await AuditAsync(ativoComContador.Id));
     }
 
     [Theory(Timeout = 120000)]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AC_009_5_DeletedOuInexistente_404(bool inexistente)
+    [InlineData("SUSPENDED")]
+    [InlineData("DELETED")]
+    [InlineData("INEXISTENTE")]
+    public async Task AC_009_5_SuspensoContinuaSuspenso_ExcluidoOuInexistente404(string caso)
     {
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var alvoId = inexistente ? Guid.NewGuid() : (await SeedAsync("ACTIVE")).Id;
-        if (!inexistente)
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        if (caso == "SUSPENDED")
         {
+            var suspenso = await SeedAsync("SUSPENDED", failed: 4);
+            var resp = await Unlock(client, Token(admin.Id), suspenso.Id);
+            await Is(resp, HttpStatusCode.OK);
+            Assert.Equal("SUSPENDED", (await Body(resp)).GetProperty("status").GetString());
+            Assert.Equal(("SUSPENDED", 0, false), await EstadoAsync(suspenso.Id));
+            return;
+        }
+
+        var alvoId = Guid.NewGuid();
+        if (caso == "DELETED")
+        {
+            alvoId = (await SeedAsync("ACTIVE")).Id;
             await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
             await c.OpenAsync();
             await new NpgsqlCommand(
@@ -232,37 +279,11 @@ public class M01DesbloquearUsuarioTests
                 .ExecuteNonQueryAsync();
         }
 
-        await using var factory = Criar();
-        await Is(await Unlock(factory.CreateClient(), Token(admin.Id), alvoId), HttpStatusCode.NotFound, "ERR-CTX-008");
+        await Is(await Unlock(client, Token(admin.Id), alvoId), HttpStatusCode.NotFound, "ERR-CTX-008");
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_009_6_SemPermissaoOuComAct_403_ESemTokenMalformado()
-    {
-        var caller = await SeedAsync();
-        var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
-        var tenant = await SeedVinculoAsync(alvo.Id);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-
-        // sem a permissão usuario:suspender
-        await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE, tenantId: tenant, permissions: ["membro:listar"]), alvo.Id),
-            HttpStatusCode.Forbidden, "ERR-CTX-007");
-        // sem escopo de administrador
-        await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        // com act
-        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var act = new ActorClaim(Guid.NewGuid(), Guid.NewGuid().ToString("N"));
-        await Is(await Unlock(client, Token(admin.Id, act: act), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        // id malformado e sem token
-        await Is(await Unlock(client, Token(admin.Id), "abc"), HttpStatusCode.BadRequest, "ERR-VAL-001");
-        await Is(await Unlock(client, null, alvo.Id.ToString("D")), HttpStatusCode.Unauthorized);
-
-        Assert.Equal(("LOCKED", 5, true), await EstadoAsync(alvo.Id));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_009_7_TenantAdmin_NoAlcanceDesbloqueia_ForaDoAlcance404()
+    public async Task AC_009_6_TenantAdmin_NoAlcanceDesbloqueia_ForaDoAlcance404()
     {
         var caller = await SeedAsync();
         var dentro = await SeedAsync("LOCKED", failed: 5, locked: true);
@@ -283,20 +304,38 @@ public class M01DesbloquearUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_009_8_Auditoria_SemMetadado_ENaoRevogaSessoes()
+    public async Task AC_009_7_SemPermissao_403_ETokenMalformadoOuAusente()
+    {
+        var caller = await SeedAsync();
+        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
+        var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
+        var tenant = await SeedVinculoAsync(alvo.Id);
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        // sem a permissão usuario:suspender
+        await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE, tenantId: tenant, permissions: ["membro:listar"]), alvo.Id),
+            HttpStatusCode.Forbidden, "ERR-CTX-007");
+        // sem escopo de administrador
+        await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        // id malformado e sem token
+        await Is(await Unlock(client, Token(admin.Id), "abc"), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await Is(await Unlock(client, null, alvo.Id.ToString("D")), HttpStatusCode.Unauthorized);
+
+        Assert.Equal(("LOCKED", 5, true), await EstadoAsync(alvo.Id));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_009_8_ComAct_403_ENadaMuda()
     {
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
         var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
         await using var factory = Criar();
-        var client = factory.CreateClient();
-        var refreshAntes = await CountAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'REVOKED'", alvo.Id);
+        var act = new ActorClaim(Guid.NewGuid(), Guid.NewGuid().ToString("N"));
 
-        await Is(await Unlock(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK);
-        await Is(await Unlock(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK); // idempotente
+        await Is(await Unlock(factory.CreateClient(), Token(admin.Id, act: act), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
 
-        Assert.Equal(1, await AuditAsync(alvo.Id));
-        Assert.Equal(refreshAntes, await CountAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'REVOKED'", alvo.Id));
-        Assert.Equal(1, await CountAsync(
-            "SELECT count(*) FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_UNLOCKED' AND actor_user_id IS NOT NULL", alvo.Id));
+        Assert.Equal(("LOCKED", 5, true), await EstadoAsync(alvo.Id));
+        Assert.Equal(0, await AuditAsync(alvo.Id));
     }
 }
