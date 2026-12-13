@@ -12,6 +12,7 @@ public static class ErrorCatalog
         ["ERR-REQ-002"] = (405, "Método não permitido"),
         ["ERR-REQ-003"] = (413, "Corpo do pedido demasiado grande"),
         ["ERR-REQ-004"] = (415, "Tipo de conteúdo não suportado"),
+        ["ERR-REQ-005"] = (429, "Limite de pedidos excedido"),
         ["ERR-AUTH-001"] = (401, "Credenciais inválidas"),
         ["ERR-AUTH-002"] = (401, "Token de acesso ausente, inválido, expirado ou revogado"),
         ["ERR-AUTH-004"] = (403, "Utilizador suspenso ou revogado globalmente"),

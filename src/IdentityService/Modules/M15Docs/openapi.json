@@ -1299,6 +1299,26 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/email-change": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "requestEmailChange",
+        "summary": "Pedir troca de e-mail",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" } } } } } },
+        "responses": {
+          "202": { "description": "Código enviado ao novo endereço" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005`" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003`" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/unlock": {
       "post": {
         "tags": ["Governança"],
