@@ -512,6 +512,18 @@ A especificação congelada no Gate 4 (`spec.sha256`) mantém-se intacta. As mel
 | UT-6-10 | NEW-12 Evento de estado completo da empresa (EV-06 `empresa_atualizada`, tópico compactado) e carga inicial | M-04 (IF-10.x, EP-06), M-12 (EP-08), M-14 (IF-07.7, carga inicial), M-11 (migração) | EV-06; `EMPRESA_EVENT_ENABLED` e `EMPRESA_EVENT_INITIAL_LOAD`; migração `AddEmpresaAtualizadaTopic` | UT-6-09; D-37 (revoga a D-36); ADR-17 | Concluída na branch `feat/ma/empresa-evento-cdc` (sem PR; 707 testes, 44 novos sobre a base de 663; migração aditiva só na restrição de tópicos e `Docs/DDL-AWS-AddEmpresaAtualizadaTopic.sql` para os DBAs; nenhuma escrita fora do schema do Identity, nenhum consumidor). Pendente de operação pela equipe depois da confirmação explícita da pessoa: T-011 |
 | UT-6-12 | NEW-13 Recuperação de senha esquecida por e-mail (Resend) | M-01 (EP-24, EP-25, código no Redis, limites, envio e aviso), M-00 (métricas), M-15 (OpenAPI) | EP-24, EP-25; `PASSWORD_RESET_*` e `RESEND_API_KEY` | UT-6-07, UT-6-09; D-38; ADR-18 | Construída na branch `feat/ma/esqueci-senha-email` (sem PR; 771 testes, 108 novos sobre a base de 663; sem migração; nenhum evento novo; textos aprovados, D-4). Pendente de operação (T-014) com confirmação explícita da pessoa a cada passo. O número UT-6-12 deixa UT-6-10 e UT-6-11 para a NEW-11 e a NEW-12 |
 
+**Estado em 2026-12-14 (cartão C-142).** A coluna "Estado" acima registra a situação de quando cada linha foi escrita. Situação atual, conferida no histórico da `main` (`26f2fe5`) e no quadro:
+
+| UT | Estado atual |
+|---|---|
+| UT-6-07 (NEW-08) | Na `main` (PR #29) e publicada; 12 de 12 tarefas. |
+| UT-6-08 (NEW-09) | Construída e na `main` (PR #35; correções do QA nos PRs #36 a #38); publicada. |
+| UT-6-09 (NEW-10) | Na `main` (PRs #42 a #45); operação na AWS feita; 18 de 18 tarefas. |
+| UT-6-10 (NEW-12) | Na `main` (PRs #55, #64 e #65); operação na AWS (T-011) feita; 11 de 11 tarefas. O número UT-6-10 ficou com a NEW-12; a NEW-11 não tem linha nesta tabela. |
+| NEW-11 (sem UT) | Encerrada sem publicação (D-37 e D-39): 5 tarefas feitas só numa branch local, 7 canceladas. |
+| UT-6-12 (NEW-13) | Na `main` (PRs #58, #62, #63, #67 e #68) e publicada; 13 de 13 tarefas. Pendente só o Q-4 na VPS (`Docs/Esqueci-Senha-Operacao.md`). |
+| Gestão de usuários | Pronta só localmente, sem push; fora da versão estável. Ver `Docs/Relatorio-Tecnico-Versao-Estavel.md` §4.2. |
+
 Postergadas sem data: EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico). Gates por UT: §8 da adenda.
 
 
