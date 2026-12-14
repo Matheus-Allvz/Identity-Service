@@ -66,6 +66,8 @@ public static class ModuleRegistration
         app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync);
         app.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
         app.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
+        app.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync);
+        app.MapPost(AnonymizationRequestEndpoint.Path, AnonymizationRequestEndpoint.HandleAsync);
         app.MapPasswordReset();
         return app;
     }

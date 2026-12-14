@@ -49,6 +49,15 @@ public static class ModuleRegistration
         return app;
     }
 
+    /// <summary>EP-39 (gestão de usuários, REQ-011): GET /api/v1/users/{user_id}/audit-events.</summary>
+    public static IEndpointRouteBuilder MapM00Auditoria(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/v1/users/{user_id}/audit-events", UserAuditEventsEndpoint.HandleAsync);
+        // EP-45 (REQ-015): exportar os dados do titular.
+        app.MapGet("/api/v1/users/{user_id}/data-export", UserDataExportEndpoint.HandleAsync);
+        return app;
+    }
+
     /// <summary>EP-18 (NEW-09): GET /metrics, anônimo e interno; a rota só existe com METRICS_ENABLED=true e fica fora do OpenAPI.</summary>
     public static IEndpointRouteBuilder MapM00Metrics(this IEndpointRouteBuilder app)
     {
