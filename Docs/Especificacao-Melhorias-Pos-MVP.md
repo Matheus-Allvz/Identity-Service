@@ -835,6 +835,32 @@ O procedimento completo em duas rodadas e as variáveis das contas de serviço e
 
 ---
 
+## 6H. Gestão de usuários (spec 006)
+
+Entrega em três fases (alta, média e baixa) sobre o mesmo esquema, com a documentação completa das rotas em `src/IdentityService/Modules/M15Docs/openapi.json` (Swagger UI em `/swagger`). **Papéis personalizados (REQ-013, EP-48 a EP-50) estão adiados e não fazem parte desta entrega**; o catálogo de papéis (`GET /api/v1/roles`) segue só com os papéis globais.
+
+| Rota | Quem pode | Resumo |
+|---|---|---|
+| `DELETE /api/v1/tenants/{tenant_id}/members/{member_id}` | `PLATFORM_ADMIN` ou `membro:remover` no tenant | Remove o vínculo; derruba as sessões do usuário no tenant. Último dono/administrador → `409 ERR-CTX-009`. |
+| `PUT .../members/{member_id}/roles` | `PLATFORM_ADMIN` ou `membro:editar` | Substitui os papéis; sem escalar além dos papéis do chamador. |
+| `DELETE /api/v1/users/{user_id}` e `POST .../restore` | `PLATFORM_ADMIN` | Exclusão lógica e restauração, que devolve o **status anterior à exclusão** (ADR-26); conta anonimizada → `409 ERR-CTX-009`. |
+| `PATCH .../members/{member_id}` e `.../status` | `membro:editar` / `usuario:suspender` | Edita `is_owner`/`can_view_group`; suspende ou reativa o vínculo no tenant. |
+| `PATCH /api/v1/users/{user_id}` | titular ou `PLATFORM_ADMIN` | Edita o nome. |
+| `POST .../email-change` e `.../email-change/confirm` | titular (pedido: ou `PLATFORM_ADMIN`) | Troca de e-mail por código enviado ao novo endereço (3 pedidos/hora → `429 ERR-REQ-005`; envio desligado → `503`). **Depois da confirmação todas as sessões caem e o titular entra de novo com o e-mail novo.** |
+| `POST .../unlock` | `PLATFORM_ADMIN` ou `usuario:suspender` no alcance | Destrava conta `LOCKED`. |
+| `GET .../sessions`, `DELETE .../sessions`, `DELETE .../sessions/{session_id}` | titular, `PLATFORM_ADMIN`, `TENANT_ADMIN` com `membro:editar` no alcance | Lista e revoga sessões; o `TENANT_ADMIN` não vê o IP; sessão alheia → `404`. |
+| `GET .../audit-events` | `PLATFORM_ADMIN` ou `TENANT_ADMIN` com `auditoria:ler` | Histórico do usuário com chaves permitidas por tipo; IP só para `PLATFORM_ADMIN`. |
+| `POST /api/v1/tenants/{tenant_id}/users` com `credential_mode: INVITE`, `POST .../users/{user_id}/invite`, `POST /api/v1/auth/invite/accept` | admin do tenant / anônima | Convite por e-mail com código; reenvio troca código e prazo; aceite define a senha (`401` genérico para qualquer recusa). |
+| `GET .../data-export`, `POST .../anonymization-request`, `POST .../anonymize` | titular / `PLATFORM_ADMIN` | Exportação dos dados, pedido do titular e anonimização manual feita pelo administrador da plataforma (sem prazo automático; o e-mail de conta excluída fica reservado até a anonimização). |
+
+Efeitos a conhecer:
+
+- **Suspensão por grupo** (`PATCH /api/v1/users/{user_id}/status`, `scope: GROUP`): passa a derrubar também o access token do usuário (denylist), além do refresh nos tenants do grupo. O contrato da rota não mudou.
+- **Token validado offline**: serviços que só conferem a assinatura enxergam a revogação com atraso de até **15 minutos** (a vida do access token); o Identity e o `introspect` recusam na hora.
+- **Erros**: `ERR-CTX-009` (409) protege o último administrador, dono ou `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) limita pedidos; `ERR-SYS-002` (503) indica Redis, fila ou envio de e-mail indisponíveis, com a operação desfeita.
+- **Auditoria**: a lista de tipos passa a **36** (acrescenta, entre outros, `SESSIONS_LISTED`, `SESSION_REVOKED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`). A anonimização troca o IP das linhas da pessoa por `0.0.0.0` e remove as chaves pessoais, sem apagar linha (ADR-25; a pergunta Q-1, se o IP pode ficar, segue aberta).
+- Escritas aceitas só sem `act` (suporte); leituras aceitam `act`.
+
 ## 7. Impacto consolidado nos contratos
 
 | ID | Método e path | Módulo | UT |

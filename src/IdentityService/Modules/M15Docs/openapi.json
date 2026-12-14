@@ -4,7 +4,7 @@
     "title": "Identity-Service B2B API",
     "version": "1.1.0",
     "summary": "Autenticação, sessão, contexto multi-tenant e governança de identidades da plataforma B2B.",
-    "description": "Emissor único de tokens JWT **RS256** da plataforma. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve um token pré-contexto (`view_mode: NONE`) e a lista `available_contexts`; `POST /api/v1/auth/switch-context` ativa um tenant e um escopo; os microsserviços validam o token offline com as chaves de `GET /.well-known/jwks.json`."
+    "description": "Emissor único de tokens JWT **RS256** da plataforma. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve um token pré-contexto (`view_mode: NONE`) e a lista `available_contexts`; `POST /api/v1/auth/switch-context` ativa um tenant e um escopo; os microsserviços validam o token offline com as chaves de `GET /.well-known/jwks.json`.\n\n**Limite do token validado offline:** um microsserviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail, remoção de vínculo ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity (e `POST /api/v1/auth/introspect`) consultam a denylist e recusam na hora.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último administrador, o último dono e o último `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (36):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `CONTEXT_SWITCHED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `IMPERSONATION_STARTED`, `TENANT_CREATED`, `MEMBER_ADDED`, `TENANT_STATUS_CHANGED`, `USER_STATUS_CHANGED`, `SERVICE_TOKEN_ISSUED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `MEMBER_ROLES_CHANGED`, `MEMBER_REMOVED`, `MEMBER_UPDATED`, `MEMBER_STATUS_CHANGED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `ROLE_CREATED`, `ROLE_UPDATED`, `ROLE_DELETED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `MEMBER_SESSIONS_REVOKED`."
   },
   "servers": [
     { "url": "https://identity.matheus-alves.dev", "description": "Homologação" },
@@ -891,6 +891,7 @@
         "tags": ["Governança"],
         "operationId": "updateMember",
         "summary": "Editar vínculo do membro",
+        "description": "Admin no tenant com `membro:editar`. Corpo com **pelo menos uma** das chaves `is_owner` e `can_view_group` (booleanos); outra chave, tipo errado ou objeto vazio → `400`. Tirar `is_owner` do único dono do tenant → `409 ERR-CTX-009`. Sem mudança real → `200`, sem revogar nem auditar. Ao mudar, as sessões do usuário no tenant são revogadas (refresh e access token) e a auditoria `MEMBER_UPDATED` guarda `{before, after}`. `act` → `403`. Devolve o detalhe do membro.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/TenantId" },
@@ -931,6 +932,7 @@
         "tags": ["Governança"],
         "operationId": "setMemberStatus",
         "summary": "Suspender ou reativar membro no tenant",
+        "description": "Admin no tenant com `usuario:suspender`. Corpo `{status: ACTIVE|SUSPENDED, reason?}` (`reason` de 1 a 500 caracteres); outro valor → `400`. Suspender o último administrador ativo do tenant → `409 ERR-CTX-009`. Mesmo status → `200` sem efeito. Ao suspender, as sessões do usuário naquele tenant caem na hora (refresh e access token); o login e a troca de contexto passam a recusar o vínculo com `ERR-CTX-001`, e reativar libera de novo. A suspensão global da conta continua valendo acima do vínculo. Auditoria `MEMBER_STATUS_CHANGED`. `act` → `403`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/TenantId" },
@@ -1341,12 +1343,14 @@
         "tags": ["Governança"],
         "operationId": "updateUser",
         "summary": "Editar nome do usuário",
+        "description": "Só o titular ou o `PLATFORM_ADMIN` (senão `403`); `act` → `403`. Corpo `{name}` de 2 a 160 caracteres após o trim; qualquer outra chave (inclusive `email`, que tem fluxo próprio) → `400`. Não revoga sessões. Auditoria `USER_UPDATED` `{field: name, old_name, new_name}` e evento EV-07 `PROFILE_UPDATED`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160 } } } } } },
         "responses": {
           "200": { "description": "Conta com o nome atualizado" },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
         }
@@ -1357,12 +1361,14 @@
         "tags": ["Governança"],
         "operationId": "requestEmailChange",
         "summary": "Pedir troca de e-mail",
+        "description": "Titular ou `PLATFORM_ADMIN`; `act` → `403`. Corpo `{new_email}`: formato inválido → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" } } } } } },
         "responses": {
           "202": { "description": "Código enviado ao novo endereço" },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005`" },
@@ -1377,12 +1383,14 @@
         "tags": ["Governança"],
         "operationId": "confirmEmailChange",
         "summary": "Confirmar troca de e-mail",
+        "description": "Só o titular (o código prova a posse do novo endereço); `act` → `403`. Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas) ou inexistente → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, grava `USER_UPDATED` `{field: email, old_email, new_email}`, publica EV-07 `PROFILE_UPDATED` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
         "responses": {
           "200": { "description": "E-mail trocado", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "updated_at": { "type": "string", "format": "date-time" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005`" },
@@ -1455,6 +1463,7 @@
         "tags": ["Governança"],
         "operationId": "listUserSessions",
         "summary": "Listar sessões do usuário",
+        "description": "Titular, `PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `membro:editar` e alvo com vínculo no seu alcance (fora dele → `404`). Leitura: aceita `act`. Lista as sessões ativas (famílias de refresh não vencidas) com `session_id`, `created_at`, `last_used_at`, `expires_at`, `view_mode`, `active_tenant_id`, `active_scope`, `origin_ip` e `current`; **nunca o valor do token**. O `TENANT_ADMIN` vê só as sessões que tocam seus tenants e **não vê o `origin_ip`**. Quando quem lista não é o titular, grava `SESSIONS_LISTED` `{sessions_count, scope: ALL|TENANT}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -1469,6 +1478,7 @@
         "tags": ["Governança"],
         "operationId": "revokeAllUserSessions",
         "summary": "Revogar todas as sessões do usuário",
+        "description": "Mesma autorização do EP-41; `act` → `403`. Titular ou `PLATFORM_ADMIN`: revoga **todas** as sessões e derruba o access token do usuário. `TENANT_ADMIN`: só as sessões que tocam tenants do seu alcance, mais a denylist. Auditoria `SESSION_REVOKED` `{scope: ALL|TENANT, sessions_revoked}`. Devolve `{sessions_revoked}` (número de sessões, não de tokens; pode ser 0).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -1485,6 +1495,7 @@
         "tags": ["Governança"],
         "operationId": "revokeUserSession",
         "summary": "Revogar uma sessão do usuário",
+        "description": "Mesma autorização da listagem (titular, `PLATFORM_ADMIN`, `TENANT_ADMIN` com `membro:editar` no alcance); `act` → `403`. Sessão inexistente, de outro usuário ou fora do alcance do `TENANT_ADMIN` → `404`, sem revogar nada. Revoga a família: o refresh dela passa a dar `401`. Quando quem revoga é admin, também derruba o access token do usuário (denylist); o titular revogando uma só não derruba a denylist (o access token daquela sessão vale até 15 minutos). Auditoria `SESSION_REVOKED` `{session_id, scope: ONE}`. `204` sem corpo.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }, { "name": "session_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -1538,10 +1549,12 @@
         "tags": ["Governança"],
         "operationId": "restoreUser",
         "summary": "Restaurar usuário excluído",
+        "description": "Só `PLATFORM_ADMIN`, sem `act`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id, e-mail e vínculos; não cria nem restaura sessões. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}` e evento EV-07 `RESTORED`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
           "200": { "description": "Conta restaurada ao status de antes da exclusão (ou já não estava excluída)" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` conta anonimizada" }
@@ -1553,7 +1566,7 @@
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "`PLATFORM_ADMIN` altera a conta (`scope: GLOBAL`); quem tem `usuario:suspender` altera os vínculos no seu grupo (`scope: GROUP`).",
+        "description": "`PLATFORM_ADMIN` altera a conta (`scope: GLOBAL`); quem tem `usuario:suspender` altera os vínculos no seu grupo (`scope: GROUP`). A suspensão por grupo passa a derrubar também o access token do usuário (denylist), além das sessões de refresh nos tenants do grupo: o efeito é imediato, o contrato da rota não mudou. `act` → `403`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },
