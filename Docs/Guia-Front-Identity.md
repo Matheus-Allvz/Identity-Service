@@ -110,3 +110,13 @@ A lista completa está no openapi.
 - Detecta e explica o aviso de certificado e o bloqueio de CORS.
 
 Mais detalhes em [`Playground-Testes-AWS.md`](Playground-Testes-AWS.md). Para uma conta de teste, peça à equipe do Identity: ela é criada por um administrador e a senha temporária chega por canal seguro.
+
+## 7. Gestão de usuários (ainda não publicada)
+
+Construída e ainda **não publicada** em nenhum ambiente: a publicação depende do Pedido 1 aos DBAs e da confirmação da pessoa (`Docs/GestaoUsuarios-Pacote-Pedidos.md`). Papéis personalizados ficaram para depois.
+
+- **Rotas:** membros do tenant (listar, detalhar, trocar papéis, editar, suspender por tenant, remover), conta (nome, troca de e-mail por código, destravar, excluir e restaurar), sessões (listar e revogar), auditoria do usuário, convite por e-mail com aceite anônimo e dados do titular. Lista, permissões e exemplos no `/swagger`; resumo na seção 6H de [`Especificacao-Melhorias-Pos-MVP.md`](Especificacao-Melhorias-Pos-MVP.md).
+- **Erros novos:** `409 ERR-CTX-009` (proteção: último administrador, dono ou `PLATFORM_ADMIN` ativo, auto-exclusão, restaurar conta anonimizada; mostre a regra, não "já existe") e `429 ERR-REQ-005` (3 pedidos de troca de e-mail por hora, sem `Retry-After`; mostre "tente mais tarde").
+- **Sessões derrubadas:** trocar papéis, remover ou suspender um membro, trocar o e-mail, excluir a conta ou revogar sessões encerra as sessões do usuário. O próximo refresh responde `401 ERR-AUTH-005` e o access token passa a dar `401`: o portal deve tentar o refresh e, se ele falhar, mandar ao login. **Precisamos que o front confirme que o portal já faz isso** (pergunta aberta do TDD).
+- **Troca de e-mail:** depois da confirmação, todas as sessões caem e a pessoa entra de novo com o e-mail novo; o endereço antigo recebe um aviso.
+- Escritas com impersonation (`act`) respondem `403`; leituras são aceitas.

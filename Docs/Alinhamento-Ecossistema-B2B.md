@@ -815,6 +815,64 @@ rpk topic create empresa_atualizada -p 3 -r 3 -c cleanup.policy=compact
 - **Variáveis** (do `Identity-Service`, desligadas por padrão): `EMPRESA_EVENT_ENABLED` liga a publicação; `EMPRESA_EVENT_INITIAL_LOAD` dispara a carga inicial, só com a publicação ligada. Aceitam `true/false/1/0`; outro valor impede a subida. Detalhes em `README.md`.
 - **Quem executa:** a equipe do Identity, só no ambiente "integracao" da AWS e depois da confirmação final da pessoa (D-35).
 
+### 3.18. D-ECO-18: Gestão de usuários, evento `usuario_atualizado` (EV-07) e `ERR-CTX-009`
+
+A gestão de usuários (spec 006, D-40) traz rotas novas de membros, conta, sessões, auditoria, convite e dados do titular, todas sob prefixos já encaminhados (`/api/v1/tenants/`, `/api/v1/users/`, `/api/v1/auth/`, `/api/v1/roles`). A lista, a autorização e os erros estão no `/swagger` e na seção 6H de `Docs/Especificacao-Melhorias-Pos-MVP.md`. Papéis personalizados (EP-48 a EP-50) estão adiados e não fazem parte desta entrega.
+
+#### A. Evento `usuario_atualizado` (EV-07)
+
+Avisa que a conta de um usuário mudou de estado, **sem nenhum dado pessoal** (nem nome, nem e-mail; ADR-24). Quem precisa do nome ou do e-mail consulta o Identity pela API.
+
+| Item | Valor |
+|---|---|
+| Tópico | `usuario_atualizado`, 3 partições, **compactado** (`cleanup.policy=compact`), mesma configuração do `empresa_atualizada` |
+| Chave | `user_id` (UUID canônico com hífens) |
+| Cabeçalhos | os mesmos do EV-01 (§3.5), inclusive `context_jws` e `traceparent` quando houver trace. Nenhum cabeçalho novo |
+| Corpo | o mesmo envelope híbrido do EV-06 (§3.17), com `eventType = "usuario_atualizado"` |
+| Interruptor | `USUARIO_EVENT_ENABLED`, desligado por padrão; desligado, nada é gravado na outbox |
+| Gravação | na outbox, na mesma transação da mudança: mudança desfeita, nenhum evento |
+
+Campos do `payload` (valores ilustrativos):
+
+```json
+{
+  "schemaVersion": 1,
+  "userId": "<user_id>",
+  "status": "SUSPENDED",
+  "change": "RESTORED",
+  "occurredAt": "2026-12-14T12:00:00.0000000+00:00",
+  "schema_version": 1,
+  "event_id": "<uuid v7 do evento>",
+  "user_id": "<user_id>",
+  "occurred_at": "2026-12-14T12:00:00.0000000+00:00"
+}
+```
+
+| Campo | Valor |
+|---|---|
+| `schema_version` / `schemaVersion` | `1`. Mudança que quebre compatibilidade vira versão 2 |
+| `user_id` / `userId` | Id da conta (também a chave da mensagem) |
+| `status` | `ACTIVE`, `LOCKED`, `SUSPENDED`, `DELETED` ou `ANONYMIZED` (`ANONYMIZED` = conta excluída e anonimizada) |
+| `change` | o que motivou: `DELETED`, `RESTORED`, `ANONYMIZED` ou `PROFILE_UPDATED` (nome ou e-mail mudou; o novo valor **não** vem no evento) |
+| `occurred_at` / `occurredAt` | instante em que o evento foi gravado |
+
+**Restauração (`change = RESTORED`, ADR-26):** a conta volta ao status que tinha **antes** da exclusão, e o campo `status` traz esse status restaurado: `ACTIVE` ou `SUSPENDED` (uma conta suspensa que foi excluída e restaurada continua suspensa; uma conta `LOCKED` volta `ACTIVE`). Não trate `RESTORED` como "ativa": use o `status`.
+
+**O que cabe a quem consome:** aplicar por `user_id` (upsert do estado); descartar repetidos por `event_id` (entrega pelo menos uma vez, sem ordem garantida); consumidor novo lê o tópico desde o início. Conta `DELETED` ou `ANONYMIZED` deve deixar de ser usada (o login dela já é recusado). Vínculos com tenants não têm evento.
+
+#### B. Código de erro novo `ERR-CTX-009` (409)
+
+"Operação recusada por regra de proteção da conta ou do tenant": remover, suspender ou tirar o papel do último administrador ativo do tenant; tirar o último dono; excluir o último `PLATFORM_ADMIN` ativo; `PLATFORM_ADMIN` excluindo ou anonimizando a si mesmo; restaurar conta anonimizada. É distinto do `ERR-CTX-005` (unicidade), para o front não mostrar "já existe". Quem já trata `409` de forma genérica não quebra. Também é novo o `ERR-REQ-005` (429), hoje só no limite de 3 pedidos de troca de e-mail por hora, sem `Retry-After`.
+
+#### C. Efeitos para os consumidores
+
+- Trocar papéis, remover ou suspender um membro, trocar o e-mail, excluir a conta ou revogar sessões **revoga as sessões** do usuário (no tenant ou em todos): o refresh responde `401` e o Identity e o `introspect` recusam o access token na hora. Serviços que só validam a assinatura pelo JWKS enxergam a revogação com atraso de até 15 minutos (a vida do access token), limite já existente.
+- A suspensão por grupo (`PATCH /api/v1/users/{user_id}/status`, `scope: GROUP`) passa a derrubar também o access token do usuário.
+
+#### D. Pedidos externos
+
+Preparados, **não enviados** (T-051, com confirmação da pessoa): Pedido 1 aos DBAs, tópico à kit-infra e aviso ao front. Textos e ordem em [`Docs/GestaoUsuarios-Pacote-Pedidos.md`](GestaoUsuarios-Pacote-Pedidos.md). Ordem: Pedido 1 aplicado e confirmado → merge da fase 0 → rotas; `USUARIO_EVENT_ENABLED=true` só quando o tópico existir no ambiente.
+
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras
 
@@ -826,12 +884,14 @@ rpk topic create empresa_atualizada -p 3 -r 3 -c cleanup.policy=compact
 - [ ] Aplicar `ALTER DEFAULT PRIVILEGES` no `database/01-init.sql` para corrigir o bug K1 (§3.6).
 - [x] Regra de roteamento dos prefixos novos `/api/v1/economic-groups` (caminho exato) e `/api/v1/platform/` (prefixo com barra) no Nginx da VPS e no gateway da AWS: aplicada (kit-infra `471169f`) e conferida na AWS (§3.16).
 - [ ] Criar o tópico `empresa_atualizada` **compactado** (`cleanup.policy=compact`) antes de o Identity ligar o EV-06 (§3.17).
+- [ ] Criar o tópico `usuario_atualizado` **compactado**, 3 partições, antes de o Identity ligar o EV-07 (§3.18).
 
 ### 4.2. Grupo 2 (`Sistema-MicServ-SD` — Produtos e Fornecimentos)
 - [ ] Atualizar `services/common/auth.py` para validar tokens via RS256 consultando `http://gateway:8080/.well-known/jwks.json` com o snippet disponibilizado (§3.3).
 - [ ] Ajustar o deserializador do consumidor Kafka de `empresa_cadastrada` para processar o payload oficial contendo `tenant_id`, `cnpj`, `legal_name`, `status` e a lista `scopes` (§3.5).
 - [ ] Mapear as chamadas autorizadas utilizando a claim `active_scope` para distinguir se o solicitante opera como `SUPPLIER` ou `BUYER` (§3.4).
 - [ ] Se o seu serviço chama `POST /api/v1/auth/login`, tratar o novo `403 ERR-AUTH-011` (troca de senha obrigatória, §3.15); se consome eventos de identidade, o `usuario_cadastrado` (EV-05) é novo e opcional (§3.15).
+- [ ] Opcional: consumir o `usuario_atualizado` (EV-07) para saber quando uma conta foi excluída, restaurada (com o status restaurado) ou anonimizada, e tratar o `409 ERR-CTX-009` se chamar as rotas de membros (§3.18).
 
 ### 4.3. Grupo 8 (`AED---Processo-e-Artefato-SD-` — QA e Testes)
 - [ ] Atualizar as suites de teste de integração (pytest / Playwright / Postman) para contemplar o fluxo de autenticação em 2 passos: `POST /api/v1/auth/login` seguido de `POST /api/v1/auth/switch-context` (§3.4).
