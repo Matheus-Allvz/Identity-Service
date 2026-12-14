@@ -17,6 +17,7 @@ public static class ModuleRegistration
     public static IEndpointRouteBuilder MapM02Refresh(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/v1/auth/refresh", RefreshEndpoint.HandleAsync);
+        app.MapGet(ListSessionsEndpoint.Path, ListSessionsEndpoint.HandleAsync);
         return app;
     }
 }

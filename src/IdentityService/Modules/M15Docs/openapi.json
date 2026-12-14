@@ -1450,6 +1450,22 @@
         }
       }
     },
+    "/api/v1/users/{user_id}/sessions": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listUserSessions",
+        "summary": "Listar sessões do usuário",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Sessões ativas, sem o valor do token" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/anonymize": {
       "post": {
         "tags": ["Governança"],
