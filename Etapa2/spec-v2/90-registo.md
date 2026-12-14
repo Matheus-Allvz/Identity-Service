@@ -522,7 +522,7 @@ A especificação congelada no Gate 4 (`spec.sha256`) mantém-se intacta. As mel
 | UT-6-10 (NEW-12) | Na `main` (PRs #55, #64 e #65); operação na AWS (T-011) feita; 11 de 11 tarefas. O número UT-6-10 ficou com a NEW-12; a NEW-11 não tem linha nesta tabela. |
 | NEW-11 (sem UT) | Encerrada sem publicação (D-37 e D-39): 5 tarefas feitas só numa branch local, 7 canceladas. |
 | UT-6-12 (NEW-13) | Na `main` (PRs #58, #62, #63, #67 e #68) e publicada; 13 de 13 tarefas. Pendente só o Q-4 na VPS (`Docs/Esqueci-Senha-Operacao.md`). |
-| Gestão de usuários | Pronta só localmente, sem push; fora da versão estável. Ver `Docs/Relatorio-Tecnico-Versao-Estavel.md` §4.2. |
+| Gestão de usuários | Pronta e aprovada, no GitHub em PR, aguardando a BDSD#40 e a kit-infra#20 para merge e deploy; fora da versão estável. Ver `Docs/Relatorio-Tecnico-Versao-Estavel.md` §4.2. |
 
 Postergadas sem data: EST-02 (MFA/Passkeys) e EST-04 (auditoria com encadeamento criptográfico). Gates por UT: §8 da adenda.
 

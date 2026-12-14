@@ -23,7 +23,7 @@ O **Identity-Service** é o serviço de identidade da plataforma B2B multiempres
 - Eventos de domínio para os outros serviços, pelo padrão outbox (a mensagem é gravada na mesma transação do banco e publicada no Kafka depois).
 - Observabilidade: métricas Prometheus, traces OpenTelemetry e logs JSON.
 
-**O que está fora:** MFA e passkeys (EST-02) e auditoria com encadeamento criptográfico (EST-04), postergadas sem data; papéis personalizados por empresa (adiados por decisão da pessoa); a gestão completa de usuários, que está pronta só localmente (§4.2).
+**O que está fora:** MFA e passkeys (EST-02) e auditoria com encadeamento criptográfico (EST-04), postergadas sem data; papéis personalizados por empresa (adiados por decisão da pessoa); a gestão completa de usuários, que está no GitHub em PR, aguardando a BDSD#40 e a kit-infra#20 para merge e deploy (§4.2).
 
 **Definição de "versão estável" (decisão da pessoa, 2026-12-14).** A versão estável é a `main` publicada, commit `26f2fe5`, **sem** a gestão de usuários. A gestão entraria só se pudesse subir agora, totalmente pronta, e não pode: depende do DDL dos DBAs (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20), os dois abertos, e o push ainda não foi liberado. Ela aparece aqui como **próxima versão** (§4.2): pronta e aprovada localmente, aguardando banco e tópico. Isso não quer dizer que ela já rode na AWS.
 
@@ -117,7 +117,7 @@ O contrato completo é o OpenAPI 3.1 em [`src/IdentityService/Modules/M15Docs/op
 | 004 `empresa-evento-cdc` | NEW-12: evento de estado completo da empresa (EV-06) e carga inicial | **Na `main` e publicado**, inclusive a operação na AWS. 11 de 11 tarefas. | PRs #55, #64 e #65; ADR-17 |
 | 005 `esqueci-senha-email` | NEW-13: "esqueci minha senha" com código por e-mail | **Na `main` e publicado.** 13 de 13 tarefas. Entrega do e-mail confirmada em teste de ponta a ponta na AWS. Pendência: Q-4 na VPS (§9, R4). | PRs #58, #62, #63, #67 e #68; ADR-18; [`Esqueci-Senha-Operacao.md`](Esqueci-Senha-Operacao.md) |
 | 006 `front-testes-aws` | Playground de testes consumindo a AWS, com fluxo guiado e sem credencial fixa | **Na `main` e publicado.** | PRs #48 a #53 e #56; PRD 006 |
-| **Próxima versão:** gestão de usuários (15 itens) | Listar, editar, suspender, excluir e restaurar usuários e membros; convites; sessões; auditoria; proteção contra empresa sem admin | **Pronta e aprovada só localmente, aguardando banco e tópico; não roda na AWS**: branch `feat/ma/gestao-usuarios`, 65 commits sem push; 44 de 51 tarefas feitas, T-051 em andamento, 6 da fase 4 adiadas; 1.167 testes registrados como passando. O OpenAPI local vai de 24 para 41 rotas. Depende do DDL na AWS (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20). | Planejamento só local (§9, R3) |
+| **Próxima versão:** gestão de usuários (15 itens) | Listar, editar, suspender, excluir e restaurar usuários e membros; convites; sessões; auditoria; proteção contra empresa sem admin | **Pronta e aprovada, no GitHub em PR, aguardando a BDSD#40 e a kit-infra#20 para merge e deploy; não roda na AWS**: branch `feat/ma/gestao-usuarios`; 44 de 51 tarefas feitas, T-051 em andamento, 6 da fase 4 adiadas; 1.167 testes registrados como passando. O OpenAPI local vai de 24 para 41 rotas. Depende do DDL na AWS (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20). | Planejamento só local (§9, R3) |
 | Fase 4 da gestão (papéis personalizados, T-043 a T-048) | Papéis com permissões próprias por empresa | **Adiada** por decisão da pessoa. Hoje todos usam os 4 papéis fixos. | Quadro |
 
 **Numeração.** Na `main`, a spec `006` é o playground (`006-front-testes-aws`). Na branch local da gestão de usuários, a mesma numeração `006` foi usada em `specs/006-gestao-usuarios`, e o planejamento dela está em `.aracne/spec/007-gestao-usuarios`. Antes do merge, a gestão precisa ficar com um número só, que não colida com o playground (§9, R3).
@@ -141,7 +141,7 @@ O contrato completo é o OpenAPI 3.1 em [`src/IdentityService/Modules/M15Docs/op
 - **Senhas.** Hash Argon2id; bloqueio por tentativas; senha temporária com validade (`TEMP_PASSWORD_TTL_HOURS`) e troca obrigatória. "Esqueci minha senha": código de uso único, guardado no Redis só como hash Argon2id; limites por e-mail e por IP; o pedido responde sempre igual, exista ou não a conta, e a confirmação devolve um erro único para todas as falhas (não revela quem tem cadastro).
 - **Segredos.** [`Politica-Seguranca-Segredos.md`](Politica-Seguranca-Segredos.md): `.gitignore`, hook de pre-commit, `secret-scan.yml` e interpolação obrigatória no compose. Segredos de bootstrap entram como secrets do GitHub e são apagados depois do uso; o segredo das contas de serviço nunca sai do arquivo local da equipe.
 - **Auditoria.** Ações administrativas e impersonation gravam auditoria; o encadeamento criptográfico (EST-04) está postergado.
-- **LGPD.** Logs e métricas não levam dado pessoal; os e-mails não citam o nome da pessoa. Na gestão de usuários (só local), a pessoa decidiu: e-mail de conta excluída fica reservado; anonimização manual, a pedido do titular, executada pelo admin da plataforma.
+- **LGPD.** Logs e métricas não levam dado pessoal; os e-mails não citam o nome da pessoa. Na gestão de usuários (em PR, ainda sem merge), a pessoa decidiu: e-mail de conta excluída fica reservado; anonimização manual, a pedido do titular, executada pelo admin da plataforma.
 - **Riscos aceitos pela pessoa:** ver §9, R1.
 
 **Onde ficam as credenciais de teste (sem os valores):**
@@ -203,7 +203,7 @@ Contando só o que está publicado, a nota fica perto de 74; com a gestão de us
 | R4 | Q-4: na VPS o primeiro valor de `X-Forwarded-For` pode não ser o IP real, o que afeta os limites por IP, a auditoria e os eventos | Médio | Corrigido na AWS (kit-infra#15); pendente na VPS |
 | R5 | O master (`PLATFORM_ADMIN`) não tem tela no portal: o proxy de login do front descarta o `platform_role` | Médio para a operação da plataforma | Com o front (portal-b2b-UI-UX#43) |
 | R6 | O login do master na VPS é recusado; a causa (senha trocada ou conta bloqueada) não foi apurada | Médio | Aberto; o C-140 foi dispensado |
-| R7 | A gestão de usuários fica parada enquanto não houver push e o DDL dos DBAs | Alto para o escopo | Aguarda BDSD#40 e kit-infra#20; o front espera o contrato por decisão da pessoa |
+| R7 | A gestão de usuários fica sem merge e sem deploy enquanto não houver o DDL dos DBAs e o tópico | Alto para o escopo | Aguarda BDSD#40 e kit-infra#20; o front espera o contrato por decisão da pessoa |
 | R8 | CORS: o serviço não implementa; o gateway da AWS ainda não devolve os cabeçalhos; o certificado da AWS é autoassinado | Baixo a médio para testes no navegador | Com a infra |
 | R9 | SDKs de TypeScript e Go sem compilação no repositório | Baixo | Aberto |
 | R10 | Docs defasados: [`Pipeline-Acoes-Test-Page.md`](Pipeline-Acoes-Test-Page.md) descreve as ações A01 a A12, e o código já tem A01 a A23; documentos de origem (`Ideia Base.md`, `Relatorio-Analise-e-Melhorias-Identity.md`) refletem o estado de novembro | Baixo | Marcados no índice |
