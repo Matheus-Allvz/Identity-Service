@@ -251,6 +251,38 @@
         }
       }
     },
+    "/api/v1/auth/invite/accept": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "acceptInvite",
+        "summary": "Aceitar o convite e definir a senha (EP-44)",
+        "description": "Anônimo. Corpo `{email, code, new_password}` com o código `XXXX-XXXX` do e-mail de convite. Mesma ordem de validação e mesmo limite por IP do EP-25. Código errado, vencido, esgotado, conta inexistente, sem convite ou excluída respondem todos o mesmo `401 ERR-AUTH-001`; senha fora da política dá `422 ERR-VAL-003`. No sucesso (`204`) a senha é gravada, a troca pendente e o prazo são limpos e o código é apagado; auditoria `INVITE_ACCEPTED`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email", "code", "new_password"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "code": { "type": "string" },
+                  "new_password": { "type": "string", "minLength": 12, "maxLength": 128 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Convite aceito; sem corpo. Faça o login com a senha nova" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` convite inválido (resposta única)" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` política de senha" }
+        }
+      }
+    },
     "/api/v1/auth/password-reset/confirm": {
       "post": {
         "tags": ["Autenticação"],
@@ -1141,6 +1173,27 @@
             "$ref": "#/components/responses/Problem",
             "description": "`ERR-VAL-003` e-mail inválido; `ERR-CTX-006` papel incompatível com os escopos ativos do tenant"
           }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant_id}/users/{user_id}/invite": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "resendInvite",
+        "summary": "Reenviar convite",
+        "description": "Corpo `{}`. Autorização da reemissão de senha temporária (token com `act`: 403). Só conta com troca pendente e vínculo `ACTIVE` no tenant (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
         }
       }
     },

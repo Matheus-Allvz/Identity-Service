@@ -28,6 +28,7 @@ public class ArquiteturaEscritaTests
         "SetMemberStatusEndpoint",  // EP-38
         "AnonymizationRequestEndpoint", // EP-46
         "AnonymizeUserEndpoint",    // EP-47
+        "ResendInviteEndpoint",     // EP-43
     };
 
     // Rotas de escrita que já existiam antes da gestão de usuários (fora do escopo do C14 desta fase) ou que são
@@ -35,7 +36,7 @@ public class ArquiteturaEscritaTests
     private static readonly HashSet<string> LegacyHandlers = new(StringComparer.Ordinal)
     {
         "LoginEndpoint", "ChangePasswordEndpoint", "IntrospectEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
-        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint",
+        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
         "CreatePlatformUserEndpoint", "ReissuePlatformUserPasswordEndpoint",
         "CreateTenantEndpoint", "CreateEconomicGroupEndpoint", "TenantStatusEndpoint", "UserStatusEndpoint",
         "AddMemberEndpoint", "CreateUserEndpoint", "ReissueTemporaryPasswordEndpoint",
