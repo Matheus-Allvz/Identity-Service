@@ -1,4 +1,5 @@
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -67,7 +68,7 @@ public static class MemberProtection
             return;
         var before = await CountTenantAdminsAsync(db, tenantId, cancellationToken);
         if (LeavesNone(before, before - 1))
-            throw LastProtection();
+            throw Refuse("last_tenant_admin");
     }
 
     /// <summary>
@@ -86,14 +87,18 @@ public static class MemberProtection
             return;
         var before = await CountOwnersAsync(db, tenantId, cancellationToken);
         if (LeavesNone(before, before - 1))
-            throw LastProtection();
+            throw Refuse("last_tenant_owner");
     }
 
     /// <summary>A regra "não piora": só recusa quando havia ao menos um e passaria a zero.</summary>
     public static bool LeavesNone(int before, int after) => before > 0 && after <= 0;
 
-    internal static ApiErrorException LastProtection() =>
-        new("ERR-CTX-009", "Operação recusada por regra de proteção da conta ou do tenant");
+    /// <summary>Monta o <c>409 ERR-CTX-009</c> e conta a recusa por regra (T-049, <c>identity.protection_refused</c>).</summary>
+    public static ApiErrorException Refuse(string rule)
+    {
+        IdentityTelemetry.ProtectionRefused(rule);
+        return new("ERR-CTX-009", "Operação recusada por regra de proteção da conta ou do tenant");
+    }
 
     internal static void RequireTransaction(IdentityDbContext db)
     {

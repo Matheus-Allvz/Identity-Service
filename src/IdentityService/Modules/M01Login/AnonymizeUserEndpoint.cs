@@ -1,3 +1,4 @@
+using IdentityService.Modules.M05Membros;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -55,7 +56,7 @@ public static partial class AnonymizeUserEndpoint
         await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
 
         if (targetUserId == actorUserId)
-            throw new ApiErrorException("ERR-CTX-009", "Operação recusada por regra de proteção da conta ou do tenant");
+            throw MemberProtection.Refuse("self_target");
 
         var exists = await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken);
         if (!exists)

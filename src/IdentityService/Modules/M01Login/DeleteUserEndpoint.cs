@@ -1,3 +1,4 @@
+using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -53,7 +54,7 @@ public static class DeleteUserEndpoint
         // AC-005.15: excluir a si mesmo.
         if (targetUserId == actorUserId)
         {
-            throw new ApiErrorException("ERR-CTX-009", "Operação recusada por regra de proteção da conta ou do tenant");
+            throw MemberProtection.Refuse("self_target");
         }
 
         // AC-005.17: último PLATFORM_ADMIN ativo. Conta inexistente ou já excluída não conta e passa direto.

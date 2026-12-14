@@ -1,5 +1,6 @@
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M00Transversal.Telemetry;
 
 namespace IdentityService.Modules.M01Login.PasswordReset.Mail;
 
@@ -67,12 +68,22 @@ public sealed class TransactionalMail : ITransactionalMail
             email, _authContext.IpAddress, _authContext.CorrelationId, kind, formattedCode, validity);
         if (!_queue.TryEnqueue(item))
         {
+            IdentityTelemetry.MailQueueFull(KindLabel(kind));
             _metrics.Email(PasswordResetWorkItem.MetricKind(kind), PasswordResetEmailResult.Falha);
             _logger.LogWarning("E-mail {Kind}: fila cheia; envio para {Email} recusado com 503, correlation_id {CorrelationId}.",
                 kind, EmailMask.Mask(email), _authContext.CorrelationId);
             throw new ApiErrorException("ERR-SYS-002", "Dependência indisponível");
         }
+
+        IdentityTelemetry.MailEnqueued(KindLabel(kind));
     }
+
+    private static string KindLabel(MailMessageKind kind) => kind switch
+    {
+        MailMessageKind.InviteCode => "invite_code",
+        MailMessageKind.EmailChangeCode => "email_change_code",
+        _ => "email_changed_notice"
+    };
 
     public bool TryEnqueueEmailChangedNotice(string oldEmail, DateTimeOffset changedAt)
     {
@@ -80,7 +91,13 @@ public sealed class TransactionalMail : ITransactionalMail
         if (SendingEnabled && _queue.TryEnqueue(new PasswordResetWorkItem(
                 oldEmail, _authContext.IpAddress, _authContext.CorrelationId, kind, OccurredAt: changedAt)))
         {
+            IdentityTelemetry.MailEnqueued(KindLabel(kind));
             return true;
+        }
+
+        if (SendingEnabled)
+        {
+            IdentityTelemetry.MailQueueFull(KindLabel(kind));
         }
 
         _metrics.Email(PasswordResetEmailKind.EmailChangedNotice, PasswordResetEmailResult.Falha);

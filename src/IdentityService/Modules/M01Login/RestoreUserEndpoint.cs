@@ -1,3 +1,4 @@
+using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -52,7 +53,7 @@ public static class RestoreUserEndpoint
             case AccountRestoreOutcome.NotFound:
                 throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
             case AccountRestoreOutcome.Anonymized:
-                throw new ApiErrorException("ERR-CTX-009", "Operação recusada por regra de proteção da conta ou do tenant");
+                throw MemberProtection.Refuse("anonymized_account");
             case AccountRestoreOutcome.NotDeleted:
                 // Idempotente: estado atual, sem auditoria nem evento.
                 return Results.Ok(Response(result.User!, restoredAt: null));

@@ -44,6 +44,6 @@ public static class PlatformAdminProtection
             return;
         var before = await CountActivePlatformAdminsAsync(db, cancellationToken);
         if (MemberProtection.LeavesNone(before, before - 1))
-            throw MemberProtection.LastProtection();
+            throw MemberProtection.Refuse("last_platform_admin");
     }
 }

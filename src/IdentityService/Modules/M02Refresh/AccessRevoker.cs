@@ -1,4 +1,5 @@
 using IdentityService.Modules.M00Transversal.Redis;
+using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M02Refresh.Interface;
 
 namespace IdentityService.Modules.M02Refresh;
@@ -71,6 +72,14 @@ public class AccessRevoker : IAccessRevoker
                 await _denylist.BlockUserAsync(userId, cancellationToken);
             }
         }
+
+        IdentityTelemetry.SessionsRevoked(operation switch
+        {
+            RevocationOperation.UserInTenants => "user_in_tenants",
+            RevocationOperation.UserEverywhere => "user_everywhere",
+            RevocationOperation.OwnFamily => "own_family",
+            _ => "family_by_admin"
+        }, families.Count);
 
         return families.Count;
     }

@@ -1478,7 +1478,7 @@
         "tags": ["Governança"],
         "operationId": "revokeAllUserSessions",
         "summary": "Revogar todas as sessões do usuário",
-        "description": "Mesma autorização do EP-41; `act` → `403`. Titular ou `PLATFORM_ADMIN`: revoga **todas** as sessões e derruba o access token do usuário. `TENANT_ADMIN`: só as sessões que tocam tenants do seu alcance, mais a denylist. Auditoria `SESSION_REVOKED` `{scope: ALL|TENANT, sessions_revoked}`. Devolve `{sessions_revoked}` (número de sessões, não de tokens; pode ser 0).",
+        "description": "Mesma autorização do EP-40; `act` → `403`. Titular ou `PLATFORM_ADMIN`: revoga **todas** as sessões e derruba o access token do usuário. `TENANT_ADMIN`: só as sessões que tocam tenants do seu alcance, mais a denylist. Auditoria `SESSION_REVOKED` `{scope: ALL|TENANT, sessions_revoked}`. Devolve `{sessions_revoked}` (número de sessões, não de tokens; pode ser 0).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {

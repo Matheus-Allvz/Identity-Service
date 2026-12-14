@@ -45,6 +45,53 @@ public static class IdentityTelemetry
     private static readonly Counter<long> PasswordResetConfirmsCounter =
         Meter.CreateCounter<long>("identity.password_reset.confirms", description: "Redefinições de senha por resultado");
 
+    // Feature 006 (T-049): gestão de usuários. Etiquetas de valor fixo; nunca e-mail, nome, user_id, tenant_id nem IP.
+    private static readonly Counter<long> MemberChangeCounter =
+        Meter.CreateCounter<long>("identity.member_change", description: "Mutações de vínculo de membro por operação");
+
+    private static readonly Counter<long> SessionsRevokedCounter =
+        Meter.CreateCounter<long>("identity.sessions_revoked", description: "Sessões (famílias de refresh) revogadas por motivo");
+
+    private static readonly Counter<long> UserLifecycleCounter =
+        Meter.CreateCounter<long>("identity.user_lifecycle", description: "Operações do ciclo de vida da conta por operação");
+
+    private static readonly Counter<long> MailEnqueuedCounter =
+        Meter.CreateCounter<long>("identity.mail_enqueued", description: "E-mails enfileirados por tipo");
+
+    private static readonly Counter<long> MailQueueFullCounter =
+        Meter.CreateCounter<long>("identity.mail_queue_full", description: "E-mails recusados por fila cheia, por tipo");
+
+    private static readonly Counter<long> ProtectionRefusedCounter =
+        Meter.CreateCounter<long>("identity.protection_refused", description: "Operações recusadas por regra de proteção (ERR-CTX-009), por regra");
+
+    // op: add | roles | update | status | remove
+    public static void MemberChange(string op) =>
+        MemberChangeCounter.Add(1, new KeyValuePair<string, object?>("op", op));
+
+    // reason: operação de revogação (user_everywhere, user_in_tenants, own_family, family_by_admin); só conta se revogou algo
+    public static void SessionsRevoked(string reason, int families)
+    {
+        if (families > 0)
+        {
+            SessionsRevokedCounter.Add(families, new KeyValuePair<string, object?>("reason", reason));
+        }
+    }
+
+    // op: delete | restore | anonymize | anonymization_request | unlock | create | invite_accept
+    public static void UserLifecycle(string op) =>
+        UserLifecycleCounter.Add(1, new KeyValuePair<string, object?>("op", op));
+
+    // kind: invite_code | email_change_code | email_changed_notice
+    public static void MailEnqueued(string kind) =>
+        MailEnqueuedCounter.Add(1, new KeyValuePair<string, object?>("kind", kind));
+
+    public static void MailQueueFull(string kind) =>
+        MailQueueFullCounter.Add(1, new KeyValuePair<string, object?>("kind", kind));
+
+    // rule: last_tenant_admin | last_tenant_owner | last_platform_admin | self_target | anonymized_account
+    public static void ProtectionRefused(string rule) =>
+        ProtectionRefusedCounter.Add(1, new KeyValuePair<string, object?>("rule", rule));
+
     // kind: user | impersonation | service
     public static void TokenIssued(string kind, string viewMode) =>
         TokensIssuedCounter.Add(1, new KeyValuePair<string, object?>("kind", kind), new KeyValuePair<string, object?>("view_mode", viewMode));
