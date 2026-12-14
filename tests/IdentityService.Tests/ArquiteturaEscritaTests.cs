@@ -24,6 +24,8 @@ public class ArquiteturaEscritaTests
         "UpdateUserEndpoint",       // EP-33
         "RequestEmailChangeEndpoint", // EP-34
         "ConfirmEmailChangeEndpoint", // EP-35
+        "RevokeSessionEndpoint",    // EP-41
+        "RevokeAllSessionsEndpoint", // EP-42
         "UnlockUserEndpoint",       // EP-37
         "SetMemberStatusEndpoint",  // EP-38
         "AnonymizationRequestEndpoint", // EP-46

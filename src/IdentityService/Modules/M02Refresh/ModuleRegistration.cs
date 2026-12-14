@@ -18,6 +18,8 @@ public static class ModuleRegistration
     {
         app.MapPost("/api/v1/auth/refresh", RefreshEndpoint.HandleAsync);
         app.MapGet(ListSessionsEndpoint.Path, ListSessionsEndpoint.HandleAsync);
+        app.MapDelete(RevokeSessionEndpoint.Path, RevokeSessionEndpoint.HandleAsync);
+        app.MapDelete(RevokeAllSessionsEndpoint.Path, RevokeAllSessionsEndpoint.HandleAsync);
         return app;
     }
 }
