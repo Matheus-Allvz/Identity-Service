@@ -53,7 +53,7 @@
 | `../Etapa2/spec-v2/90-registo.md` | Dev, produto | atual | Decisões, premissas, estado das UTs (§12) e divergências conhecidas entre spec e código (§13) |
 | [`Especificacao-Melhorias-Pos-MVP.md`](Especificacao-Melhorias-Pos-MVP.md) | Dev | atual | Adenda viva: requisitos de QW-01 a QW-04 e NEW-06 a NEW-13; quadro de acompanhamento (§9) |
 | `../specs/00N-*/tasks.md` | Dev | atual | Tarefas de cada feature pós-MVP (001 a 005) |
-| `../.tekumi/spec/` | Dev, arquitetura | atual | PRDs, RFC-001 e ADRs 12 a 18 das features 001 a 006. Alguns documentos apontam para `.aracne/spec/`, pasta que não está versionada (relatório, R3) |
+| `../.aracne/spec/` | Dev, arquitetura | atual | Pasta oficial do planejamento (método Aracne Spec): PRDs, RFC-001, TDDs e ADRs. Ainda não versionada; até lá, o conteúdo das features 001 a 006 está na pasta legada `.tekumi/spec/` (relatório, R3) |
 
 ## 6. Origem, método e apresentação
 

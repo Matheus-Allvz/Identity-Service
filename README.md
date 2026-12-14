@@ -99,7 +99,7 @@ Identity-Service/
 ├── tests/                                             # Suítes de testes (IdentityService.Tests e .Acceptance)
 ├── pages/                                             # Playground de testes (pages-identity.matheus-alves.dev)
 ├── specs/                                             # Tarefas das features pós-MVP (001 a 005)
-├── .tekumi/spec/                                      # PRDs, RFC e ADRs das features pós-MVP
+├── .aracne/spec/                                      # Planejamento oficial: PRDs, RFC, TDDs e ADRs (.tekumi/spec/ é legado)
 │
 └── Docs/                                              # GUIAS, OPERAÇÃO, CONTRATOS COM OUTRAS EQUIPES E RELATÓRIOS
     ├── README.md                                      # ÍNDICE: cada documento, para quem serve e se está atual

@@ -25,7 +25,7 @@ O **Identity-Service** é o serviço de identidade da plataforma B2B multiempres
 
 **O que está fora:** MFA e passkeys (EST-02) e auditoria com encadeamento criptográfico (EST-04), postergadas sem data; papéis personalizados por empresa (adiados por decisão da pessoa); a gestão completa de usuários, que está pronta só localmente (§4.2).
 
-**Definição de "versão estável" usada aqui.** A versão estável é o que está na `main` e publicado. A gestão de usuários **não** faz parte dela, porque não foi enviada ao GitHub e depende de mudança de banco na AWS. Essa escolha é a mais conservadora e está registrada como pergunta aberta (§11, P1): se a pessoa decidir que a versão estável inclui a gestão de usuários, este relatório muda de seção, não de conteúdo.
+**Definição de "versão estável" (decisão da pessoa, 2026-12-14).** A versão estável é a `main` publicada, commit `26f2fe5`, **sem** a gestão de usuários. A gestão entraria só se pudesse subir agora, totalmente pronta, e não pode: depende do DDL dos DBAs (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20), os dois abertos, e o push ainda não foi liberado. Ela aparece aqui como **próxima versão** (§4.2): pronta e aprovada localmente, aguardando banco e tópico. Isso não quer dizer que ela já rode na AWS.
 
 ---
 
@@ -107,20 +107,20 @@ O contrato completo é o OpenAPI 3.1 em [`src/IdentityService/Modules/M15Docs/op
 | NEW-06 contas de serviço (M2M) | **Na `main` e publicado** (PR #21). |
 | NEW-07 e NEW-09 observabilidade (OpenTelemetry, `/metrics`, X-Ray, `traceparent`, logs JSON) | **Na `main` e publicado** (PRs #22 e #35; correções de QA nos PRs #36 a #38). |
 
-### 4.2 Features do quadro (`specs/` e `.tekumi/spec/`)
+### 4.2 Features do quadro (`specs/` e `.aracne/spec/`)
 
 | Spec | Feature | Estado real | Evidência |
 |---|---|---|---|
 | 001 `cadastro-usuario` | NEW-08: cadastro de usuário, senha temporária e troca no primeiro acesso | **Na `main` e publicado.** 12 de 12 tarefas. | PR #29; RFC-001 e ADR-12 |
 | 002 `bootstrap-admin-api` | NEW-10: primeiro admin da plataforma criado na subida e carga das contas de teste pela API | **Na `main` e publicado**, inclusive a operação na AWS. 18 de 18 tarefas. | PRs #42 a #45; ADR-15 |
-| 003 `empresa-public-sync` | NEW-11: o Identity gravaria `public.empresa` | **Encerrada sem publicação** (D-37 e D-39). 5 tarefas feitas só numa branch local, guardada como histórico; as outras 7 foram **canceladas**. A equipe de Fornecimentos assumiu as tabelas e o EV-06 da 004 tomou o lugar. O quadro ainda mostra as 7 como pendentes (§11, P2). | `specs/003-empresa-public-sync/tasks.md`; ADR-16 substituído pelo ADR-17 |
+| 003 `empresa-public-sync` | NEW-11: o Identity gravaria `public.empresa` | **Cancelada** (revogada e encerrada pelas decisões D-37 e D-39). Nada foi publicado: 5 tarefas foram feitas só numa branch local, guardada como histórico, e as outras 7 foram canceladas. A equipe de Fornecimentos assumiu as tabelas, e o EV-06 da 004 tomou o lugar. Não é pendência. | `specs/003-empresa-public-sync/tasks.md`; ADR-16 substituído pelo ADR-17 |
 | 004 `empresa-evento-cdc` | NEW-12: evento de estado completo da empresa (EV-06) e carga inicial | **Na `main` e publicado**, inclusive a operação na AWS. 11 de 11 tarefas. | PRs #55, #64 e #65; ADR-17 |
 | 005 `esqueci-senha-email` | NEW-13: "esqueci minha senha" com código por e-mail | **Na `main` e publicado.** 13 de 13 tarefas. Entrega do e-mail confirmada em teste de ponta a ponta na AWS. Pendência: Q-4 na VPS (§9, R4). | PRs #58, #62, #63, #67 e #68; ADR-18; [`Esqueci-Senha-Operacao.md`](Esqueci-Senha-Operacao.md) |
 | 006 `front-testes-aws` | Playground de testes consumindo a AWS, com fluxo guiado e sem credencial fixa | **Na `main` e publicado.** | PRs #48 a #53 e #56; PRD 006 |
-| Gestão de usuários (15 itens) | Listar, editar, suspender, excluir e restaurar usuários e membros; convites; sessões; auditoria; proteção contra empresa sem admin | **Pronta só localmente**: branch `feat/ma/gestao-usuarios`, 65 commits sem push; 44 de 51 tarefas feitas, T-051 em andamento, 6 da fase 4 adiadas; 1.167 testes registrados como passando. O OpenAPI local vai de 24 para 41 rotas. Depende do DDL na AWS (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20). | Planejamento só local (§9, R3) |
+| **Próxima versão:** gestão de usuários (15 itens) | Listar, editar, suspender, excluir e restaurar usuários e membros; convites; sessões; auditoria; proteção contra empresa sem admin | **Pronta e aprovada só localmente, aguardando banco e tópico; não roda na AWS**: branch `feat/ma/gestao-usuarios`, 65 commits sem push; 44 de 51 tarefas feitas, T-051 em andamento, 6 da fase 4 adiadas; 1.167 testes registrados como passando. O OpenAPI local vai de 24 para 41 rotas. Depende do DDL na AWS (BDSD#40) e do tópico `usuario_atualizado` (kit-infra#20). | Planejamento só local (§9, R3) |
 | Fase 4 da gestão (papéis personalizados, T-043 a T-048) | Papéis com permissões próprias por empresa | **Adiada** por decisão da pessoa. Hoje todos usam os 4 papéis fixos. | Quadro |
 
-**Numeração.** Na `main`, a spec `006` é o playground (`.tekumi/spec/006-front-testes-aws`). Na branch local da gestão de usuários, a mesma numeração `006` foi usada em `specs/006-gestao-usuarios`, e o planejamento dela está em `.aracne/spec/007-gestao-usuarios`. Antes do merge, a gestão precisa ficar com um número só, que não colida com o playground (§9, R3).
+**Numeração.** Na `main`, a spec `006` é o playground (`006-front-testes-aws`). Na branch local da gestão de usuários, a mesma numeração `006` foi usada em `specs/006-gestao-usuarios`, e o planejamento dela está em `.aracne/spec/007-gestao-usuarios`. Antes do merge, a gestão precisa ficar com um número só, que não colida com o playground (§9, R3).
 
 ---
 
@@ -187,7 +187,7 @@ Avaliação feita só com leitura, pela Curie, em 2026-12-14.
 
 Contando só o que está publicado, a nota fica perto de 74; com a gestão de usuários publicada, perto de 85.
 
-**O que este cartão (C-142) muda na dimensão Documentação:** passa a existir um índice com público por documento ([`Docs/README.md`](README.md)), este relatório, e as tabelas de estado do registo e da adenda pós-MVP foram atualizadas. Ficam de fora os links para `.aracne/spec/`, que dependem da P3. A reavaliação da nota é de quem avalia, não deste relatório.
+**O que este cartão (C-142) muda na dimensão Documentação:** passa a existir um índice com público por documento ([`Docs/README.md`](README.md)), este relatório, e as tabelas de estado do registo e da adenda pós-MVP foram atualizadas. Os links para `.aracne/spec/` estão certos, mas só abrem no GitHub quando a pasta for versionada (R3). A reavaliação da nota é de quem avalia, não deste relatório.
 
 ---
 
@@ -199,7 +199,7 @@ Contando só o que está publicado, a nota fica perto de 74; com a gestão de us
 |---|---|---|---|
 | R1 | Contas de demonstração da VPS entram com senhas publicadas no repositório, num ambiente com dados reais; segredos vistos numa sessão local de agente (ambiente de integração) | Alto se explorado | **Aceito pela pessoa** ("deixar como está"). Revisitar antes de qualquer uso externo da VPS. |
 | R2 | O deploy da AWS (`deploy.yml`) não roda testes e os dois últimos disparos por push falharam | Médio: código não testado pode chegar à AWS; deploy pouco confiável | Aberto |
-| R3 | Planejamento não versionado: 23 arquivos na `main` apontam para `.aracne/spec/`, que não está no Git, enquanto a `main` versiona `.tekumi/spec/`. O PRD, o TDD e os ADRs 19 a 26 da gestão de usuários não estão versionados em nenhuma branch; há colisão do número 006 | Médio: decisões sem rastro para quem chega | Aberto; depende da P3 |
+| R3 | Planejamento fora do Git: a pasta oficial é `.aracne/spec/` (método Aracne Spec; `.tekumi/spec/` é legado). Os links da documentação já apontam para ela, mas a `main` ainda versiona o conteúdo em `.tekumi/spec/`, então esses links não abrem no GitHub até a pasta ser versionada. O PRD, o TDD e os ADRs 19 a 26 da gestão de usuários não estão versionados em nenhuma branch; o número 006 colide | Médio: decisões sem rastro para quem chega | Decidida a pasta; falta versionar `.aracne/spec/` |
 | R4 | Q-4: na VPS o primeiro valor de `X-Forwarded-For` pode não ser o IP real, o que afeta os limites por IP, a auditoria e os eventos | Médio | Corrigido na AWS (kit-infra#15); pendente na VPS |
 | R5 | O master (`PLATFORM_ADMIN`) não tem tela no portal: o proxy de login do front descarta o `platform_role` | Médio para a operação da plataforma | Com o front (portal-b2b-UI-UX#43) |
 | R6 | O login do master na VPS é recusado; a causa (senha trocada ou conta bloqueada) não foi apurada | Médio | Aberto; o C-140 foi dispensado |
@@ -211,7 +211,7 @@ Contando só o que está publicado, a nota fica perto de 74; com a gestão de us
 ### 9.2 Próximos passos, em ordem de impacto (do C-141)
 
 1. Publicar a gestão de usuários: push, PR, DDL dos DBAs (BDSD#40), tópico `usuario_atualizado` (kit-infra#20) e entrega do contrato ao front.
-2. Versionar o planejamento e corrigir os links (R3), depois da P3.
+2. Versionar o planejamento em `.aracne/spec/` (R3) e atualizar o `90-registo` §12 a cada entrega, para não voltar a ficar defasado.
 3. Resolver as dívidas de segurança aceitas (R1) e o Q-4 na VPS (R4).
 4. Fazer o `deploy.yml` rodar os testes e estabilizar o disparo por push (R2).
 5. Fase 4: papéis personalizados.
@@ -224,11 +224,11 @@ Contando só o que está publicado, a nota fica perto de 74; com a gestão de us
 
 - Repetir contratos, corpos de requisição ou tabelas de erro: o dono é o OpenAPI e os guias citados.
 - Reescrever os arquivos congelados da spec (`Etapa2/spec-v2`, os 23 de `spec.sha256`).
-- Corrigir os links para `.aracne/spec/` e marcar a 003 como cancelada no quadro: dependem da P2 e da P3.
+- Versionar a pasta `.aracne/spec/` e marcar a 003 como cancelada no quadro: o shell dos agentes não escreve nessa pasta, e o quadro é do Aracne.
 - Rodar a suíte de testes (SDK ausente nesta máquina).
 
-## 11. Perguntas abertas para a pessoa
+## 11. Decisões da pessoa (2026-12-14)
 
-- **P1.** A versão estável inclui a gestão de usuários? Este relatório assume que **não** (só a `main`).
-- **P2.** As 7 tarefas canceladas da 003 podem ser marcadas como canceladas no quadro?
-- **P3.** A pasta oficial de planejamento versionado é `.tekumi/spec/` ou `.aracne/spec/`? Da resposta dependem a correção dos 23 arquivos com links e o versionamento do planejamento da gestão de usuários.
+- **Versão estável:** a `main` publicada (`26f2fe5`), sem a gestão de usuários, que fica como próxima versão (§1 e §4.2).
+- **003 `empresa-public-sync`:** cancelada (D-37 e D-39), não pendente.
+- **Pasta oficial do planejamento:** `.aracne/spec/`; `.tekumi/spec/` é legado.
