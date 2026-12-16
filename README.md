@@ -2,6 +2,7 @@
 ## Especificação Modular de Requisitos para LLMs & Arquitetura Multi-Tenant
 
 > **Status:** Gate 4 Congelado + Plano de Fases `UT-5-00` Concluído (15 de 15 módulos congelados · 109 CAs com 100% `@borda` · $\Sigma w = 327$ · Lint 0 · Pacotes $\le 59.6\text{ KiB}$)  
+> **Versão entregue (2026-12-16):** MVP, melhorias pós-MVP (QW-01 a QW-04, NEW-06 a NEW-10, NEW-12 e NEW-13) e a gestão de usuários (PR #70) na `main` e implantados na VPS; a AWS foi desligada e o serviço roda localmente pelo [manual de implementação](Docs/Manual-Implementacao-Autenticacao.md); papéis personalizados por empresa ficam como trabalho futuro · ver o [relatório técnico](Docs/Relatorio-Tecnico-Versao-Estavel.md) e o [índice da documentação](Docs/README.md)  
 > **Metodologia:** Processo de Especificação de Requisitos para LLMs v2.1  
 > **Autor / PO:** Matheus Allvz  
 > **Orquestrador:** Carcará (Antigravity Multi-Agent Orchestrator)
@@ -94,13 +95,18 @@ Identity-Service/
 │   │
 │   └── validacoes/                                    # Relatórios de validação formal dos Gates 1 e 2
 │
-└── Docs/                                              # DOCUMENTAÇÃO DE ORIGEM, DESIGN E ECOSSISTEMA
-    ├── Alinhamento-Ecossistema-B2B.md                 # Alinhamento e contratos com Equipe 9, Grupo 2 e Grupo 8
-    ├── Apresentacao-Processo-e-Template.md            # Versão inicial da apresentação
-    ├── Arquitetura Base do Projeto.pdf                # Arquitetura visual original
-    ├── Ideia Base.md                                  # Requisitos preliminares de negócio
-    └── Observabilidade.md                             # Métricas e traces OpenTelemetry (ativação, catálogo, consultas)
+├── src/IdentityService/                               # CÓDIGO DO SERVIÇO (.NET 10, módulos M00 a M16)
+├── tests/                                             # Suítes de testes (IdentityService.Tests e .Acceptance)
+├── pages/                                             # Playground de testes (pages-identity.matheus-alves.dev)
+├── specs/                                             # Tarefas das features pós-MVP (001 a 005)
+├── .aracne/spec/                                      # Planejamento oficial: PRDs, RFC, TDDs e ADRs (.tekumi/spec/ é legado)
+│
+└── Docs/                                              # GUIAS, OPERAÇÃO, CONTRATOS COM OUTRAS EQUIPES E RELATÓRIOS
+    ├── README.md                                      # ÍNDICE: cada documento, para quem serve e se está atual
+    └── Relatorio-Tecnico-Versao-Estavel.md            # Relatório técnico da versão estável (estado real, riscos, próximos passos)
 ```
+
+> **Documentação:** a lista completa, com o público de cada documento (dev, operação, front, QA) e o que está defasado, fica em [`Docs/README.md`](Docs/README.md). O estado real do projeto, as features publicadas, os ambientes e o que falta estão no [relatório técnico da versão estável](Docs/Relatorio-Tecnico-Versao-Estavel.md).
 
 ---
 
