@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Grupo** | Autenticação — Identity-Service (no ecossistema B2B, "Equipe 1 (Identity)") · Turma/grupo: **[NÚMERO DO GRUPO OU TURMA]** |
+| **Grupo** | Autenticação — Identity-Service (no ecossistema B2B, "Equipe 1 (Identity)") · Turma/grupo: **CMP1896 - SISTEMAS DISTRIBUÍDOS** |
 | **Integrantes** | Matheus Alves da Costa · Marcos Vinicius Oliveira Brandão · Vinícius Rodrigues Gonçalves Ferreira · Ludmila Lima Do Espírito Santo |
 | **Data** | 16/12/2026 |
 | **Versão descrita** | Versão estável: ramo `main` publicado, commit `26f2fe5`; contrato OpenAPI `1.1.0`. A gestão de usuários está descrita como **próxima versão** (§9.3): pronta, mas ainda não publicada. |

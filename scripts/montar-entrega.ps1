@@ -144,6 +144,45 @@ gerar uma chave RSA e um ``.env`` locais a partir do ``.env.example``.
 "@
 Set-Content -Path (Join-Path $raiz 'LEIA-ME.md') -Value $leiaMe -Encoding utf8
 
+# 5b. Dado pessoal: só no conteúdo do zip (os arquivos do repositório não mudam).
+#     Os valores vêm do ambiente e do Git, nunca escritos aqui:
+#       ENTREGA_EMAIL_PESSOAL e ENTREGA_USUARIO_WINDOWS (opcionais, separados por ';'),
+#       git config user.email, o e-mail do autor do commit da referência e $env:USERNAME.
+$emailsPessoais = @(
+    ($env:ENTREGA_EMAIL_PESSOAL -split ';')
+    (& git -C $repo config --get user.email)
+    (& git -C $repo log -1 --format=%ae $Ref)
+) | Where-Object { $_ -and $_.Trim() -match '@' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique
+$usuariosWindows = @(
+    ($env:ENTREGA_USUARIO_WINDOWS -split ';')
+    $env:USERNAME
+) | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() } | Sort-Object -Unique
+if (-not $emailsPessoais) { throw 'Nenhum e-mail pessoal para conferir: defina ENTREGA_EMAIL_PESSOAL.' }
+if (-not $usuariosWindows) { throw 'Nenhum usuário do Windows para conferir: defina ENTREGA_USUARIO_WINDOWS.' }
+
+$extensoesBinarias = '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.woff', '.woff2', '.zip', '.dll', '.exe'
+$utf8 = [Text.UTF8Encoding]::new($false)
+$trocados = 0
+foreach ($f in Get-ChildItem $raiz -Recurse -File | Where-Object { $_.Extension -notin $extensoesBinarias }) {
+    $original = [IO.File]::ReadAllText($f.FullName)
+    $novo = $original
+    foreach ($e in $emailsPessoais) {
+        $novo = [regex]::Replace($novo, [regex]::Escape($e), '[e-mail removido]', 'IgnoreCase')
+    }
+    foreach ($u in $usuariosWindows) {
+        $uu = [regex]::Escape($u)
+        # Pasta do repositório na máquina de quem gerou as evidências -> C:\projeto
+        $novo = [regex]::Replace($novo, "(?i)\b[a-z]:([\\/]+)Users\1$uu\1Documents\1Personal\1Identity-Service(?=[\\/""'\s<]|$)", { param($m) 'C:' + $m.Groups[1].Value + 'projeto' })
+        # Demais caminhos com o nome do usuário (Windows e Git Bash) -> usuario
+        $novo = [regex]::Replace($novo, "(?i)(\b[a-z]:|/[a-z])([\\/]+)Users\2$uu(?=[\\/""'\s<]|$)", { param($m) $(if ($m.Groups[1].Value.StartsWith('/')) { $m.Groups[1].Value } else { 'C:' }) + $m.Groups[2].Value + 'Users' + $m.Groups[2].Value + 'usuario' })
+    }
+    if ($novo -cne $original) {
+        [IO.File]::WriteAllText($f.FullName, $novo, $utf8)
+        $trocados++
+    }
+}
+Write-Host "Dado pessoal removido em $trocados arquivo(s)."
+
 # 6. Conferência do que não pode entrar.
 $proibidos = Get-ChildItem $raiz -Recurse -Force | Where-Object {
     $rel = $_.FullName.Substring($raiz.Length + 1) -replace '\\', '/'
@@ -156,7 +195,8 @@ if ($proibidos) {
     throw 'O pacote contém arquivos proibidos; nada foi gravado.'
 }
 
-# 7. Varredura de segredos (padrões do secret-scan.yml e do pre-commit), mais tokens comuns.
+# 7. Varredura de segredos (padrões do secret-scan.yml e do pre-commit), mais tokens comuns,
+#    e de dado pessoal (e-mail e usuário do Windows lidos no passo 5b).
 #    Como no CI, chaves PEM de teste em fontes/tests e em documentacao/Etapa2 são aceitas.
 $achados = [System.Collections.Generic.List[string]]::new()
 $padroes = [ordered]@{
@@ -176,12 +216,18 @@ foreach ($f in $textos) {
         $permitido = $nomePadrao -in 'chave privada PEM', 'JWT literal' -and $rel -match '^(fontes/tests/|documentacao/Etapa2/|fontes/\.github/workflows/secret-scan\.yml$)'
         $achados.Add(("{0} | {1} | {2}" -f ($(if ($permitido) { 'aceito (teste/CI)' } else { 'BLOQUEANTE' })), $nomePadrao, $rel))
     }
+    foreach ($e in $emailsPessoais) {
+        if ($conteudo.IndexOf($e, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $achados.Add("BLOQUEANTE | e-mail pessoal | $rel") }
+    }
+    foreach ($u in $usuariosWindows) {
+        if ($conteudo -match "(?im)(^|[\\/])$([regex]::Escape($u))([\\/]|$)") { $achados.Add("BLOQUEANTE | usuário do Windows em caminho | $rel") }
+    }
     if ($rel -match '^fontes/docker-compose[^/]*\.yml$' -and $rel -ne 'fontes/docker-compose.infra.yml' -and $conteudo -match 'Password=[^$]') {
         $achados.Add("BLOQUEANTE | senha literal em docker-compose | $rel")
     }
 }
 Write-Host ''
-Write-Host 'Varredura de segredos:'
+Write-Host 'Varredura de segredos e de dado pessoal:'
 if ($achados.Count -eq 0) { Write-Host '  nenhum achado' } else { $achados | ForEach-Object { Write-Host "  $_" } }
 if ($achados | Where-Object { $_ -like 'BLOQUEANTE*' }) { throw 'Varredura de segredos encontrou achados bloqueantes; nada foi gravado.' }
 
