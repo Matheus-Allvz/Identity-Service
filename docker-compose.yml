@@ -18,6 +18,9 @@ x-app-environment: &app-environment
   KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
   JWT_KEY_ID: ${JWT_KEY_ID:-key-2026-02}
   TEMP_PASSWORD_TTL_HOURS: ${TEMP_PASSWORD_TTL_HOURS:-72}
+  # Validade dos códigos de convite (horas, 1 a 168) e de troca de e-mail (minutos, 5 a 120), C7 da gestão de usuários.
+  INVITE_CODE_TTL_HOURS: ${INVITE_CODE_TTL_HOURS:-72}
+  EMAIL_CHANGE_CODE_TTL_MINUTES: ${EMAIL_CHANGE_CODE_TTL_MINUTES:-30}
   JWT_RSA_PRIVATE_KEY_PEM: ${JWT_RSA_PRIVATE_KEY_PEM:?Defina JWT_RSA_PRIVATE_KEY_PEM no .env}
   # "Esqueci minha senha" (NEW-13). O compose não repassa o .env inteiro ao contêiner: só o que está listado aqui.
   # Ausentes, a funcionalidade fica desligada (padrão) e os limites usam os padrões do serviço.
@@ -34,6 +37,8 @@ x-app-environment: &app-environment
   # Ausentes, ficam desligados (padrão). A carga inicial é temporária: ligue, confira o log e remova do .env.
   EMPRESA_EVENT_ENABLED: ${EMPRESA_EVENT_ENABLED:-false}
   EMPRESA_EVENT_INITIAL_LOAD: ${EMPRESA_EVENT_INITIAL_LOAD:-false}
+  # Evento usuario_atualizado, EV-07 (C12, ADR-24). Desligado por padrão; só a T-051 liga, depois de o tópico existir.
+  USUARIO_EVENT_ENABLED: ${USUARIO_EVENT_ENABLED:-false}
   # Primeiro admin da plataforma (NEW-10). Deixe comentado: só o ambiente "integracao" da AWS recebe estas variáveis,
   # injetadas pela infraestrutura. Em teste local, descomente e defina os valores no .env (fora do Git), depois remova.
   # O hash tem `$`: no .env use aspas simples (PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$argon2id$...'), senão o

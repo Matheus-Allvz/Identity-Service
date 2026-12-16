@@ -94,7 +94,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                     b.ToTable("auth_audit_log", null, t =>
                         {
-                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED')");
+                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','MEMBER_ROLES_CHANGED','MEMBER_REMOVED','MEMBER_UPDATED','MEMBER_STATUS_CHANGED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','ROLE_CREATED','ROLE_UPDATED','ROLE_DELETED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','MEMBER_SESSIONS_REVOKED')");
 
                             t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
 
@@ -260,7 +260,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_outbox_message_status", "status IN ('PENDING','PUBLISHED','FAILED')");
 
-                            t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')");
+                            t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada','usuario_atualizado')");
                         });
                 });
 
@@ -306,6 +306,11 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uuid")
                         .HasColumnName("group_id");
+
+                    b.Property<string>("OriginIp")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)")
+                        .HasColumnName("origin_ip");
 
                     b.Property<Guid?>("ReplacedById")
                         .HasColumnType("uuid")
@@ -376,6 +381,8 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                             t.HasCheckConstraint("ck_refresh_token_context", "(view_mode = 'NONE' AND group_id IS NULL AND active_tenant_id IS NULL AND active_scope IS NULL AND cardinality(allowed_tenants) = 0) OR (view_mode = 'SINGLE' AND group_id IS NOT NULL AND active_tenant_id IS NOT NULL AND active_scope IS NOT NULL AND allowed_tenants = ARRAY[active_tenant_id]) OR (view_mode = 'MACRO_GROUP' AND group_id IS NOT NULL AND active_tenant_id IS NULL AND active_scope IS NOT NULL AND cardinality(allowed_tenants) BETWEEN 1 AND 50)");
 
                             t.HasCheckConstraint("ck_refresh_token_expires_at", "expires_at > created_at");
+
+                            t.HasCheckConstraint("ck_refresh_token_origin_ip", "origin_ip IS NULL OR char_length(origin_ip) BETWEEN 2 AND 45");
 
                             t.HasCheckConstraint("ck_refresh_token_status", "status IN ('ACTIVE','CONSUMED','REVOKED')");
 
@@ -692,9 +699,21 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTimeOffset?>("AnonymizedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("anonymized_at");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid?>("DeletedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("deleted_by");
 
                     b.Property<string>("Email")
                         .IsRequired()
@@ -746,6 +765,11 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasDefaultValue("ACTIVE")
                         .HasColumnName("status");
 
+                    b.Property<string>("StatusBeforeDelete")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status_before_delete");
+
                     b.Property<DateTimeOffset?>("TemporaryPasswordExpiresAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("temporary_password_expires_at");
@@ -757,12 +781,21 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_user_account");
 
+                    b.HasIndex("DeletedBy")
+                        .HasDatabaseName("ix_user_account_deleted_by");
+
                     b.HasIndex("Email")
                         .IsUnique()
                         .HasDatabaseName("uq_user_account_email");
 
                     b.ToTable("user_account", null, t =>
                         {
+                            t.HasCheckConstraint("ck_user_account_anonymized", "anonymized_at IS NULL OR status = 'DELETED'");
+
+                            t.HasCheckConstraint("ck_user_account_deleted", "(status = 'DELETED') = (deleted_at IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_user_account_deleted_state", "(status = 'DELETED') = (status_before_delete IS NOT NULL)");
+
                             t.HasCheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
 
                             t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
@@ -775,7 +808,9 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','SUPPORT_AGENT','PLATFORM_ADMIN')");
 
-                            t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED')");
+                            t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED','DELETED')");
+
+                            t.HasCheckConstraint("ck_user_account_status_before_delete", "status_before_delete IS NULL OR status_before_delete IN ('ACTIVE','SUSPENDED')");
 
                             t.HasCheckConstraint("ck_user_account_temporary_password", "must_change_password = (temporary_password_expires_at IS NOT NULL)");
                         });
@@ -945,6 +980,15 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasConstraintName("fk_tenant_scope_tenant_id");
 
                     b.Navigation("Tenant");
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.UserAccount", b =>
+                {
+                    b.HasOne("IdentityService.Modules.M11Esquema.Persistence.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("DeletedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_user_account_deleted_by");
                 });
 
             modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.EconomicGroup", b =>

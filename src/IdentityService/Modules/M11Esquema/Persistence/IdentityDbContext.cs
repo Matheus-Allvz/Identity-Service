@@ -130,8 +130,18 @@ public class IdentityDbContext : DbContext
             entity.Property(e => e.LockedUntil).HasColumnType("timestamptz");
             entity.Property(e => e.MustChangePassword).HasDefaultValue(false).IsRequired();
             entity.Property(e => e.TemporaryPasswordExpiresAt).HasColumnType("timestamptz");
+            entity.Property(e => e.DeletedAt).HasColumnType("timestamptz");
+            entity.Property(e => e.DeletedBy);
+            entity.Property(e => e.AnonymizedAt).HasColumnType("timestamptz");
+            entity.Property(e => e.StatusBeforeDelete).HasConversion<string>().HasMaxLength(16);
             entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
             entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz").IsRequired();
+
+            entity.HasOne<UserAccount>()
+                .WithMany()
+                .HasForeignKey(e => e.DeletedBy)
+                .HasConstraintName("fk_user_account_deleted_by")
+                .OnDelete(DeleteBehavior.Restrict);
 
             entity.HasIndex(e => e.Email).IsUnique().HasDatabaseName("uq_user_account_email");
 
@@ -140,11 +150,16 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
                 t.HasCheckConstraint("ck_user_account_password_hash", "starts_with(password_hash, '$argon2id$v=19$m=19456,t=2,p=1$')");
                 t.HasCheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
-                t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED')");
+                t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED','DELETED')");
                 t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','SUPPORT_AGENT','PLATFORM_ADMIN')");
                 t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
                 t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
                 t.HasCheckConstraint("ck_user_account_temporary_password", "must_change_password = (temporary_password_expires_at IS NOT NULL)");
+                // Gestão de usuários (Pedido 1, ADR-19 e ADR-26): exclusão lógica coerente no banco.
+                t.HasCheckConstraint("ck_user_account_deleted", "(status = 'DELETED') = (deleted_at IS NOT NULL)");
+                t.HasCheckConstraint("ck_user_account_anonymized", "anonymized_at IS NULL OR status = 'DELETED'");
+                t.HasCheckConstraint("ck_user_account_status_before_delete", "status_before_delete IS NULL OR status_before_delete IN ('ACTIVE','SUSPENDED')");
+                t.HasCheckConstraint("ck_user_account_deleted_state", "(status = 'DELETED') = (status_before_delete IS NOT NULL)");
             });
         });
 
@@ -259,6 +274,7 @@ public class IdentityDbContext : DbContext
             entity.Property(e => e.ConsumedAt).HasColumnType("timestamptz");
             entity.Property(e => e.RevokedAt).HasColumnType("timestamptz");
             entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
+            entity.Property(e => e.OriginIp).HasMaxLength(45);
 
             entity.HasOne(e => e.User)
                 .WithMany(u => u.RefreshTokens)
@@ -298,6 +314,7 @@ public class IdentityDbContext : DbContext
             entity.ToTable(t =>
             {
                 t.HasCheckConstraint("ck_refresh_token_token_hash", "token_hash ~ '^[0-9a-f]{64}$'");
+                t.HasCheckConstraint("ck_refresh_token_origin_ip", "origin_ip IS NULL OR char_length(origin_ip) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_refresh_token_status", "status IN ('ACTIVE','CONSUMED','REVOKED')");
                 t.HasCheckConstraint("ck_refresh_token_view_mode", "view_mode IN ('NONE','SINGLE','MACRO_GROUP')");
                 t.HasCheckConstraint("ck_refresh_token_active_scope", "active_scope IS NULL OR active_scope IN ('BUYER','SUPPLIER','CARRIER','TENANT_ADMIN')");
@@ -358,7 +375,9 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED')");
+                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED'," +
+                    "'MEMBER_ROLES_CHANGED','MEMBER_REMOVED','MEMBER_UPDATED','MEMBER_STATUS_CHANGED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED'," +
+                    "'SESSIONS_LISTED','ROLE_CREATED','ROLE_UPDATED','ROLE_DELETED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','MEMBER_SESSIONS_REVOKED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ticket_id", "ticket_id IS NULL OR ticket_id ~ '^[A-Z]{2,10}-[0-9]{1,10}$'");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
@@ -385,7 +404,7 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada')");
+                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada','usuario_atualizado')");
                 t.HasCheckConstraint("ck_outbox_message_partition_key", "partition_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'");
                 t.HasCheckConstraint("ck_outbox_message_headers", "jsonb_typeof(headers) = 'object'");
                 t.HasCheckConstraint("ck_outbox_message_payload", "jsonb_typeof(payload) = 'object'");

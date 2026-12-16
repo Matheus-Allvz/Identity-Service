@@ -20,6 +20,9 @@ public class RefreshToken
     public DateTimeOffset? RevokedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>IP do pedido que criou a família (login), copiado a cada rotação; nulo nas sessões anteriores (REQ-012).</summary>
+    public string? OriginIp { get; set; }
+
     public UserAccount User { get; set; } = null!;
     public RefreshToken? ReplacedBy { get; set; }
     public EconomicGroup? Group { get; set; }

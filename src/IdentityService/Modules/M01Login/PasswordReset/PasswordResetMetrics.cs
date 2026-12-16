@@ -19,7 +19,14 @@ public sealed class TelemetryPasswordResetMetrics : IPasswordResetMetrics
     });
 
     public void Email(PasswordResetEmailKind kind, PasswordResetEmailResult result) => IdentityTelemetry.PasswordResetEmail(
-        kind == PasswordResetEmailKind.Code ? "code" : "changed",
+        kind switch
+        {
+            PasswordResetEmailKind.Code => "code",
+            PasswordResetEmailKind.Changed => "changed",
+            PasswordResetEmailKind.InviteCode => "invite_code",
+            PasswordResetEmailKind.EmailChangeCode => "email_change_code",
+            _ => "email_changed_notice"
+        },
         result == PasswordResetEmailResult.Ok ? "ok" : "falha");
 
     public void Confirm(PasswordResetConfirmResult result) => IdentityTelemetry.PasswordResetConfirm(

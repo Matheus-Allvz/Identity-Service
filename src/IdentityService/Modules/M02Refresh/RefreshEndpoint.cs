@@ -68,7 +68,7 @@ public static class RefreshEndpoint
         }
 
         // RN-41, D-19, PRS-84: Revalidate context
-        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken);
+        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken, forRefresh: true);
         if (!userCheck.Ok)
         {
             await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
@@ -141,6 +141,7 @@ public static class RefreshEndpoint
             ActiveTenantId = token.ActiveTenantId,
             AllowedTenants = token.AllowedTenants,
             ActiveScope = token.ActiveScope,
+            OriginIp = token.OriginIp,
             CreatedAt = now,
             ExpiresAt = now.AddSeconds(604800),
             ConsumedAt = null,

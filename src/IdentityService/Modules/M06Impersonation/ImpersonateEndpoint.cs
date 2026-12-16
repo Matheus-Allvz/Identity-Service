@@ -9,6 +9,7 @@ using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using IdentityService.Modules.M01Login;
 
 namespace IdentityService.Modules.M06Impersonation;
 
@@ -50,7 +51,8 @@ public static class ImpersonateEndpoint
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == requestData.TargetUserId, cancellationToken);
 
-        if (targetUser == null)
+        // C1: alvo DELETED é tratado como inexistente (RT-6; regra geral "conta DELETED → 404 ERR-CTX-008").
+        if (targetUser == null || !AccountStatusRule.AppearsInListing(targetUser.Status))
         {
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
         }
@@ -62,12 +64,13 @@ public static class ImpersonateEndpoint
         }
 
         // 12. RN-82: LOCKED and not expired; RN-83: SUSPENDED or denylist:user tRef = 0
-        if (targetUser.Status == UserStatus.LOCKED && targetUser.LockedUntil > now)
+        if (AccountStatusRule.LoginAttempt(targetUser.Status) == LoginAttemptTreatment.CheckLock && targetUser.LockedUntil > now)
         {
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
         }
 
-        if (targetUser.Status == UserStatus.SUSPENDED)
+        // C1: SUSPENDED e DELETED não podem ser impersonados (RT-6).
+        if (!AccountStatusRule.CanUseSession(targetUser.Status))
         {
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
         }

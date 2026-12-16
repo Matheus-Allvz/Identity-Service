@@ -90,6 +90,21 @@ catch (InvalidOperationException ex) when (!isTesting)
 
 builder.Services.AddSingleton(empresaEvent);
 
+// C12 (ADR-24): interruptor do EV-07 usuario_atualizado; ausente = desligado. Valor inválido encerra a subida.
+UsuarioEventSettings usuarioEvent;
+try
+{
+    usuarioEvent = UsuarioEventSettings.Resolve(builder.Configuration);
+}
+catch (InvalidOperationException ex) when (!isTesting)
+{
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
+builder.Services.AddSingleton(usuarioEvent);
+
 // NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
 // (nunca o valor; a chave do Resend nunca vai para log). Em Testing a exceção sobe para o host de teste.
 IdentityService.Modules.M01Login.PasswordReset.PasswordResetSettings passwordReset;
@@ -248,6 +263,7 @@ app.MapM10EstadoUsuario();
 app.MapM12EstadoTenant();
 app.MapM15Docs(app.Configuration);
 app.MapM16ContasServico();
+app.MapM00Auditoria();
 app.MapM00Metrics();
 
 // Probes de Saúde

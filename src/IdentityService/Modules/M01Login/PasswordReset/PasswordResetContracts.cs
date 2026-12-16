@@ -1,4 +1,18 @@
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
+
 namespace IdentityService.Modules.M01Login.PasswordReset;
+
+/// <summary>
+/// T-026 (C6, TDD §4.6.6): tipo de mensagem da fila de e-mail. Cada um tem o seu modelo. Na especificação:
+/// <c>RESET_CODE</c>, <c>INVITE_CODE</c>, <c>EMAIL_CHANGE_CODE</c> e <c>EMAIL_CHANGED_NOTICE</c>.
+/// </summary>
+public enum MailMessageKind
+{
+    ResetCode,
+    InviteCode,
+    EmailChangeCode,
+    EmailChangedNotice
+}
 
 /// <summary>Resultado do pedido (EP-24) na métrica <c>identity.password_reset.requests{result}</c> (ADR-18 §2.11).</summary>
 public enum PasswordResetRequestResult
@@ -13,7 +27,10 @@ public enum PasswordResetRequestResult
 public enum PasswordResetEmailKind
 {
     Code,
-    Changed
+    Changed,
+    InviteCode,
+    EmailChangeCode,
+    EmailChangedNotice
 }
 
 /// <summary>Resultado do envio na métrica <c>identity.password_reset.emails{result}</c>.</summary>
@@ -41,6 +58,14 @@ public interface IPasswordResetMailer
 
     /// <summary>E-mail de aviso "sua senha foi alterada" (Q-2). Devolve <c>true</c> se o provedor aceitou.</summary>
     Task<bool> SendPasswordChangedAsync(string email, DateTimeOffset changedAt, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T-026 (C6): e-mail já montado pelo modelo do tipo (convite, código de troca de e-mail, aviso de e-mail trocado).
+    /// Devolve <c>true</c> se o provedor aceitou. O padrão não envia nada.
+    /// </summary>
+    Task<bool> SendMessageAsync(
+        MailMessageKind kind, string email, PasswordResetEmailContent content, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
 }
 
 /// <summary>

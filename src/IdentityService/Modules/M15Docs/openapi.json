@@ -4,7 +4,7 @@
     "title": "Identity-Service B2B API",
     "version": "1.1.0",
     "summary": "Autenticação, sessão, contexto multi-tenant e governança de identidades da plataforma B2B.",
-    "description": "Emissor único de tokens JWT **RS256** da plataforma. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve um token pré-contexto (`view_mode: NONE`) e a lista `available_contexts`; `POST /api/v1/auth/switch-context` ativa um tenant e um escopo; os microsserviços validam o token offline com as chaves de `GET /.well-known/jwks.json`."
+    "description": "Emissor único de tokens JWT **RS256** da plataforma. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve um token pré-contexto (`view_mode: NONE`) e a lista `available_contexts`; `POST /api/v1/auth/switch-context` ativa um tenant e um escopo; os microsserviços validam o token offline com as chaves de `GET /.well-known/jwks.json`.\n\n**Limite do token validado offline:** um microsserviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail, remoção de vínculo ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity (e `POST /api/v1/auth/introspect`) consultam a denylist e recusam na hora.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último administrador, o último dono e o último `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (36):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `CONTEXT_SWITCHED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `IMPERSONATION_STARTED`, `TENANT_CREATED`, `MEMBER_ADDED`, `TENANT_STATUS_CHANGED`, `USER_STATUS_CHANGED`, `SERVICE_TOKEN_ISSUED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `MEMBER_ROLES_CHANGED`, `MEMBER_REMOVED`, `MEMBER_UPDATED`, `MEMBER_STATUS_CHANGED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `ROLE_CREATED`, `ROLE_UPDATED`, `ROLE_DELETED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `MEMBER_SESSIONS_REVOKED`."
   },
   "servers": [
     { "url": "https://identity.matheus-alves.dev", "description": "Homologação" },
@@ -248,6 +248,38 @@
             "$ref": "#/components/responses/Problem",
             "description": "`ERR-VAL-003` e-mail malformado (só o formato é validado, nunca a existência da conta)"
           }
+        }
+      }
+    },
+    "/api/v1/auth/invite/accept": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "acceptInvite",
+        "summary": "Aceitar o convite e definir a senha (EP-44)",
+        "description": "Anônimo. Corpo `{email, code, new_password}` com o código `XXXX-XXXX` do e-mail de convite. Mesma ordem de validação e mesmo limite por IP do EP-25. Código errado, vencido, esgotado, conta inexistente, sem convite ou excluída respondem todos o mesmo `401 ERR-AUTH-001`; senha fora da política dá `422 ERR-VAL-003`. No sucesso (`204`) a senha é gravada, a troca pendente e o prazo são limpos e o código é apagado; auditoria `INVITE_ACCEPTED`.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email", "code", "new_password"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "code": { "type": "string" },
+                  "new_password": { "type": "string", "minLength": 12, "maxLength": 128 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Convite aceito; sem corpo. Faça o login com a senha nova" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` convite inválido (resposta única)" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` política de senha" }
         }
       }
     },
@@ -760,7 +792,47 @@
         }
       }
     },
+    "/api/v1/roles": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listRoles",
+        "summary": "Catálogo de papéis",
+        "description": "Exige `PLATFORM_ADMIN` ou token com `membro:listar`. `tenant_id` opcional: quem não é `PLATFORM_ADMIN` usa o do token e, se informar outro, ele tem de estar em `allowed_tenants` (senão 404). Sem paginação; ordem por escopo e nome. Antes dos papéis personalizados só devolve os globais (`tenant_id` nulo). Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "tenant_id", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Papéis visíveis", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" }, "permissions": { "type": "array", "items": { "type": "string" } }, "tenant_id": { "type": ["string", "null"], "format": "uuid" } } } } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `tenant_id` malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem `membro:listar`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance ou inexistente" }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/members": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listMembers",
+        "summary": "Listar membros do tenant (paginado)",
+        "description": "Exige `PLATFORM_ADMIN` ou a permissão `membro:listar` com o tenant do path em `allowed_tenants` (fora do alcance: 404). Contas excluídas não aparecem. Ordem por nome (sem diferenciar maiúsculas) e `member_id`. `q` busca em nome ou e-mail (1 a 100 caracteres após trim; `%`, `_` e a contrabarra valem como literais). Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
+          { "name": "status", "in": "query", "description": "Status do vínculo", "schema": { "enum": ["ACTIVE", "SUSPENDED"] } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "Página de membros", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "member_id": { "$ref": "#/components/schemas/Uuid" }, "user_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "email": { "type": "string" }, "user_status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "member_status": { "enum": ["ACTIVE", "SUSPENDED"] }, "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" }, "roles": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" } } } }, "created_at": { "type": "string", "format": "date-time" } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant inexistente ou fora do alcance" }
+        }
+      },
       "post": {
         "tags": ["Governança"],
         "operationId": "addMember",
@@ -793,6 +865,111 @@
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant, utilizador ou papel inexistente" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` vínculo já existe" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-006` papel incompatível com os escopos do tenant" }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant_id}/members/{member_id}": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "getMember",
+        "summary": "Detalhar membro do tenant",
+        "description": "Mesma autorização do `listMembers` (`PLATFORM_ADMIN` ou `membro:listar` com o tenant do path em `allowed_tenants`). Vínculo inexistente, de outro tenant ou de conta excluída: 404. Resposta com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Detalhe do membro", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "member_id": { "$ref": "#/components/schemas/Uuid" }, "user_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "email": { "type": "string" }, "user_status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "member_status": { "enum": ["ACTIVE", "SUSPENDED"] }, "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" }, "roles": { "type": "array", "items": { "type": "object", "properties": { "role_id": { "$ref": "#/components/schemas/Uuid" }, "name": { "type": "string" }, "scope": { "type": "string" } } } }, "created_at": { "type": "string", "format": "date-time" }, "must_change_password": { "type": "boolean" }, "locked_until": { "type": ["string", "null"], "format": "date-time" }, "updated_at": { "type": "string", "format": "date-time", "description": "Última alteração do vínculo" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance, vínculo inexistente, de outro tenant ou de conta excluída" }
+        }
+      },
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "updateMember",
+        "summary": "Editar vínculo do membro",
+        "description": "Admin no tenant com `membro:editar`. Corpo com **pelo menos uma** das chaves `is_owner` e `can_view_group` (booleanos); outra chave, tipo errado ou objeto vazio → `400`. Tirar `is_owner` do único dono do tenant → `409 ERR-CTX-009`. Sem mudança real → `200`, sem revogar nem auditar. Ao mudar, as sessões do usuário no tenant são revogadas (refresh e access token) e a auditoria `MEMBER_UPDATED` guarda `{before, after}`. `act` → `403`. Devolve o detalhe do membro.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "is_owner": { "type": "boolean" }, "can_view_group": { "type": "boolean" } }, "additionalProperties": false, "minProperties": 1 } } } },
+        "responses": {
+          "200": { "description": "Detalhe do membro" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
+      },
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "removeMember",
+        "summary": "Remover vínculo do membro",
+        "description": "`PLATFORM_ADMIN` ou `membro:remover` com o tenant em `allowed_tenants`; `act` → 403. Apaga o vínculo e os papéis neste tenant e encerra as sessões do usuário nele. Último administrador → 409 `ERR-CTX-009`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "204": { "description": "Vínculo removido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant_id}/members/{member_id}/status": {
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "setMemberStatus",
+        "summary": "Suspender ou reativar membro no tenant",
+        "description": "Admin no tenant com `usuario:suspender`. Corpo `{status: ACTIVE|SUSPENDED, reason?}` (`reason` de 1 a 500 caracteres); outro valor → `400`. Suspender o último administrador ativo do tenant → `409 ERR-CTX-009`. Mesmo status → `200` sem efeito. Ao suspender, as sessões do usuário naquele tenant caem na hora (refresh e access token); o login e a troca de contexto passam a recusar o vínculo com `ERR-CTX-001`, e reativar libera de novo. A suspensão global da conta continua valendo acima do vínculo. Auditoria `MEMBER_STATUS_CHANGED`. `act` → `403`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] }, "reason": { "type": "string", "minLength": 1, "maxLength": 500 } }, "additionalProperties": false } } } },
+        "responses": {
+          "200": { "description": "Detalhe do membro" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant_id}/members/{member_id}/roles": {
+      "put": {
+        "tags": ["Governança"],
+        "operationId": "setMemberRoles",
+        "summary": "Definir papéis do membro",
+        "description": "Substitui os papéis do vínculo. Exige `PLATFORM_ADMIN` ou `membro:editar` com o tenant do path em `allowed_tenants`; tokens de impersonation (`act`) recebem 403. Validação, nesta ordem e sem gravar nada se falhar: papel inexistente ou não visível no tenant → 400; escopo do papel inativo no tenant → 422 `ERR-CTX-006`; TENANT_ADMIN atribuindo papel administrativo com permissão que não está no próprio token → 403; deixaria o tenant sem administrador ativo → 409 `ERR-CTX-009`. Mesma lista que a atual → 200 sem efeito. Quando muda: encerra as sessões do usuário que tocam esse tenant (as dos outros tenants seguem ativas), invalida os access tokens dele e grava a auditoria `MEMBER_ROLES_CHANGED`. Resposta: o mesmo corpo do `getMember`, com `Cache-Control: no-store`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "member_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["role_ids"], "properties": { "role_ids": { "type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": { "$ref": "#/components/schemas/Uuid" } } } } } } },
+        "responses": {
+          "200": { "description": "Detalhe do membro depois da troca (mesmo corpo do `getMember`)", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo inválido, lista vazia, repetida, com mais de 10 ids, ou papel inexistente ou não visível no tenant" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão, `act` ou anti-escalada" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` tenant fora do alcance, vínculo inexistente, de outro tenant ou de conta excluída" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a troca deixaria o tenant sem administrador ativo" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-006` escopo do papel inativo no tenant" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível; nada é gravado" }
         }
       }
     },
@@ -1001,6 +1178,27 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant_id}/users/{user_id}/invite": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "resendInvite",
+        "summary": "Reenviar convite",
+        "description": "Corpo `{}`. Autorização da reemissão de senha temporária (token com `act`: 403). Só conta com troca pendente e vínculo `ACTIVE` no tenant (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/TenantId" },
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password": {
       "post": {
         "tags": [
@@ -1122,12 +1320,253 @@
         }
       }
     },
+    "/api/v1/users/{user_id}": {
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "deleteUser",
+        "summary": "Excluir usuário (exclusão lógica global)",
+        "description": "Só `PLATFORM_ADMIN`, sem impersonation. A conta fica `DELETED` (a linha não é apagada; o e-mail continua reservado), todas as sessões são revogadas e os códigos pendentes são apagados. Conta já excluída: 204 sem efeito.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } } } } } },
+        "responses": {
+          "204": { "description": "Conta excluída (ou já estava)" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` (não é `PLATFORM_ADMIN` ou token com `act`)" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` excluir a si mesmo ou o último `PLATFORM_ADMIN` ativo" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível; nada é gravado" }
+        }
+      },
+      "patch": {
+        "tags": ["Governança"],
+        "operationId": "updateUser",
+        "summary": "Editar nome do usuário",
+        "description": "Só o titular ou o `PLATFORM_ADMIN` (senão `403`); `act` → `403`. Corpo `{name}` de 2 a 160 caracteres após o trim; qualquer outra chave (inclusive `email`, que tem fluxo próprio) → `400`. Não revoga sessões. Auditoria `USER_UPDATED` `{field: name, old_name, new_name}` e evento EV-07 `PROFILE_UPDATED`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160 } } } } } },
+        "responses": {
+          "200": { "description": "Conta com o nome atualizado" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/email-change": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "requestEmailChange",
+        "summary": "Pedir troca de e-mail",
+        "description": "Titular ou `PLATFORM_ADMIN`; `act` → `403`. Corpo `{new_email}`: formato inválido → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" } } } } } },
+        "responses": {
+          "202": { "description": "Código enviado ao novo endereço" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005`" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003`" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/email-change/confirm": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "confirmEmailChange",
+        "summary": "Confirmar troca de e-mail",
+        "description": "Só o titular (o código prova a posse do novo endereço); `act` → `403`. Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas) ou inexistente → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, grava `USER_UPDATED` `{field: email, old_email, new_email}`, publica EV-07 `PROFILE_UPDATED` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
+        "responses": {
+          "200": { "description": "E-mail trocado", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "updated_at": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/audit-events": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listUserAuditEvents",
+        "summary": "Auditoria do usuário",
+        "description": "`PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `auditoria:ler` e alvo com vínculo em tenant do seu alcance (fora dele: 404). Eventos em que o usuário é alvo ou autor, do mais recente ao mais antigo. `TENANT_ADMIN` vê só linhas dos seus tenants e sem `ip_address`. `metadata` só com chaves permitidas por tipo.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } },
+          { "name": "event_type", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Um ou mais tipos separados por vírgula." },
+          { "name": "from", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } },
+          { "name": "to", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" }, "description": "`from` ≤ `to`, janela máxima de 366 dias." },
+          { "name": "page", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "Página de eventos de auditoria" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/data-export": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "exportUserData",
+        "summary": "Exportar meus dados",
+        "description": "Titular ou `PLATFORM_ADMIN` (leitura aceita `act`). JSON para download (`Content-Disposition: attachment`) com `generated_at`, `user`, `memberships`, `audit_events` (até 10.000 mais recentes, com `ip_address`) e `audit_events_truncated`. Nunca traz hash, token, código ou segredo. Grava `DATA_EXPORTED`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Exportação dos dados do titular" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/anonymization-request": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "requestUserAnonymization",
+        "summary": "Pedir anonimização",
+        "description": "Só o titular (token com `act`: 403). Corpo opcional `{\"note\": string 1..500}`, validado e descartado (não vai à auditoria). Grava `ANONYMIZATION_REQUESTED`; pedido repetido em menos de 24 h devolve 202 sem nova linha. A execução é manual, pelo `PLATFORM_ADMIN`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "202": { "description": "Pedido registrado" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` não é o titular ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/sessions": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listUserSessions",
+        "summary": "Listar sessões do usuário",
+        "description": "Titular, `PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `membro:editar` e alvo com vínculo no seu alcance (fora dele → `404`). Leitura: aceita `act`. Lista as sessões ativas (famílias de refresh não vencidas) com `session_id`, `created_at`, `last_used_at`, `expires_at`, `view_mode`, `active_tenant_id`, `active_scope`, `origin_ip` e `current`; **nunca o valor do token**. O `TENANT_ADMIN` vê só as sessões que tocam seus tenants e **não vê o `origin_ip`**. Quando quem lista não é o titular, grava `SESSIONS_LISTED` `{sessions_count, scope: ALL|TENANT}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Sessões ativas, sem o valor do token" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      },
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "revokeAllUserSessions",
+        "summary": "Revogar todas as sessões do usuário",
+        "description": "Mesma autorização do EP-40; `act` → `403`. Titular ou `PLATFORM_ADMIN`: revoga **todas** as sessões e derruba o access token do usuário. `TENANT_ADMIN`: só as sessões que tocam tenants do seu alcance, mais a denylist. Auditoria `SESSION_REVOKED` `{scope: ALL|TENANT, sessions_revoked}`. Devolve `{sessions_revoked}` (número de sessões, não de tokens; pode ser 0).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "`{sessions_revoked}`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` sessão inexistente, de outro usuário ou fora do alcance" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/sessions/{session_id}": {
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "revokeUserSession",
+        "summary": "Revogar uma sessão do usuário",
+        "description": "Mesma autorização da listagem (titular, `PLATFORM_ADMIN`, `TENANT_ADMIN` com `membro:editar` no alcance); `act` → `403`. Sessão inexistente, de outro usuário ou fora do alcance do `TENANT_ADMIN` → `404`, sem revogar nada. Revoga a família: o refresh dela passa a dar `401`. Quando quem revoga é admin, também derruba o access token do usuário (denylist); o titular revogando uma só não derruba a denylist (o access token daquela sessão vale até 15 minutos). Auditoria `SESSION_REVOKED` `{session_id, scope: ONE}`. `204` sem corpo.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }, { "name": "session_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "204": { "description": "Sessão revogada" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` sessão inexistente, de outro usuário ou fora do alcance" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/anonymize": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "anonymizeUser",
+        "summary": "Executar anonimização",
+        "description": "Só `PLATFORM_ADMIN`, sem `act`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" } }, "additionalProperties": false } } } },
+        "responses": {
+          "204": { "description": "Conta anonimizada (ou já estava)" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/unlock": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "unlockUser",
+        "summary": "Desbloquear usuário",
+        "description": "`PLATFORM_ADMIN`, ou `TENANT_ADMIN` com `usuario:suspender` e alvo com vínculo em tenant do seu alcance (fora dele: 404). `LOCKED` vira `ACTIVE`; contador e `locked_until` são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Estado da conta", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "type": "string" }, "failed_login_attempts": { "type": "integer" }, "locked_until": { "type": ["string", "null"], "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão ou token com `act`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente, excluída ou fora do alcance" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/restore": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "restoreUser",
+        "summary": "Restaurar usuário excluído",
+        "description": "Só `PLATFORM_ADMIN`, sem `act`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id, e-mail e vínculos; não cria nem restaura sessões. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}` e evento EV-07 `RESTORED`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Conta restaurada ao status de antes da exclusão (ou já não estava excluída)" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` conta anonimizada" }
+        }
+      }
+    },
     "/api/v1/users/{user_id}/status": {
       "patch": {
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "`PLATFORM_ADMIN` altera a conta (`scope: GLOBAL`); quem tem `usuario:suspender` altera os vínculos no seu grupo (`scope: GROUP`).",
+        "description": "`PLATFORM_ADMIN` altera a conta (`scope: GLOBAL`); quem tem `usuario:suspender` altera os vínculos no seu grupo (`scope: GROUP`). A suspensão por grupo passa a derrubar também o access token do usuário (denylist), além das sessões de refresh nos tenants do grupo: o efeito é imediato, o contrato da rota não mudou. `act` → `403`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },

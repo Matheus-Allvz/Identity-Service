@@ -8,6 +8,7 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
@@ -338,11 +339,194 @@ public class M10EstadoUsuarioTests
             Assert.Equal(groupId, audit.GroupId);
         }
 
-        // Assert no Redis denylist:user
+        // T-009 (ADR-20): a suspensão por grupo grava a denylist limitada a tenants (C-135), que não derruba o refresh dos outros
         var redisMux = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
         var redisDb = redisMux.GetDatabase();
-        var isBlocked = await redisDb.KeyExistsAsync($"denylist:user:{targetUserId:D}");
-        Assert.False(isBlocked);
+        var isBlocked = await redisDb.KeyExistsAsync($"denylist:user-scope:{targetUserId:D}");
+        Assert.True(isBlocked);
+    }
+
+    private async Task<(Guid GroupId, Guid TenantId, Guid AdminId, Guid TargetId, Guid FamilyId)> SeedGroupSuspensionScenarioAsync()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+        var groupId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var familyId = Guid.NewGuid();
+
+        await using var db = _fixture.CreateDbContext();
+        db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = "Grupo Teste", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.Tenants.Add(new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "Tenant Teste 01", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.UserAccounts.AddRange(
+            new UserAccount { Id = adminId, Email = "admin@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 01", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now },
+            new UserAccount { Id = targetId, Email = "target@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 02", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
+        db.TenantMembers.AddRange(
+            new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = adminId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now },
+            new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = targetId, IsOwner = false, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
+        db.RefreshTokens.Add(new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            FamilyId = familyId,
+            UserId = targetId,
+            TokenHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("refresh-" + familyId))),
+            Status = RefreshTokenStatus.ACTIVE,
+            ViewMode = ViewMode.SINGLE,
+            GroupId = groupId,
+            ActiveTenantId = tenantId,
+            AllowedTenants = [tenantId],
+            ActiveScope = OperationalScope.BUYER,
+            CreatedAt = now,
+            ExpiresAt = now.AddDays(7)
+        });
+        await db.SaveChangesAsync();
+        return (groupId, tenantId, adminId, targetId, familyId);
+    }
+
+    private HttpClient CreateGroupAdminClient(WebApplication app, Guid adminId, Guid groupId, Guid tenantId)
+    {
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(
+            adminId,
+            scope: OperationalScope.TENANT_ADMIN,
+            groupId: groupId,
+            tenantId: tenantId,
+            allowedTenants: [tenantId],
+            roles: ["GROUP_MANAGER"],
+            permissions: ["usuario:suspender"]));
+        return client;
+    }
+
+    private static StringContent SuspendBody() =>
+        new(JsonSerializer.Serialize(new { status = "SUSPENDED", reason = "Suspenso" }), Encoding.UTF8, "application/json");
+
+    [Fact(Timeout = 60000)]
+    public async Task T009_SuspensaoPorGrupoDerrubaOAccessTokenAntigoNoMe()
+    {
+        var (groupId, tenantId, adminId, targetId, familyId) = await SeedGroupSuspensionScenarioAsync();
+        var targetToken = CreateToken(targetId, scope: OperationalScope.BUYER, groupId: groupId, tenantId: tenantId, allowedTenants: [tenantId]);
+
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var adminClient = CreateGroupAdminClient(app, adminId, groupId, tenantId);
+
+        var targetClient = app.GetTestClient();
+        targetClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", targetToken);
+        var before = await targetClient.GetAsync("/api/v1/auth/me");
+        Assert.True(before.StatusCode == HttpStatusCode.OK, await before.Content.ReadAsStringAsync());
+
+        var response = await adminClient.PatchAsync($"/api/v1/users/{targetId:D}/status", SuspendBody());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // O catálogo existente mapeia denylist:user para ERR-AUTH-004 (403); o contrato não muda nesta tarefa.
+        var after = await targetClient.GetAsync("/api/v1/auth/me");
+        Assert.Equal(HttpStatusCode.Forbidden, after.StatusCode);
+        Assert.Contains("ERR-AUTH-004", await after.Content.ReadAsStringAsync());
+
+        await using var db = _fixture.CreateDbContext();
+        var rt = await db.RefreshTokens.AsNoTracking().FirstAsync(r => r.FamilyId == familyId);
+        Assert.Equal(RefreshTokenStatus.REVOKED, rt.Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T009_RedisForaDoArDesfazASuspensaoPorGrupoCom503()
+    {
+        var (groupId, tenantId, adminId, targetId, familyId) = await SeedGroupSuspensionScenarioAsync();
+
+        await using var app = CreateTestApp(services =>
+        {
+            var existing = services.First(d => d.ServiceType == typeof(IDenylist));
+            services.Remove(existing);
+            services.AddScoped<IDenylist>(sp => new BlockUserFailingDenylist(
+                new DenylistService(sp.GetRequiredService<IConnectionMultiplexer>(), sp.GetRequiredService<TimeProvider>())));
+        });
+        await app.StartAsync();
+        var adminClient = CreateGroupAdminClient(app, adminId, groupId, tenantId);
+
+        var response = await adminClient.PatchAsync($"/api/v1/users/{targetId:D}/status", SuspendBody());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("ERR-SYS-002", await response.Content.ReadAsStringAsync());
+
+        await using var db = _fixture.CreateDbContext();
+        var rt = await db.RefreshTokens.AsNoTracking().FirstAsync(r => r.FamilyId == familyId);
+        Assert.Equal(RefreshTokenStatus.ACTIVE, rt.Status);
+        var member = await db.TenantMembers.AsNoTracking().FirstAsync(m => m.TenantId == tenantId && m.UserId == targetId);
+        Assert.Equal(EntityStatus.ACTIVE, member.Status);
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetId));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(RevocationOperation.UserInTenants)]
+    [InlineData(RevocationOperation.UserEverywhere)]
+    [InlineData(RevocationOperation.FamilyByAdmin)]
+    public async Task T009_RevogadorContaFamiliasEmVezDeLinhas(RevocationOperation operation)
+    {
+        var (groupId, tenantId, _, targetId, familyId) = await SeedGroupSuspensionScenarioAsync();
+        var now = _timeProvider.GetUtcNow();
+
+        // A família gira: a linha original vira CONSUMED e nasce uma ACTIVE (2 linhas, 1 família).
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var original = await db.RefreshTokens.FirstAsync(r => r.FamilyId == familyId);
+            original.Status = RefreshTokenStatus.CONSUMED;
+            original.ConsumedAt = now;
+            db.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                FamilyId = familyId,
+                UserId = targetId,
+                TokenHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("rotated-" + familyId))),
+                Status = RefreshTokenStatus.ACTIVE,
+                ViewMode = ViewMode.SINGLE,
+                GroupId = groupId,
+                ActiveTenantId = tenantId,
+                AllowedTenants = [tenantId],
+                ActiveScope = OperationalScope.BUYER,
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        using var scope = app.Services.CreateScope();
+        var revoker = scope.ServiceProvider.GetRequiredService<IAccessRevoker>();
+
+        var count = await revoker.RevokeAsync(
+            operation,
+            targetId,
+            operation == RevocationOperation.UserInTenants ? [tenantId] : null,
+            operation == RevocationOperation.FamilyByAdmin ? familyId : null);
+        Assert.Equal(1, count);
+
+        await using var check = _fixture.CreateDbContext();
+        Assert.All(await check.RefreshTokens.AsNoTracking().Where(r => r.FamilyId == familyId).ToListAsync(),
+            r => Assert.Equal(RefreshTokenStatus.REVOKED, r.Status));
+
+        // Nada mais a revogar: segunda chamada devolve 0.
+        Assert.Equal(0, await revoker.RevokeAsync(
+            operation,
+            targetId,
+            operation == RevocationOperation.UserInTenants ? [tenantId] : null,
+            operation == RevocationOperation.FamilyByAdmin ? familyId : null));
+    }
+
+    private sealed class BlockUserFailingDenylist : IDenylist
+    {
+        private readonly IDenylist _inner;
+        public BlockUserFailingDenylist(IDenylist inner) => _inner = inner;
+
+        public Task<long> BlockUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+            throw new RedisTimeoutException("Redis command timed out after 15000ms", CommandStatus.Unknown);
+
+        public Task RevokeJtiAsync(string jti, long exp, CancellationToken cancellationToken = default) => _inner.RevokeJtiAsync(jti, exp, cancellationToken);
+        public Task<bool> IsJtiRevokedAsync(string jti, CancellationToken cancellationToken = default) => _inner.IsJtiRevokedAsync(jti, cancellationToken);
+        public Task BlockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default) => _inner.BlockTenantAsync(tenantId, cancellationToken);
+        public Task UnblockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default) => _inner.UnblockTenantAsync(tenantId, cancellationToken);
+        public Task<long?> GetUserRevokedAtAsync(Guid userId, CancellationToken cancellationToken = default) => _inner.GetUserRevokedAtAsync(userId, cancellationToken);
+        public Task<IReadOnlySet<Guid>> GetBlockedTenantsAsync(IReadOnlyList<Guid> tenantIds, CancellationToken cancellationToken = default) => _inner.GetBlockedTenantsAsync(tenantIds, cancellationToken);
     }
 
     [Theory(Timeout = 60000)]

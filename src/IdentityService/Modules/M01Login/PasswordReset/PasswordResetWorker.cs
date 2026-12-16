@@ -73,6 +73,12 @@ public sealed class PasswordResetWorker : BackgroundService
     /// <summary>Processa um pedido. Público para os testes chamarem sem a fila.</summary>
     public async Task ProcessAsync(PasswordResetWorkItem item, CancellationToken cancellationToken = default)
     {
+        if (item.Kind != MailMessageKind.ResetCode)
+        {
+            await SendMessageAsync(item, cancellationToken);
+            return;
+        }
+
         Guid userId;
         string passwordHash;
         UserStatus status;
@@ -102,7 +108,8 @@ public sealed class PasswordResetWorker : BackgroundService
             (userId, passwordHash, status, mustChange) = (user.Id, user.PasswordHash, user.Status, user.MustChangePassword);
         }
 
-        var ineligible = status == UserStatus.SUSPENDED ? "ineligible:suspended"
+        // C1: SUSPENDED e DELETED não recebem código (mesma resposta neutra no endpoint, AC-005.11).
+        var ineligible = !AccountStatusRule.CanReceiveCode(status) ? $"ineligible:{status.ToString().ToLowerInvariant()}"
             : mustChange ? "ineligible:pending_change"
             : null;
         if (ineligible is not null)
@@ -139,6 +146,36 @@ public sealed class PasswordResetWorker : BackgroundService
         {
             _logger.LogWarning("Recuperação de senha: envio do código para {Email} não foi aceito, correlation_id {CorrelationId}.",
                 PasswordResetMask.Email(item.Email), item.CorrelationId);
+        }
+    }
+
+    /// <summary>
+    /// T-026 (C6): convite, código de troca de e-mail e aviso de e-mail trocado. Quem enfileira já gerou e guardou o
+    /// código; aqui só se escolhe o modelo pelo tipo e se envia uma vez, sem reenvio. Falha vai para o log (e-mail
+    /// mascarado, nunca o código) e para a métrica.
+    /// </summary>
+    private async Task SendMessageAsync(PasswordResetWorkItem item, CancellationToken cancellationToken)
+    {
+        var metricKind = PasswordResetWorkItem.MetricKind(item.Kind);
+        bool accepted;
+        try
+        {
+            var content = Mail.PasswordResetEmailTemplates.Compose(item.Kind, item.Code, item.Validity, item.OccurredAt);
+            accepted = await _mailer.SendMessageAsync(item.Kind, item.Email, content, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("E-mail {Kind}: envio para {Email} falhou ({Error}), correlation_id {CorrelationId}.",
+                item.Kind, PasswordResetMask.Email(item.Email), ex.GetType().Name, item.CorrelationId);
+            _metrics.Email(metricKind, PasswordResetEmailResult.Falha);
+            return;
+        }
+
+        _metrics.Email(metricKind, accepted ? PasswordResetEmailResult.Ok : PasswordResetEmailResult.Falha);
+        if (!accepted)
+        {
+            _logger.LogWarning("E-mail {Kind}: envio para {Email} não foi aceito, correlation_id {CorrelationId}.",
+                item.Kind, PasswordResetMask.Email(item.Email), item.CorrelationId);
         }
     }
 }

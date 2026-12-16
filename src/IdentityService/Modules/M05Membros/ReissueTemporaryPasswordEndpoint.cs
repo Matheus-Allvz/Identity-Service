@@ -2,11 +2,13 @@ using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityService.Modules.M05Membros;
 
@@ -35,6 +37,60 @@ public static class ReissueTemporaryPasswordEndpoint
 
         await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, NoKeys);
 
+        var groupId = await AuthorizeAsync(tenantId, targetUserId, dbContext, authContext, tenantIsolation, cancellationToken);
+
+        // Passo 6: transação com a IF-02.3.
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, cancellationToken);
+        switch (result.Outcome)
+        {
+            case ReissueOutcome.NotPending:
+            case ReissueOutcome.Suspended:
+                throw Forbidden();
+            case ReissueOutcome.NotFound:
+                throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
+        }
+
+        auditLog.Append(
+            AuditEventType.TEMP_PASSWORD_REISSUED,
+            targetUserId,
+            authContext.UserId,
+            tenantId,
+            groupId,
+            null,
+            new { });
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+
+        // EP-17 numa conta convidada troca o modo (TDD EP-43): o código de convite pendente deixa de existir.
+        await DiscardInviteCodeAsync(httpContext.RequestServices, targetUserId);
+
+        httpContext.Response.Headers.CacheControl = "no-store";
+        httpContext.Response.Headers.Pragma = "no-cache";
+
+        return Results.Ok(new
+        {
+            user_id = targetUserId.ToString("D"),
+            must_change_password = true,
+            temporary_password = result.TemporaryPassword,
+            temporary_password_expires_at = result.TemporaryPasswordExpiresAt!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        });
+    }
+
+    /// <summary>
+    /// Passos 3 a 5 do EP-17, também usados pelo EP-43 (reenviar convite): <c>act</c> → 403; PLATFORM_ADMIN ou C15
+    /// (<c>usuario:criar</c>); vínculo ativo no tenant e C17. Devolve o grupo do tenant.
+    /// </summary>
+    internal static async Task<Guid> AuthorizeAsync(
+        Guid tenantId,
+        Guid targetUserId,
+        IdentityDbContext dbContext,
+        IAuthContext authContext,
+        ITenantIsolation tenantIsolation,
+        CancellationToken cancellationToken)
+    {
         // Passo 3: autorização. Token com act é negado primeiro; depois PLATFORM_ADMIN ou C15.
         if (authContext.ActorUserId.HasValue)
         {
@@ -88,41 +144,18 @@ public static class ReissueTemporaryPasswordEndpoint
             throw Forbidden();
         }
 
-        // Passo 6: transação com a IF-02.3.
-        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        return facts.Tenant.GroupId;
+    }
 
-        var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, cancellationToken);
-        switch (result.Outcome)
-        {
-            case ReissueOutcome.NotPending:
-            case ReissueOutcome.Suspended:
-                throw Forbidden();
-            case ReissueOutcome.NotFound:
-                throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
-        }
-
-        auditLog.Append(
-            AuditEventType.TEMP_PASSWORD_REISSUED,
-            targetUserId,
-            authContext.UserId,
-            tenantId,
-            facts.Tenant.GroupId,
-            null,
-            new { });
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
-
-        httpContext.Response.Headers.CacheControl = "no-store";
-        httpContext.Response.Headers.Pragma = "no-cache";
-
-        return Results.Ok(new
-        {
-            user_id = targetUserId.ToString("D"),
-            must_change_password = true,
-            temporary_password = result.TemporaryPassword,
-            temporary_password_expires_at = result.TemporaryPasswordExpiresAt!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
-        });
+    /// <summary>Apaga o código de convite pendente, se houver (sem a infraestrutura de códigos registrada, não faz nada).</summary>
+    internal static async Task DiscardInviteCodeAsync(IServiceProvider services, Guid userId)
+    {
+        var store = services.GetService<IUserCodeStore>();
+        if (store is null)
+            return;
+        var stored = await store.ReadAsync(UserCodeFamily.Invite, userId);
+        if (stored is not null)
+            await store.ConsumeAsync(UserCodeFamily.Invite, userId, stored);
     }
 
     private static ApiErrorException Forbidden() =>

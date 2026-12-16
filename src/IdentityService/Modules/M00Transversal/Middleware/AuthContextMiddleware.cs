@@ -229,6 +229,7 @@ public partial class AuthContextMiddleware
             path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/auth/impersonate", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/tenants", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/v1/roles", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase))
         {
             return true;

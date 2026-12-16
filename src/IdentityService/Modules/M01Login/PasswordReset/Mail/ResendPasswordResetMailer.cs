@@ -34,6 +34,11 @@ public sealed class ResendPasswordResetMailer : IPasswordResetMailer
     public Task<bool> SendPasswordChangedAsync(string email, DateTimeOffset changedAt, CancellationToken cancellationToken = default) =>
         SendAsync(PasswordResetEmailKind.Changed, email, () => PasswordResetEmailTemplates.PasswordChanged(changedAt), cancellationToken);
 
+    /// <summary>T-026 (C6): e-mail já montado pelo trabalhador, com o mesmo envio, remetente e interruptor.</summary>
+    public Task<bool> SendMessageAsync(
+        MailMessageKind kind, string email, PasswordResetEmailContent content, CancellationToken cancellationToken = default) =>
+        SendAsync(PasswordResetWorkItem.MetricKind(kind), email, () => content, cancellationToken);
+
     private async Task<bool> SendAsync(
         PasswordResetEmailKind kind, string email, Func<PasswordResetEmailContent> compose, CancellationToken cancellationToken)
     {
@@ -89,7 +94,14 @@ public sealed class ResendPasswordResetMailer : IPasswordResetMailer
         }
     }
 
-    private static string KindLabel(PasswordResetEmailKind kind) => kind == PasswordResetEmailKind.Code ? "code" : "changed";
+    private static string KindLabel(PasswordResetEmailKind kind) => kind switch
+    {
+        PasswordResetEmailKind.Code => "code",
+        PasswordResetEmailKind.Changed => "changed",
+        PasswordResetEmailKind.InviteCode => "invite_code",
+        PasswordResetEmailKind.EmailChangeCode => "email_change_code",
+        _ => "email_changed_notice"
+    };
 
     /// <summary>Corpo do <c>POST /emails</c> do Resend (o <c>JsonContent</c> serializa em camelCase).</summary>
     private sealed record ResendEmailRequest(string From, string[] To, string Subject, string Html, string Text);

@@ -1,5 +1,6 @@
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.UserCodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
@@ -16,10 +17,12 @@ public static class ModuleRegistration
         if (configuration != null)
         {
             services.AddSingleton(TemporaryPasswordTtl.Resolve(configuration));
+            services.AddSingleton(UserCodeTtls.Resolve(configuration));
         }
         else
         {
             services.AddSingleton(sp => TemporaryPasswordTtl.Resolve(sp.GetRequiredService<IConfiguration>()));
+            services.AddSingleton(sp => UserCodeTtls.Resolve(sp.GetRequiredService<IConfiguration>()));
         }
 
         services.AddSingleton<ITemporaryPasswordStrategy, RandomTemporaryPasswordStrategy>();
@@ -27,6 +30,10 @@ public static class ModuleRegistration
         services.AddScoped<IUserAccountProvisioner, UserAccountProvisioner>();
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IUserAccountStatusWriter, UserAccountStatusWriter>();
+        services.AddScoped<IUserAccountLifecycleWriter, UserAccountLifecycleWriter>();
+        services.AddSingleton<IUserPendingCodes, RedisUserPendingCodes>();
+        services.AddSingleton<IUserCodeStore, RedisUserCodeStore>();
+        services.AddSingleton<UserCodes.UserCodes>();
         return services;
     }
 
@@ -53,6 +60,14 @@ public static class ModuleRegistration
         app.MapGet("/api/v1/auth/me", MeEndpoint.Handle);
         app.MapPost("/api/v1/platform/users", CreatePlatformUserEndpoint.HandleAsync);
         app.MapPost("/api/v1/platform/users/{user_id}/temporary-password", ReissuePlatformUserPasswordEndpoint.HandleAsync);
+        app.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
+        app.MapPatch(DeleteUserEndpoint.Path, UpdateUserEndpoint.HandleAsync);
+        app.MapPost(RequestEmailChangeEndpoint.Path, RequestEmailChangeEndpoint.HandleAsync);
+        app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync);
+        app.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
+        app.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
+        app.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync);
+        app.MapPost(AnonymizationRequestEndpoint.Path, AnonymizationRequestEndpoint.HandleAsync);
         app.MapPasswordReset();
         return app;
     }

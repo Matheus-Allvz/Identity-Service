@@ -19,6 +19,7 @@ public static class PasswordResetRegistration
             sp.GetRequiredService<PasswordResetSettings>(),
             sp.GetRequiredService<ILogger<RedisPasswordResetLimiter>>()));
         services.TryAddSingleton<PasswordResetQueue>();
+        services.TryAddScoped<Mail.ITransactionalMail, Mail.TransactionalMail>();
         services.AddHostedService<PasswordResetWorker>();
         return services;
     }
@@ -37,6 +38,7 @@ public static class PasswordResetRegistration
 
         app.MapPost(RequestPasswordResetEndpoint.Path, RequestPasswordResetEndpoint.HandleAsync).AllowAnonymous();
         app.MapPost(ConfirmPasswordResetEndpoint.Path, ConfirmPasswordResetEndpoint.HandleAsync).AllowAnonymous();
+        app.MapPost(AcceptInviteEndpoint.Path, AcceptInviteEndpoint.HandleAsync).AllowAnonymous();
         return app;
     }
 }

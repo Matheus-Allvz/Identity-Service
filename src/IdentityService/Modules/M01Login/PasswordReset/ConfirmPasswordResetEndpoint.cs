@@ -111,7 +111,7 @@ public static class ConfirmPasswordResetEndpoint
                 throw await RejectedAsync(user.Id, auditLog, dbContext, metrics, cancellationToken);
             }
 
-            if (user.Status == UserStatus.SUSPENDED || user.MustChangePassword)
+            if (!AccountStatusRule.CanBeReactivated(user.Status, ReactivationPath.PasswordReset) || user.MustChangePassword)
             {
                 throw await RejectedAsync(user.Id, auditLog, dbContext, metrics, cancellationToken);
             }
@@ -137,8 +137,8 @@ public static class ConfirmPasswordResetEndpoint
             await using (var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken))
             {
                 var updated = await dbContext.UserAccounts
-                    .Where(u => u.Id == userId && u.PasswordHash == readHash &&
-                                u.Status != UserStatus.SUSPENDED && !u.MustChangePassword)
+                    .Where(u => u.Id == userId && u.PasswordHash == readHash && !u.MustChangePassword)
+                    .Where(AccountStatusRule.CanBeReactivatedFilter(ReactivationPath.PasswordReset))
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(u => u.PasswordHash, newHash)
                         .SetProperty(u => u.FailedLoginAttempts, 0)

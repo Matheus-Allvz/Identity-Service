@@ -5,6 +5,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento.Interface;
 using Microsoft.EntityFrameworkCore;
+using IdentityService.Modules.M01Login;
 
 namespace IdentityService.Modules.M08Acessos;
 
@@ -32,20 +33,23 @@ public class AccessQueries : IAccessQueries
         _tenantIsolation = tenantIsolation;
     }
 
-    public async Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default)
+    public async Task<AccessResult> CheckUserAsync(Guid userId, long? tRef, CancellationToken cancellationToken = default, bool forRefresh = false)
     {
         var user = await _dbContext.UserAccounts
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
-        if (user == null || user.Status == UserStatus.SUSPENDED)
+        // C1 (TDD §4.6.1): SUSPENDED e DELETED não renovam, não trocam contexto e não são impersonados (RT-6).
+        if (user == null || !AccountStatusRule.CanUseSession(user.Status))
         {
             return AccessResult.Failure("ERR-AUTH-004");
         }
 
         if (tRef.HasValue)
         {
-            var revokedAt = await _denylist.GetUserRevokedAtAsync(userId, cancellationToken);
+            var revokedAt = forRefresh
+                ? await _denylist.GetUserFullRevokedAtAsync(userId, cancellationToken)
+                : await _denylist.GetUserRevokedAtAsync(userId, cancellationToken);
             if (revokedAt.HasValue)
             {
                 if (tRef.Value == 0 || tRef.Value <= revokedAt.Value)

@@ -189,9 +189,9 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         var activeRefreshCount = await _fixture.GetActiveRefreshTokensForUserAsync(targetUserId);
         Assert.Equal(0, activeRefreshCount);
 
-        var denylistVal = await _fixture.GetRedisStringAsync($"denylist:user:{targetUserId:D}");
-        Assert.Null(denylistVal);
-
+        // T-009 (ADR-20): a suspensão por grupo grava o denylist limitado a tenants (denylist:user-scope) via C4; o refresh dos outros tenants segue
+        var denylistVal = await _fixture.GetRedisStringAsync($"denylist:user-scope:{targetUserId:D}");
+        Assert.NotNull(denylistVal);
         var outboxCount = await _fixture.GetOutboxCountByTopicAsync("usuario_bloqueado", targetUserId.ToString("D"));
         Assert.Equal(0, outboxCount);
 

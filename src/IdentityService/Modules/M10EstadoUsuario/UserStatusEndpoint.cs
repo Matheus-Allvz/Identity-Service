@@ -12,6 +12,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using IdentityService.Modules.M01Login;
 
 namespace IdentityService.Modules.M10EstadoUsuario;
 
@@ -31,8 +32,7 @@ public static class UserStatusEndpoint
         IUserAccountStatusWriter userAccountStatusWriter,
         IMembershipWriter membershipWriter,
         IAccessQueries accessQueries,
-        ISessionStore sessionStore,
-        IDenylist denylist,
+        IAccessRevoker accessRevoker,
         IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
@@ -69,7 +69,9 @@ public static class UserStatusEndpoint
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Id == targetUserId, cancellationToken);
 
-            if (targetUser == null || targetUser.PlatformRole != PlatformRole.NONE)
+            // C1: conta DELETED é tratada como inexistente (RT-6).
+            if (targetUser == null || targetUser.PlatformRole != PlatformRole.NONE ||
+                !AccountStatusRule.AppearsInListing(targetUser.Status))
             {
                 // Non-existent target or platform role != NONE makes C9 false -> 403 ERR-CTX-007
                 throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
@@ -108,11 +110,9 @@ public static class UserStatusEndpoint
 
             if (targetStatus == UserStatus.SUSPENDED)
             {
-                // Revoke all refresh families of the user across all tenants (IF-01.4)
-                await sessionStore.RevokeByUserAsync(targetUserId, cancellationToken);
-
-                // Put user in Redis denylist:user (IF-04.2)
-                await denylist.BlockUserAsync(targetUserId, cancellationToken);
+                // C4: refresh de todos os tenants (IF-01.4) e denylist:user (IF-04.2), antes do commit
+                await accessRevoker.RevokeAsync(
+                    RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
 
                 // Enqueue EV-03 usuario_bloqueado (IF-07.4)
                 eventOutbox.EnqueueUserSuspended(targetUserId, trimmedReason, now);
@@ -161,10 +161,12 @@ public static class UserStatusEndpoint
 
             if (targetStatus == EntityStatus.SUSPENDED && affectedTenants.Count > 0)
             {
-                await sessionStore.RevokeByUserAndTenantsAsync(
+                // C4 (ADR-20): refresh dos tenants do grupo e denylist:user, antes do commit
+                await accessRevoker.RevokeAsync(
+                    RevocationOperation.UserInTenants,
                     targetUserId,
                     affectedTenants,
-                    cancellationToken);
+                    cancellationToken: cancellationToken);
             }
 
             // Audit log USER_STATUS_CHANGED (IF-03.1)
