@@ -113,7 +113,7 @@ Mais detalhes em [`Playground-Testes-AWS.md`](Playground-Testes-AWS.md). Para um
 
 ## 7. Gestão de usuários (publicada)
 
-Na `main` desde o PR #70 e implantada na VPS (a AWS foi desligada). Pendente, a pessoa confere: o teste de fumaça autenticado das rotas de membros na VPS. O evento `usuario_atualizado` fica desligado por padrão (`USUARIO_EVENT_ENABLED=false`). Papéis personalizados ficaram para depois (trabalho futuro).
+Na `main` desde o PR #70 e implantada na VPS (a AWS foi desligada). Conferida na VPS por teste de fumaça autenticado de leitura (C-157): `GET /roles` e `GET /members` respondem 200 para o admin de empresa e 403 para o fornecedor. O evento `usuario_atualizado` fica desligado por padrão (`USUARIO_EVENT_ENABLED=false`). Papéis personalizados ficaram para depois (trabalho futuro).
 
 - **Rotas:** membros do tenant (listar, detalhar, trocar papéis, editar, suspender por tenant, remover), conta (nome, troca de e-mail por código, destravar, excluir e restaurar), sessões (listar e revogar), auditoria do usuário, convite por e-mail com aceite anônimo e dados do titular. Lista, permissões e exemplos no `/swagger`; resumo na seção 6H de [`Especificacao-Melhorias-Pos-MVP.md`](Especificacao-Melhorias-Pos-MVP.md).
 - **Erros novos:** `409 ERR-CTX-009` (proteção: último administrador, dono ou `PLATFORM_ADMIN` ativo, auto-exclusão, restaurar conta anonimizada; mostre a regra, não "já existe") e `429 ERR-REQ-005` (3 pedidos de troca de e-mail por hora, sem `Retry-After`; mostre "tente mais tarde").

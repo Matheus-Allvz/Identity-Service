@@ -569,7 +569,7 @@ Cada decisão está no formato **contexto → decisão → por quê → alternat
 - **Entrega real do e-mail** de recuperação confirmada na AWS.
 - **Na VPS, a suíte roda a cada deploy**, antes de publicar.
 
-**Como conferir.** O número 1.222 vem da rodada completa do cartão C-153 (SDK 10.0.405), que também rodou os 135 testes do módulo de membros com `USUARIO_EVENT_ENABLED=false`. Na VPS, as duas suítes rodam a cada deploy e o deploy do PR #70 passou. **Pendente — a pessoa confere:** o teste de fumaça autenticado das rotas de membros na VPS (convidar, listar, mudar papel) e a presença da migração `AddUserManagement` no banco da VPS; o C-153 só confirmou que o serviço subiu saudável (banco e Redis `UP`) e que `/api/v1/roles` e `/api/v1/tenants/{id}/members` respondem `401` sem token. Para repetir os testes, siga o manual de implementação (§10).
+**Como conferir.** O número 1.222 vem da rodada completa do cartão C-153 (SDK 10.0.405), que também rodou os 135 testes do módulo de membros com `USUARIO_EVENT_ENABLED=false`. Na VPS, as duas suítes rodam a cada deploy e o deploy do PR #70 passou. O C-153 confirmou que o serviço subiu saudável (banco e Redis `UP`) e que `/api/v1/roles` e `/api/v1/tenants/{id}/members` respondem `401` sem token. Depois, o C-157 fez o teste de fumaça autenticado, só de leitura, na VPS (C-157): com o admin de empresa, login e troca de contexto responderam 200, `GET /api/v1/roles` 200 com os 4 papéis fixos e `GET /members` paginado 200 com `user_status` e `member_status`; com o fornecedor, as duas rotas responderam 403; sem 500 nem erro de coluna, o que mostra a migração `AddUserManagement` aplicada no banco da VPS. Não foram exercitadas na VPS as escritas (convidar, mudar papel); elas estão cobertas pelos testes. Para repetir os testes, siga o manual de implementação (§10).
 
 ---
 
@@ -638,7 +638,7 @@ Ver a tabela da §9.2 (R1, R4 e R8).
 | R4 | Na VPS, o primeiro valor de `X-Forwarded-For` pode ser forjado, o que afeta os limites por IP e o IP gravado na auditoria | Médio (os limites por conta e o global continuam valendo) | Corrigido na AWS pela infraestrutura; pendente na VPS |
 | R5 | O administrador da plataforma não tem tela no portal: o proxy de login do front descarta o campo `platform_role` | Médio para a operação | Com o grupo de front |
 | R6 | O login do administrador da plataforma na VPS é recusado, e a causa não foi apurada | Médio | Aberto |
-| R7 | Gestão de usuários: a publicação na VPS foi feita, mas a migração no banco e o teste de fumaça autenticado não foram conferidos; o evento `usuario_atualizado` fica desligado (`USUARIO_EVENT_ENABLED=false`) | Médio | A pessoa confere na VPS; a ligação do evento depende de um tópico que só faz sentido num ambiente com Kafka da infraestrutura (§9.3) |
+| R7 | Gestão de usuários: publicada e conferida na VPS (migração aplicada e leitura autenticada de papéis e membros, C-157); o evento `usuario_atualizado` fica desligado (`USUARIO_EVENT_ENABLED=false`) | Baixo | Escritas não exercitadas na VPS; a ligação do evento depende de um tópico que só faz sentido num ambiente com Kafka da infraestrutura (§9.3) |
 | R8 | CORS: nem o serviço nem o gateway da AWS devolvem os cabeçalhos, e o certificado da AWS é autoassinado | Baixo a médio, só para testes no navegador | Com a infraestrutura |
 
 ### 9.3 Gestão de usuários (entregue)
@@ -655,7 +655,7 @@ O OpenAPI passa de 24 para 41 caminhos e a suíte, de 815 para 1.222 testes. Na 
 
 ### 9.4 Próximos passos, em ordem de impacto
 
-1. Conferir na VPS a migração `AddUserManagement` e fazer o teste de fumaça autenticado das rotas de membros; o front lê o contrato no PR #70 e no OpenAPI.
+1. O front lê o contrato no PR #70 e no OpenAPI.
 2. Versionar todo o planejamento e manter o registo de estado atualizado a cada entrega (R3).
 3. Trocar as credenciais de demonstração (R1) e corrigir o `X-Forwarded-For` na VPS (R4).
 4. Fazer o deploy da AWS rodar os testes e estabilizar o disparo por push (R2).
