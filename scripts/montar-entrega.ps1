@@ -40,6 +40,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Invoke-Git {
     $out = & git @args
@@ -65,11 +66,11 @@ New-Item -ItemType Directory -Force $raiz | Out-Null
 
 function Export-Arquivo([string]$destino, [string[]]$caminhos) {
     New-Item -ItemType Directory -Force $destino | Out-Null
-    $tar = Join-Path $tmp 'parte.tar'
-    Invoke-Git -C $repo archive --format=tar -o $tar $Ref -- @caminhos | Out-Null
-    & tar -xf $tar -C $destino
-    if ($LASTEXITCODE -ne 0) { throw "tar falhou ao extrair em $destino" }
-    Remove-Item $tar
+    # zip em vez de tar: o tar disponível muda conforme o shell (GNU tar não aceita C:\).
+    $parte = Join-Path $tmp 'parte.zip'
+    Invoke-Git -C $repo archive --format=zip -o $parte $Ref -- @caminhos | Out-Null
+    [IO.Compression.ZipFile]::ExtractToDirectory($parte, $destino)
+    Remove-Item $parte
 }
 
 Write-Host "Referência: $Ref ($commit)"
@@ -188,7 +189,6 @@ if ($achados | Where-Object { $_ -like 'BLOQUEANTE*' }) { throw 'Varredura de se
 New-Item -ItemType Directory -Force $Saida | Out-Null
 $zip = Join-Path (Resolve-Path $Saida) "$nome.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($raiz, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item -Recurse -Force $tmp
 
