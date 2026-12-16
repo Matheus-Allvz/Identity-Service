@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Grupo** | Autenticação — Identity-Service (no ecossistema B2B, "Equipe 1 (Identity)") · Turma/grupo: **[NÚMERO DO GRUPO OU TURMA]** |
-| **Integrantes** | Matheus Alves da Costa · **[INTEGRANTE 2]** · **[INTEGRANTE 3]** *(acrescentar ou remover linhas conforme o grupo)* |
+| **Integrantes** | Matheus Alves da Costa · Marcos Vinicius Oliveira Brandão · Vinícius Rodrigues Gonçalves Ferreira · Ludmila Lima Do Espírito Santo |
 | **Data** | 16/12/2026 |
 | **Versão descrita** | Versão estável: ramo `main` publicado, commit `26f2fe5`; contrato OpenAPI `1.1.0`. A gestão de usuários está descrita como **próxima versão** (§9.3): pronta, mas ainda não publicada. |
 | **Material complementar** | Manual de implementação passo a passo: [`Manual-Implementacao-Autenticacao.md`](Manual-Implementacao-Autenticacao.md) · Índice de toda a documentação: [`README.md`](README.md) |
