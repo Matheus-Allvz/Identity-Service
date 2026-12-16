@@ -14,7 +14,7 @@ Este guia não traz senha, segredo, IP nem e-mail real. Onde há exemplo, os val
 | Ambiente | Base | Estado |
 |---|---|---|
 | VPS (produção) | `https://identity.matheus-alves.dev` | No ar, com HTTPS válido. "Esqueci minha senha" funcionando. |
-| AWS (integração) | DNS do balanceador, com certificado autoassinado (o endereço atual está em `pages/js/config.js`, constante `AWS_BASE_URL`) | No ar. "Esqueci minha senha" ainda **depende da infra** (kit-infra#15). Endereço HTTPS oficial e CORS também pendentes da infra. |
+| AWS (integração) | DNS do balanceador, com certificado autoassinado (o endereço atual está em `pages/js/config.js`, constante `AWS_BASE_URL`) | No ar. "Esqueci minha senha" funcionando: a entrega do código por e-mail foi confirmada em teste de ponta a ponta da equipe. Endereço HTTPS oficial e CORS pendentes da infra. |
 
 **CORS.** O serviço não implementa CORS e o gateway da AWS ainda não devolve os cabeçalhos; a pendência está com a infra. Por isso, um navegador chamando a AWS diretamente pode ser bloqueado (e o certificado autoassinado também gera aviso). A página de testes contorna assim: no domínio dela, o Caddy da VPS repassa `/aws-api/*` para a AWS, então o navegador fala com a mesma origem. Para o front, enquanto o CORS não existir: chame pelo seu próprio backend/proxy, ou combine com a infra a liberação da origem do front.
 
