@@ -536,7 +536,7 @@ As redes `identity-net` e `observability-net` podem ficar (outros projetos podem
 
 ## Apêndice: registro da execução de teste (16/12/2026)
 
-Execução feita numa cópia limpa da `main` (commit `26f2fe5`, exportada com `git archive`, sem `.env`), seguindo este manual do início ao fim.
+Execução feita numa cópia limpa da `main` (commit `26f2fe5`, exportada com `git archive`, sem `.env`), seguindo este manual do início ao fim. Essa validação é anterior à gestão de usuários; os passos do manual não mudaram com ela.
 
 | Passo | Resultado |
 |---|---|

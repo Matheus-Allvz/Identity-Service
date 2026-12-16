@@ -58,7 +58,6 @@ O portal atende empresas do agronegócio e do atacado que compram, vendem e tran
 - Criação de grupos econômicos e empresas, vínculo de membros, cadastro de usuários com senha temporária e troca obrigatória no primeiro acesso.
 - Suspensão e reativação de usuários e de empresas; *impersonation* (suporte agindo em nome de um cliente, vinculado a um chamado e auditado).
 - Gestão de usuários: listar, detalhar, editar, suspender, remover e restaurar membros e contas; trocar papéis; convite por e-mail com código; troca de e-mail por código; consulta e encerramento de sessões; histórico de ações do usuário; exportação dos dados do titular e anonimização a pedido; proteção contra deixar a empresa sem administrador (`409 ERR-CTX-009`). Detalhes em §9.3.
-- Gestão de usuários: listar, detalhar, editar, suspender, remover e restaurar membros e contas; trocar papéis; convite por e-mail com código; troca de e-mail por código; consulta e encerramento de sessões; histórico de ações do usuário; exportação dos dados do titular e anonimização a pedido; proteção contra deixar a empresa sem administrador (`409 ERR-CTX-009`). Detalhes em §9.3.
 - Contas de serviço para integração máquina a máquina (OAuth 2.0 *Client Credentials*).
 - "Esqueci minha senha" com código enviado por e-mail.
 - Eventos de domínio no Kafka, com o contexto de quem agiu assinado criptograficamente.
@@ -651,7 +650,7 @@ Publicada na `main` pelo PR #70 (merge `f77b0a7`, em 16/12/2026) e implantada na
 - histórico de ações (auditoria);
 - proteção contra deixar uma empresa sem administrador.
 
-O OpenAPI passa de 24 para 41 caminhos e a suíte, de 815 para 1.222 testes. Na VPS o serviço aplica a migração sozinho. Os dois pedidos externos que existiam, o DDL na AWS (BDSD#40) e o tópico `usuario_atualizado` (kit-infra#20), deixaram de bloquear qualquer coisa: com a AWS desligada, viram apenas observações sobre um ambiente que não existe mais. O evento `usuario_atualizado` só é gravado com `USUARIO_EVENT_ENABLED=true`, desligado por padrão. A fase de papéis personalizados por empresa (T-043 a T-048) foi adiada por decisão do grupo e é trabalho futuro.
+O OpenAPI passa de 24 para 41 caminhos e a suíte, de 815 para 1.222 testes. Na VPS o serviço aplica a migração ao subir (AUTO_MIGRATE); o teste de fumaça autenticado do C-157 confirmou a `AddUserManagement` no banco (§7). Os dois pedidos externos que existiam, o DDL na AWS (BDSD#40) e o tópico `usuario_atualizado` (kit-infra#20), deixaram de bloquear qualquer coisa: com a AWS desligada, viram apenas observações sobre um ambiente que não existe mais. O evento `usuario_atualizado` só é gravado com `USUARIO_EVENT_ENABLED=true`, desligado por padrão. A fase de papéis personalizados por empresa (T-043 a T-048) foi adiada por decisão do grupo e é trabalho futuro.
 
 ### 9.4 Próximos passos, em ordem de impacto
 
