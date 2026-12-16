@@ -2,9 +2,9 @@
 
 Este manual mostra como reproduzir o serviço de autenticação do Portal B2B **na sua própria máquina**, só com o conteúdo deste repositório (ou do pacote zip). Ele não depende da VPS, da AWS nem de nenhum segredo da equipe: a chave de assinatura, as senhas e os hashes você gera na hora.
 
-Ao final você terá: PostgreSQL, Redis e Kafka em contêineres; o Identity-Service rodando com as migrações aplicadas; um administrador da plataforma criado na subida; uma empresa e um usuário criados pela API; e o roteiro de login, troca de contexto, refresh, logout, troca de senha e "esqueci minha senha" conferido com `curl`.
+Ao final você terá: PostgreSQL, Redis e Kafka em contêineres; o Identity-Service rodando com as migrações aplicadas; um administrador da plataforma criado na subida; uma empresa e um usuário criados pela API; o roteiro de login, troca de contexto, refresh, logout, troca de senha e "esqueci minha senha" conferido com `curl`; e a gestão de usuários (convite, listagem paginada, papéis, suspensão, remoção e a proteção contra empresa sem admin) exercitada da mesma forma.
 
-> **Como este manual foi testado.** Cada comando abaixo foi executado em 16/12/2026, numa cópia limpa exportada da `main` (`git archive`, sem `.env`), em Windows 11 com Git Bash, Docker 29.7.2 e Docker Compose v5.5.1. Os tempos citados são dessa execução. Os itens que não puderam ser executados estão marcados como **pendente**, com o motivo.
+> **Como este manual foi testado.** Cada comando abaixo foi executado em 16/12/2026, numa cópia limpa exportada da `main` com a gestão de usuários (commit `f77b0a7`) (`git archive`, sem `.env`), em Windows 11 com Git Bash, Docker 29.7.2 e Docker Compose v5.5.1. Os tempos citados são dessa execução. Os itens que não puderam ser executados estão marcados como **pendente**, com o motivo.
 
 ## Sumário
 
@@ -72,6 +72,16 @@ O `.env` nunca vai para o Git (está no `.gitignore`). As variáveis obrigatóri
 | `JWT_RSA_PRIVATE_KEY_PEM` | Chave privada RSA (2048 bits ou mais) que assina os tokens. Gerada no passo 2.3. |
 
 Todas as outras têm padrão. A lista completa, com padrão e efeito de cada uma, está no `README.md`, seção **"Configuração opcional do serviço"**, e as do "esqueci minha senha" em `Docs/Esqueci-Senha-Operacao.md` §2.
+
+A gestão de usuários (passo 4.11) acrescenta três variáveis, já repassadas pelo `docker-compose.yml` com padrão seguro. Você não precisa mexer nelas:
+
+| Variável | Padrão | Efeito |
+|---|---|---|
+| `INVITE_CODE_TTL_HOURS` | `72` (de 1 a 168) | Validade do código de convite enviado por e-mail. |
+| `EMAIL_CHANGE_CODE_TTL_MINUTES` | `30` (de 5 a 120) | Validade do código de troca de e-mail. |
+| `USUARIO_EVENT_ENABLED` | `false` | Liga o evento `usuario_atualizado` na outbox. **Deixe desligado:** ele só deve ser ligado quando o tópico `usuario_atualizado` existir no Kafka do ambiente (sem o tópico criado antes, o broker pode criá-lo sem compactação). Desligado, nada é gravado na outbox, e as rotas funcionam igual. |
+
+O convite e a troca de e-mail usam o mesmo envio do "esqueci minha senha" (`PASSWORD_RESET_ENABLED`, `RESEND_API_KEY` e `PASSWORD_RESET_EMAIL_FROM`).
 
 > **Atenção:** o `docker-compose.yml` não repassa o `.env` inteiro ao contêiner, só as variáveis listadas no bloco `x-app-environment`. Uma variável que não está nessa lista (por exemplo `METRICS_ENABLED`) precisa do arquivo de sobreposição do passo 2.5.
 
@@ -172,16 +182,16 @@ docker compose ps
 
 Esperado (cerca de 15 s): `identity-service-blue ... (healthy)   127.0.0.1:8081->8080/tcp`.
 
-**Migrações automáticas.** Com `AUTO_MIGRATE=true` (padrão), o serviço cria o esquema na subida, tomando um *advisory lock* no PostgreSQL para que dois slots subindo juntos não migrem ao mesmo tempo. Os quatro papéis fixos (`BUYER_OPERATOR`, `SUPPLIER_SALES`, `CARRIER_DISPATCHER` e `GROUP_MANAGER`) já vêm na migração. Confira no log:
+**Migrações automáticas.** Com `AUTO_MIGRATE=true` (padrão), o serviço cria o esquema na subida, tomando um *advisory lock* no PostgreSQL para que dois slots subindo juntos não migrem ao mesmo tempo. Os quatro papéis fixos (`BUYER_OPERATOR`, `SUPPLIER_SALES`, `CARRIER_DISPATCHER` e `GROUP_MANAGER`) já vêm na migração. A quinta migração, `AddUserManagement`, é a da gestão de usuários: amplia os tipos de auditoria para 36, acrescenta as permissões novas do `GROUP_MANAGER` o estado `DELETED` da conta e a função de anonimização da auditoria. Onde o banco é dos DBAs (AWS), o mesmo DDL está em `Docs/DDL-AWS-GestaoUsuarios-Pedido1.sql`, com a volta em `...-Pedido1-Volta.sql`. Confira no log:
 
 ```bash
-docker logs identity-service-blue 2>&1 | grep -E 'Migra|Primeiro admin|listening'
+docker logs identity-service-blue 2>&1 | grep -E 'Aplicando|Migra|Primeiro admin|listening'
 ```
 
 Esperado:
 
 ```
-... "Aplicando 4 migração(ões) pendente(s): 20261103011650_InitialCreate, 20261117001520_AddServiceAccount, 20261204004614_AddUserProvisioning, 20261208101733_AddEmpresaAtualizadaTopic. Já aplicadas: 0."
+... "Aplicando 5 migração(ões) pendente(s): 20261103011650_InitialCreate, 20261117001520_AddServiceAccount, 20261204004614_AddUserProvisioning, 20261208101733_AddEmpresaAtualizadaTopic, 20261212212541_AddUserManagement. Já aplicadas: 0."
 ... "Migrações aplicadas: ..."
 ... "Primeiro admin da plataforma: criado (user_id <uuid>)."
 ... "Now listening on: http://[::]:8080"
@@ -305,7 +315,7 @@ CTX_TOKEN=$(echo "$RESP" | campo access_token)
 curl -s $BASE/api/v1/auth/me -H "Authorization: Bearer $CTX_TOKEN"; echo
 ```
 
-Esperado: o login devolve um token **pré-contexto** (`view_mode` `NONE`) e, em `available_contexts`, a empresa criada com `"available_scopes":["BUYER"]`. O `switch-context` devolve um token novo e o `/auth/me` mostra `"view_mode":"SINGLE"`, `"active_scope":"BUYER"`, o `tenant_id` e as permissões do papel (`demanda:criar`, `demanda:listar`, `leilao:participar`, `pedido:visualizar`).
+Esperado: o login devolve um token **pré-contexto** (`view_mode` `NONE`) e, em `available_contexts`, a empresa criada com `"available_scopes":["BUYER"]`. O `switch-context` devolve um token novo e o `/auth/me` mostra `"view_mode":"SINGLE"`, `"active_scope":"BUYER"`, o `tenant_id` e as permissões do papel (`demanda:criar`, `demanda:listar`, `leilao:participar`, `pedido:visualizar`, `produtos:criar`).
 
 Atalhos: `"auto_context":true` no login entra direto quando a pessoa tem um único vínculo, e `target_tenant_id` com `target_scope` entra direto num contexto escolhido. `view_mode` `MACRO_GROUP` dá a visão consolidada do grupo a quem tem `can_view_group`.
 
@@ -385,6 +395,129 @@ Esperado: `-> 202`, `OK` e `0` (do Redis), `-> 204` e `login com a senha nova 20
 
 Se você tiver uma conta própria no Resend com um domínio verificado, basta preencher `RESEND_API_KEY` e `PASSWORD_RESET_EMAIL_FROM` no `.env` e recriar o contêiner: o e-mail chega de verdade, com os textos de `Docs/Textos-Email-Esqueci-Senha.md`.
 
+### 4.11 Gestão de usuários: convidar, listar, mudar papéis, suspender, remover
+
+As rotas de membros ficam em `/api/v1/tenants/{tenant_id}/members`. O `PLATFORM_ADMIN` pode usá-las em qualquer empresa. O admin da empresa (papel `GROUP_MANAGER`, escopo `TENANT_ADMIN`) pode usá-las na própria empresa, conforme as permissões do papel (`membro:listar`, `membro:editar`, `membro:remover`, `usuario:suspender`). O roteiro usa o admin da plataforma. Escritas feitas em nome de outra pessoa (token de *impersonation*, com `act`) respondem `403`. O contrato completo de cada rota está no `/swagger`, e o resumo, em `Docs/Especificacao-Melhorias-Pos-MVP.md` §6H.
+
+**a) Token novo do admin e catálogo de papéis.** O token do passo 4.3 vale 15 minutos e pode já ter expirado:
+
+```bash
+ADMIN_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d "{\"email\":\"admin@exemplo.test\",\"password\":\"$ADMIN_PASSWORD\"}" | campo access_token)
+AUTH="Authorization: Bearer $ADMIN_TOKEN"
+MEMBROS=$BASE/api/v1/tenants/$TENANT_ID/members
+curl -s $BASE/api/v1/roles -H "$AUTH" | grep -o '"name":"[^"]*"'
+```
+
+Esperado: os quatro papéis fixos. Papéis personalizados por empresa ficaram para uma versão futura.
+
+**b) Um admin para a empresa.** A empresa do passo 4.4 só tem o comprador. Crie um gestor com o papel `GROUP_MANAGER` (o mesmo cadastro do passo 4.4, com outro papel):
+
+```bash
+GESTOR_ROLE=01900000-0000-7000-8000-000000000004   # GROUP_MANAGER
+RESP=$(curl -s -X POST $BASE/api/v1/tenants/$TENANT_ID/users -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"gestor@exemplo.test\",\"name\":\"Gestor Exemplo\",\"credential_mode\":\"TEMPORARY_PASSWORD\",\"role_ids\":[\"$GESTOR_ROLE\"],\"is_owner\":false,\"can_view_group\":false}")
+GESTOR_MEMBER=$(echo "$RESP" | campo member_id)
+echo "$RESP" | sed 's/"temporary_password":"[^"]*"/"temporary_password":"..."/'
+```
+
+Esperado: `201` com `"roles":["GROUP_MANAGER"]` e o `member_id` do vínculo.
+
+**c) Convidar um membro.** Com `"credential_mode":"INVITE"`, a conta nasce sem senha utilizável e o convidado recebe por e-mail um código para definir a senha. Sem envio de e-mail configurado, o convite é recusado com `503 ERR-SYS-002` e nada é gravado. Para testar sem o Resend, preencha uma chave **fictícia** e aponte `api.resend.com` para a própria máquina do contêiner, assim nenhuma chamada sai para a internet (o envio falha só no log, e o código é simulado no Redis, como no passo 4.10):
+
+```bash
+# 1) Envio "ligado" com chave fictícia e sem saída para o Resend; RECRIAR o contêiner
+sed -i 's/^RESEND_API_KEY=.*/RESEND_API_KEY=re_local_ficticia/; s/^PASSWORD_RESET_EMAIL_FROM=.*/PASSWORD_RESET_EMAIL_FROM=nao-responda@exemplo.test/' .env
+grep -q '^PASSWORD_RESET_ENABLED=true' .env || sed -i 's/^PASSWORD_RESET_ENABLED=.*/PASSWORD_RESET_ENABLED=true/' .env
+cat >> docker-compose.override.yml <<'EOF'
+    extra_hosts:
+      - "api.resend.com:127.0.0.1"
+EOF
+docker compose up -d --wait --force-recreate identity-service-blue
+
+# 2) O convite
+RESP=$(curl -s -X POST $BASE/api/v1/tenants/$TENANT_ID/users -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"convidado@exemplo.test\",\"name\":\"Convidado Exemplo\",\"credential_mode\":\"INVITE\",\"role_ids\":[\"$BUYER_ROLE\"],\"is_owner\":false,\"can_view_group\":false}")
+echo "$RESP"
+CONVIDADO_ID=$(echo "$RESP" | campo user_id)
+CONVIDADO_MEMBER=$(echo "$RESP" | campo member_id)
+
+# 3) Simular o e-mail: gravar um código conhecido no Redis (chave invite:code:<user_id>, mesmo formato do 4.10)
+CODIGO=WXYZ6789
+FP=$(docker exec identity-postgres psql -U identity -d identity -Atc \
+  "select left(encode(sha256(convert_to(password_hash, 'UTF8')), 'hex'), 16) from user_account where id = '$CONVIDADO_ID'")
+HASH=$(printf '%s\n' "$CODIGO" | docker run --rm -i identity-service:latest hash-password)
+docker exec identity-redis redis-cli SET "invite:code:$CONVIDADO_ID" "$HASH|$FP" PX 3600000
+docker exec identity-redis redis-cli DEL "invite:attempts:$CONVIDADO_ID"
+
+# 4) Aceitar o convite, como a pessoa faria na tela de primeiro acesso, e entrar
+SENHA_CONVIDADO="Convite-$(openssl rand -hex 6)-Ok3!"
+curl -s -w ' -> %{http_code}\n' -X POST $BASE/api/v1/auth/invite/accept -H 'Content-Type: application/json' \
+  -d "{\"email\":\"convidado@exemplo.test\",\"code\":\"wxyz-6789\",\"new_password\":\"$SENHA_CONVIDADO\"}"
+curl -s -o /dev/null -w 'login do convidado %{http_code}\n' -X POST $BASE/api/v1/auth/login \
+  -H 'Content-Type: application/json' -d "{\"email\":\"convidado@exemplo.test\",\"password\":\"$SENHA_CONVIDADO\"}"
+```
+
+Esperado: o convite responde `201` com `"credential_mode":"INVITE"`, `invite_expires_at` (72 h depois, `INVITE_CODE_TTL_HOURS`) e **sem** senha temporária; `OK` do Redis (e `1` ou `0` no `DEL`: o contador de tentativas pode já existir); o aceite responde `-> 204` e o login do convidado, `200`. Qualquer recusa do aceite (código errado, vencido ou já usado) responde o mesmo `401`, para não revelar o motivo. Para reenviar o convite com código e prazo novos: `POST /api/v1/tenants/{tenant_id}/users/{user_id}/invite`. Os textos do e-mail estão em `Docs/Textos-Email-Gestao-Usuarios.md`.
+
+Se depois você quiser usar uma conta real do Resend, apague as duas linhas de `extra_hosts` do `docker-compose.override.yml`.
+
+**d) Listar com paginação.** A resposta traz `items`, `page`, `page_size` (padrão 20, máximo 100), `total_items` e `total_pages`. Também aceita `status=ACTIVE|SUSPENDED` e `q=` (busca por nome ou e-mail):
+
+```bash
+curl -s "$MEMBROS?page=1&page_size=2" -H "$AUTH" | grep -o '"email":"[^"]*"\|"page":[0-9]*\|"total_[a-z]*":[0-9]*'
+curl -s "$MEMBROS?page=2&page_size=2" -H "$AUTH" | grep -o '"email":"[^"]*"\|"page":[0-9]*\|"total_[a-z]*":[0-9]*'
+curl -s "$MEMBROS?q=convidado" -H "$AUTH"; echo
+```
+
+Esperado: três membros no total (`"total_items":3`, `"total_pages":2`), dois na primeira página e um na segunda; a busca devolve só o convidado, com `member_status`, `user_status` e os papéis (`role_id`, `name`, `scope`). Uma página depois do fim responde `200` com `items` vazio.
+
+**e) Mudar papéis.** `PUT .../roles` **substitui** a lista inteira. O papel só entra se o escopo dele estiver ativo na empresa (senão, `422 ERR-CTX-006`):
+
+```bash
+curl -s -X PUT $MEMBROS/$CONVIDADO_MEMBER/roles -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"role_ids\":[\"$BUYER_ROLE\",\"$GESTOR_ROLE\"]}" | grep -o '"roles":\[[^]]*\]'
+```
+
+Esperado: `200` com os dois papéis. Mudar os papéis **encerra as sessões** do membro: o próximo refresh dele dá `401 ERR-AUTH-005` e ele precisa entrar de novo para receber as permissões novas.
+
+**f) Suspender e reativar o vínculo.** A suspensão vale só para esta empresa; a conta continua ativa nas outras:
+
+```bash
+curl -s -X PATCH $MEMBROS/$CONVIDADO_MEMBER/status -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"status":"SUSPENDED","reason":"Teste do manual"}' | grep -o '"member_status":"[^"]*"'
+curl -s -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d "{\"email\":\"convidado@exemplo.test\",\"password\":\"$SENHA_CONVIDADO\"}" | grep -o '"available_contexts":\[[^]]*\]'
+curl -s -X PATCH $MEMBROS/$CONVIDADO_MEMBER/status -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"status":"ACTIVE"}' | grep -o '"member_status":"[^"]*"'
+```
+
+Esperado: `"member_status":"SUSPENDED"`; com o vínculo suspenso, o login do convidado não oferece mais esta empresa (`"available_contexts":[]`); depois, `"member_status":"ACTIVE"`. Pedir o mesmo estado de novo responde `200` sem efeito. A suspensão também encerra as sessões do membro.
+
+**g) Proteção: a empresa nunca fica sem admin (`409`).** Tire o papel de admin do convidado; o gestor passa a ser o único admin. Remover, suspender ou tirar o papel de admin dele é recusado:
+
+```bash
+curl -s -o /dev/null -w 'convidado volta a só comprador %{http_code}\n' -X PUT $MEMBROS/$CONVIDADO_MEMBER/roles \
+  -H "$AUTH" -H 'Content-Type: application/json' -d "{\"role_ids\":[\"$BUYER_ROLE\"]}"
+curl -s -w ' -> %{http_code}\n' -X DELETE $MEMBROS/$GESTOR_MEMBER -H "$AUTH"
+curl -s -w ' -> %{http_code}\n' -X PATCH $MEMBROS/$GESTOR_MEMBER/status -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"status":"SUSPENDED"}'
+curl -s -w ' -> %{http_code}\n' -X PUT $MEMBROS/$GESTOR_MEMBER/roles -H "$AUTH" \
+  -H 'Content-Type: application/json' -d "{\"role_ids\":[\"$BUYER_ROLE\"]}"
+```
+
+Esperado: `convidado volta a só comprador 200` e as três tentativas com `409` e `"code":"ERR-CTX-009"` ("Operação recusada por regra de proteção da conta ou do tenant"). A mesma regra protege o último dono (`is_owner`), o último `PLATFORM_ADMIN` ativo e a exclusão da própria conta. A tela deve mostrar a regra ao usuário, e não "já existe".
+
+**h) Remover o membro.**
+
+```bash
+curl -s -o /dev/null -w 'remover %{http_code}\n' -X DELETE $MEMBROS/$CONVIDADO_MEMBER -H "$AUTH"
+curl -s -w ' -> %{http_code}\n' $MEMBROS/$CONVIDADO_MEMBER -H "$AUTH"
+curl -s "$MEMBROS" -H "$AUTH" | grep -o '"total_items":[0-9]*'
+```
+
+Esperado: `remover 204`, a consulta do vínculo removido com `404 ERR-CTX-008`, e `"total_items":2`. A remoção tira só o vínculo com a empresa (a conta continua existindo) e encerra as sessões do membro nela. Cada passo desta seção grava uma linha de auditoria (`INVITE_SENT`, `INVITE_ACCEPTED`, `MEMBER_ROLES_CHANGED`, `MEMBER_STATUS_CHANGED`, `MEMBER_REMOVED`), que o admin consulta em `GET /api/v1/users/{user_id}/audit-events`.
+
 ---
 
 ## 5. Validação do token por outro serviço, métricas e logs
@@ -431,7 +564,7 @@ Com `METRICS_ENABLED=true` (ligado no passo 2.5), `GET /metrics` expõe as métr
 curl -s $BASE/metrics | grep -E '^(http_requests_total|identity_)' | cut -d'{' -f1 | sort | uniq -c
 ```
 
-Esperado: linhas de `http_requests_total` e das métricas do domínio, como `identity_tokens_issued_total`, `identity_problems_total` e `identity_password_reset_*`. O catálogo completo e as consultas de exemplo estão em `Docs/Observabilidade.md`. Os traces vão para um OpenTelemetry Collector quando `OTEL_EXPORTER_OTLP_ENDPOINT` aponta para um; localmente não há Collector, e isso não afeta o serviço.
+Esperado: linhas de `http_requests_total` e das métricas do domínio, como `identity_tokens_issued_total`, `identity_problems_total`, `identity_password_reset_*` e, depois do passo 4.11, as da gestão de usuários: `identity_member_change_total`, `identity_protection_refused_total`, `identity_user_lifecycle_total` e `identity_mail_enqueued_total`. O catálogo completo e as consultas de exemplo estão em `Docs/Observabilidade.md`. Os traces vão para um OpenTelemetry Collector quando `OTEL_EXPORTER_OTLP_ENDPOINT` aponta para um; localmente não há Collector, e isso não afeta o serviço.
 
 ### 5.3 Logs
 
@@ -456,8 +589,8 @@ dotnet test tests/IdentityService.Acceptance      # aceite: critérios das fases
 
 | Suíte | O que cobre | Resultado no teste deste manual |
 |---|---|---|
-| `tests/IdentityService.Tests` | Um arquivo por módulo (M-00 a M-16): login, refresh, contexto, empresas, membros, impersonation, chaves, logout, estados, esquema, eventos, isolamento por RLS. | 604 aprovados, 0 falhas, 0 ignorados (14 min, com outros contêineres rodando em paralelo). |
-| `tests/IdentityService.Acceptance` | Os critérios de aceite das quatro fases do plano (`Etapa2/spec-v2/60-plano-de-fases.md`), de ponta a ponta. | 211 aprovados, 0 falhas, 0 ignorados (1min45). |
+| `tests/IdentityService.Tests` | Um arquivo por módulo (M-00 a M-16): login, refresh, contexto, empresas, membros, impersonation, chaves, logout, estados, esquema, eventos, isolamento por RLS. | 1.011 aprovados, 0 falhas, 0 ignorados (13 min 51 s). Inclui os testes da gestão de usuários (convite, listagem, papéis, status, remoção e proteção). |
+| `tests/IdentityService.Acceptance` | Os critérios de aceite das quatro fases do plano (`Etapa2/spec-v2/60-plano-de-fases.md`), de ponta a ponta. | 211 aprovados, 0 falhas, 0 ignorados (3 min 53 s). |
 
 É o mesmo que o pipeline do GitHub roda antes de cada deploy (`.github/workflows/deploy-vps.yml`: `dotnet build --warnaserror` e as duas suítes). Na primeira execução o Testcontainers baixa as imagens e cria um contêiner auxiliar (`testcontainers/ryuk`) que remove os contêineres de teste ao final.
 
@@ -465,7 +598,7 @@ dotnet test tests/IdentityService.Acceptance      # aceite: critérios das fases
 
 ## 7. Deploy de referência (VPS e AWS)
 
-> **Só descrição.** Os dois deploys abaixo dependem de infraestrutura e de segredos que só a equipe tem (servidor, chaves SSH, conta AWS, DNS, certificados). Eles não são reproduzíveis fora do ambiente do projeto e não fazem parte da verificação deste manual. O que é reproduzível, a subida blue/green na mesma máquina, está descrito no fim desta seção.
+> **Só descrição.** A AWS foi desligada (7.2), e o deploy de referência dela é só descrito. Os dois deploys abaixo dependem de infraestrutura e de segredos que só a equipe tem (servidor, chaves SSH, conta AWS, DNS, certificados). Eles não são reproduzíveis fora do ambiente do projeto e não fazem parte da verificação deste manual. O que é reproduzível, a subida blue/green na mesma máquina, está descrito no fim desta seção.
 
 ### 7.1 VPS: blue/green sem parada
 
@@ -476,9 +609,11 @@ dotnet test tests/IdentityService.Acceptance      # aceite: critérios das fases
 
 ### 7.2 AWS (ambiente "integracao")
 
+> **A AWS foi desligada.** O ambiente "integracao" foi derrubado e não existe mais. O deploy da AWS aparece aqui só como **descrição de referência**, para quem quiser reproduzir o desenho em outra conta. O workflow `deploy.yml` continua no repositório e roda a cada push na `main`, mas falha por não ter onde publicar. O único ambiente publicado é a VPS (7.1), que já roda a gestão de usuários.
+
 - **Gatilho:** push na `main` ou execução manual de `.github/workflows/deploy.yml`.
 - **Fluxo:** constrói a imagem, envia ao Amazon ECR com tag imutável e dispara o deploy nas instâncias `app1` e `app2` pelo AWS SSM, como serviço `usuarios-service`.
-- **Diferenças da VPS:** o banco é gerenciado pelos DBAs, então `AUTO_MIGRATE=false` e o DDL é aplicado por eles (scripts `Docs/DDL-AWS-*.sql`); a porta é `PORT=8101`; o schema é `usuarios` (`DB_SCHEMA`); o Kafka usa SASL/SSL (`KAFKA_SECURITY_PROTOCOL` e afins); o primeiro admin e as contas de serviço entram por um bloco temporário do `.env.usuarios`, pelo workflow manual `identity-bootstrap-env.yml` (README, seção "Escrever e remover as variáveis na AWS").
+- **Diferenças da VPS:** o banco é gerenciado pelos DBAs, então `AUTO_MIGRATE=false` e o DDL é aplicado por eles (scripts `Docs/DDL-AWS-*.sql`; o da gestão de usuários, `DDL-AWS-GestaoUsuarios-Pedido1.sql`, foi pedido aos DBAs, e o pedido ficou em aberto quando o ambiente foi desligado); a porta é `PORT=8101`; o schema é `usuarios` (`DB_SCHEMA`); o Kafka usa SASL/SSL (`KAFKA_SECURITY_PROTOCOL` e afins); o primeiro admin e as contas de serviço entram por um bloco temporário do `.env.usuarios`, pelo workflow manual `identity-bootstrap-env.yml` (README, seção "Escrever e remover as variáveis na AWS").
 
 ### 7.3 O que dá para simular localmente
 
@@ -514,6 +649,9 @@ O `docker-compose.override.yml` do passo 2.5 só se aplica ao blue. O green sobe
 | `422 ERR-VAL-003` na troca de senha | A senha não cumpre a política (12 a 128 caracteres, com maiúscula, minúscula, dígito e especial) ou é igual à atual. | Escolha outra senha. |
 | `403 ERR-AUTH-004` logo depois do teste de reuso (4.9) | A revogação vale para tokens emitidos até aquele segundo. | Espere um ou dois segundos e faça login de novo. |
 | `"esqueci minha senha"` responde `202`, mas nada chega | Esperado sem `RESEND_API_KEY`: nenhum código é gerado. | Simule como no passo 4.10. |
+| O convite (`credential_mode: INVITE`) responde `503 ERR-SYS-002` | O envio de e-mail está desligado: falta `PASSWORD_RESET_ENABLED=true`, `RESEND_API_KEY` ou `PASSWORD_RESET_EMAIL_FROM`. Nada é gravado. | Faça o item 1 do passo 4.11 c) e recrie o contêiner. |
+| `409 ERR-CTX-009` ao remover, suspender ou trocar papéis de um membro | A mudança deixaria a empresa sem admin ativo (ou sem dono, se o membro é o último `is_owner`). | Dê o papel `GROUP_MANAGER` a outro membro antes, como no passo 4.11 g). |
+| `422 ERR-CTX-006` ao dar um papel | O escopo do papel não está ativo na empresa (por exemplo, `GROUP_MANAGER` numa empresa sem `TENANT_ADMIN`). | Ative o escopo na empresa ou escolha outro papel. |
 | Erro de SDK do .NET ao rodar os testes | Nenhum SDK `10.0.4xx` (≥ 10.0.402) instalado. | Instale um SDK `10.0.4xx`. Se só tiver outra faixa (por exemplo, `10.0.1xx`), troque temporariamente o `global.json` por `{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}` e volte o original depois. |
 | Testes falham com erro de Docker | O Docker não está rodando, ou o usuário não tem acesso ao socket. | Inicie o Docker Desktop ou o daemon e rode `docker ps` para conferir. |
 | Porta 8081 ocupada | Outro programa usa a porta. | Libere a porta ou troque o mapeamento `127.0.0.1:8081:8080` no `docker-compose.yml` (o override soma portas, não substitui) e use a porta nova em `BASE`. |
@@ -527,7 +665,7 @@ docker compose down                                  # remove os slots blue e gr
 docker compose -f docker-compose.infra.yml down -v   # remove a infraestrutura E os dados (volumes)
 docker image rm identity-service:latest              # opcional: remove a imagem construída
 rm -f .env docker-compose.override.yml               # apaga a chave e os hashes gerados
-unset ADMIN_PASSWORD NOVA_SENHA SENHA_RESET TEMP_PASSWORD TOKEN CTX_TOKEN ADMIN_TOKEN REFRESH
+unset ADMIN_PASSWORD NOVA_SENHA SENHA_RESET SENHA_CONVIDADO TEMP_PASSWORD TOKEN CTX_TOKEN ADMIN_TOKEN AUTH REFRESH R1
 ```
 
 As redes `identity-net` e `observability-net` podem ficar (outros projetos podem usá-las) ou ser removidas com `docker network rm`.
@@ -536,35 +674,44 @@ As redes `identity-net` e `observability-net` podem ficar (outros projetos podem
 
 ## Apêndice: registro da execução de teste (16/12/2026)
 
-Execução feita numa cópia limpa da `main` (commit `26f2fe5`, exportada com `git archive`, sem `.env`), seguindo este manual do início ao fim. Essa validação é anterior à gestão de usuários; os passos do manual não mudaram com ela.
+Execução feita numa cópia limpa da `main` **já com a gestão de usuários** (commit `f77b0a7`, o merge do PR #70, exportada com `git archive`, sem `.env`), em Windows 11 com Git Bash. Os blocos `bash` deste manual foram extraídos do próprio texto e executados na ordem, no mesmo shell. As únicas diferenças: a senha do admin foi gerada por script, no lugar do `read -rs` interativo, e o `docker logs -f` da 5.3 não foi executado, porque não termina sozinho. Nesta rodada, a máquina tinha outros contêineres e uma suíte de testes rodando em paralelo, por isso os tempos são maiores que os de uma máquina livre.
 
 | Passo | Resultado |
 |---|---|
-| 1. Pré-requisitos | Docker 29.7.2, Compose v5.5.1, OpenSSL 3.5.7, .NET SDK 10.0.405 (aceito pelo `global.json`), Node 24.18.1. |
-| 2.1 Redes | Criadas (na máquina de teste já existiam: `already exists`, sem efeito). |
-| 2.2 e 2.3 `.env` e chave | `.env` com 60 linhas; conferência da chave = `1`. |
-| 2.4 Imagem e hash | Imagem construída em cerca de 2 min; hash começa com `$argon2id$v=19$m=19456,t=2,p=1$`. |
-| 3.1 Infraestrutura | Os 3 contêineres `healthy` em cerca de 20 s. |
-| 3.2 Serviço | `healthy` em cerca de 13 s; 4 migrações aplicadas; "Primeiro admin da plataforma: criado". |
+| 1. Pré-requisitos | Docker 29.7.2, Compose v5.5.1, .NET SDK 10.0.405 (aceito pelo `global.json`), Node 24.18.1. |
+| 2.1 Redes | Já existiam na máquina de teste (`already exists`, sem efeito). |
+| 2.2 e 2.3 `.env` e chave | Conferência da chave = `1`. |
+| 2.4 Imagem e hash | Imagem construída (cerca de 7 min com o Docker carregado; a restauração de pacotes levou 3,4 min); hash começa com `$argon2id$v=19$m=19456,t=2,p=1$`. |
+| 3.1 Infraestrutura | Os 3 contêineres `healthy` (o Kafka por último, em cerca de 1min45). |
+| 3.2 Serviço | `healthy`; **5 migrações** aplicadas, incluindo `20261212212541_AddUserManagement`; "Primeiro admin da plataforma: criado". |
 | 3.3a Carga por Postman | **Pendente:** o Postman e o `newman` não estão instalados na máquina de teste. A pessoa confere. As mesmas rotas foram exercitadas com `curl` no passo 4.4. |
-| 3.3b `seed-demo.sql` | `INSERT 0 6`, `INSERT 0 2`, `UPDATE 1`; login `200` das 5 contas de demonstração. |
+| 3.3b `seed-demo.sql` | Terminou com `INSERT 0 6`, `INSERT 0 2`, `UPDATE 1`, sem erro. O login das 5 contas de demonstração não foi repetido nesta rodada (na rodada anterior, sobre a `26f2fe5`, deu `200`). |
 | 4.1 Saúde | `live 200`; `ready` com `database` e `redis` `UP`. |
-| 4.2 JWKS | `RSA`, `RS256`, `kid` `key-2026-02`. Swagger e `/openapi.json` `200`. |
+| 4.2 JWKS | `RSA`, `RS256`, `kid` `key-2026-02`. |
 | 4.3 Login do admin | Token de 901 caracteres; `/auth/me` com `PLATFORM_ADMIN` e `view_mode` `NONE`. Depois de remover as variáveis e recriar, 0 avisos de "ainda definidas". |
-| 4.4 Grupo, empresa e usuário | `201` nos três; senha temporária recebida. |
+| 4.4 Grupo, empresa e usuário | `201` nos três; senha temporária recebida; a resposta traz o `member_id`. |
 | 4.5 Senha temporária | Login `403 ERR-AUTH-011`; troca `204`. |
-| 4.6 Contexto | Login com `available_contexts`; `switch-context` e `/auth/me` com `SINGLE`, `BUYER` e as 4 permissões do papel. |
+| 4.6 Contexto | Login com `available_contexts`; `switch-context` e `/auth/me` com `SINGLE`, `BUYER` e as 5 permissões do papel. |
 | 4.7 Refresh | `200` com um par novo. |
 | 4.8 Logout | `204`; o mesmo token passa a dar `401 ERR-AUTH-002`. |
-| 4.9 Reuso | `primeiro refresh 200`, depois `401 ERR-AUTH-006`; login 2 s depois `200`. |
-| 4.10 Esqueci a senha | Aviso de "sem configuração de e-mail" na subida; pedido `202`; código simulado no Redis; confirmação `204`; login com a senha nova `200`; mesmo código de novo `401`. |
-| 5.1 SDK e introspect | SDK TypeScript: token válido aceito, adulterado recusado; introspect `active: true` (e `active: false` para um token inválido). |
-| 5.2 Métricas | `http_requests_total`, `identity_tokens_issued_total`, `identity_jwks_requests_total`, `identity_password_reset_*` e `identity_problems_total`. |
-| 5.3 Logs | Linhas JSON com `timestamp`, `level`, `service`, `category` e `message`. |
-| 6. Testes | `IdentityService.Tests`: 604/604. `IdentityService.Acceptance`: 211/211. |
-| 7.1 e 7.2 Deploy VPS e AWS | **Não executado (fora do escopo):** exige servidor, conta AWS e segredos da equipe. |
-| 7.3 Blue/green local | Blue e green `200`; com o blue parado, o green responde `200` e aceita login. |
-| 9. Limpeza | Contêineres, volumes e imagem removidos; 0 contêineres `identity-*` restantes. |
+| 4.9 Reuso | `primeiro refresh 200`, depois `401 ERR-AUTH-006`. |
+| 4.10 Esqueci a senha | Pedido `202`; código simulado no Redis (`OK`, `0`); confirmação `204`; login com a senha nova `200`. |
+| 4.11 a) Papéis | `GET /roles` com os 4 papéis fixos. |
+| 4.11 b) Admin da empresa | `201` com `"roles":["GROUP_MANAGER"]` e `member_id`. |
+| 4.11 c) Convite | `201` com `"credential_mode":"INVITE"`, `invite_expires_at` 72 h depois e sem senha temporária; o envio falhou só no log (`status rede`, por causa do `extra_hosts`; nenhuma chamada saiu para o Resend); código simulado no Redis (`OK`, `1`); aceite `204`; login do convidado `200`. |
+| 4.11 d) Listagem | `page_size=2`: página 1 com 2 membros e página 2 com 1, `"total_items":3` e `"total_pages":2`; `q=convidado` devolve só o convidado, com `member_status`, `user_status` e os papéis. |
+| 4.11 e) Papéis do membro | `PUT .../roles` `200` com `BUYER_OPERATOR` e `GROUP_MANAGER`. |
+| 4.11 f) Suspender e reativar | `SUSPENDED`; login do convidado com `"available_contexts":[]`; `ACTIVE`. |
+| 4.11 g) Proteção | Convidado volta a só comprador `200`; remover, suspender e tirar o papel de admin do último admin: três `409 ERR-CTX-009`. |
+| 4.11 h) Remover | `204`; o vínculo removido dá `404 ERR-CTX-008`; `"total_items":2`. |
+| 4.11 Auditoria (conferida no banco) | `INVITE_SENT` 1, `INVITE_ACCEPTED` 1, `MEMBER_ROLES_CHANGED` 2, `MEMBER_STATUS_CHANGED` 2, `MEMBER_REMOVED` 1. |
+| 5.1 SDK | SDK TypeScript: token válido aceito, com as 5 permissões; token adulterado recusado. O introspect não foi repetido nesta rodada (na anterior deu `active: true` e `active: false`). |
+| 5.2 Métricas | `http_requests_total`, `identity_tokens_issued_total`, `identity_jwks_requests_total`, `identity_password_reset_emails_total`, `identity_problems_total`, `identity_member_change_total`, `identity_protection_refused_total`, `identity_user_lifecycle_total`, `identity_mail_enqueued_total` e `identity_outbox_published_total`. |
+| 5.3 Logs | Linhas JSON com `timestamp`, `level`, `service`, `category`, `message` e `correlationId`; o e-mail aparece mascarado (`c***@e***.test`). |
+| 6. Testes | `IdentityService.Tests`: **1.011/1.011** (13 min 51 s). `IdentityService.Acceptance`: **211/211** (3 min 53 s). Total: 1.222, 0 falhas, 0 ignorados. Uma primeira rodada, feita junto com o roteiro e com o Docker sobrecarregado, teve 17 falhas por tempo (testes de Kafka). A rodada válida foi feita depois, sem o roteiro em paralelo, e passou inteira. |
+| 7.1 e 7.2 Deploy VPS e AWS | **Não executado (fora do escopo):** a VPS exige servidor e segredos da equipe, e a AWS foi desligada. |
+| 7.3 Blue/green local | Blue `200`, green `200`, login no green `200`. **Pendente:** a parada do blue (`docker compose stop`) não ficou confirmada nesta rodada, porque o executor atingiu o limite de tempo nesse ponto e o blue ainda estava de pé na conferência. Na rodada anterior, sobre a `26f2fe5`, o green seguiu respondendo com o blue parado. A pessoa confere. |
+| 9. Limpeza | Contêineres, volumes e imagem removidos; 0 contêineres `identity-*` e 0 volumes `identity_*` restantes; `.env` e override apagados. |
 
 Validações dos SDKs Python, C# e Go: **pendente.** Só o SDK TypeScript foi executado; os outros três seguem as mesmas regras e estão documentados em `Docs/sdks/README.md`. A pessoa confere.
 
