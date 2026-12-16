@@ -88,7 +88,7 @@ printf 'JWT_RSA_PRIVATE_KEY_PEM="%s"\n' \
 Conferência, sem mostrar a chave (o esperado é `1`):
 
 ```bash
-grep -c '^JWT_RSA_PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\\n' .env
+grep -c '^JWT_RSA_PRIVATE_KEY_PEM="-----BEGIN [A-Z ]*KEY-----\\n' .env
 ```
 
 Fora dos ambientes `Development` e `Testing`, o serviço valida a chave na subida: PEM ilegível, chave que não é RSA ou menor que 2048 bits encerra o processo com uma mensagem clara (sem exibir a chave).
