@@ -38,7 +38,7 @@ O trabalho teve duas metades:
 1. **Um método** para especificar requisitos de modo que uma LLM (modelo de linguagem) consiga implementá-los com poucas suposições (Etapa 1), aplicado ao próprio serviço (Etapa 2).
 2. **O serviço em si**, construído por agentes de IA a partir dessa especificação, validado por uma suíte de aceite independente e depois evoluído em melhorias pós-MVP, até chegar a dois ambientes publicados (VPS com deploy blue/green e AWS).
 
-Resultados principais: o MVP cumpriu **109 de 109 critérios de aceite** (97,25 % já no primeiro ciclo de construção, 100 % no final) com parecer final **CONFORME**; a versão estável tem **815 testes automatizados** registrados como passando; doze melhorias pós-MVP foram entregues e publicadas, uma foi cancelada com justificativa e uma (gestão de usuários) está pronta para a próxima versão.
+Resultados principais: o MVP cumpriu **109 de 109 critérios de aceite** (97,25 % já no primeiro ciclo de construção, 100 % no final) com parecer final **CONFORME**; a versão estável tem **815 testes automatizados** registrados como passando; onze melhorias pós-MVP foram entregues e publicadas, uma foi cancelada com justificativa e uma (gestão de usuários) está pronta para a próxima versão.
 
 ---
 
