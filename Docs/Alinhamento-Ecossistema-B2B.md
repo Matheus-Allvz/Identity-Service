@@ -871,7 +871,7 @@ Campos do `payload` (valores ilustrativos):
 
 #### D. Pedidos externos
 
-Preparados, **não enviados** (T-051, com confirmação da pessoa): Pedido 1 aos DBAs, tópico à kit-infra e aviso ao front. Textos e ordem em [`Docs/GestaoUsuarios-Pacote-Pedidos.md`](GestaoUsuarios-Pacote-Pedidos.md). Ordem: Pedido 1 aplicado e confirmado → merge da fase 0 → rotas; `USUARIO_EVENT_ENABLED=true` só quando o tópico existir no ambiente.
+Preparados na T-051 e abertos como BDSD#40 (DBAs) e kit-infra#20 (tópico), com aviso ao front. Com a AWS desligada em 2026-12-16, os dois deixaram de bloquear a entrega e são só observações sobre um ambiente que não existe mais. Textos e ordem em [`Docs/GestaoUsuarios-Pacote-Pedidos.md`](GestaoUsuarios-Pacote-Pedidos.md). Ordem: Pedido 1 aplicado e confirmado → merge da fase 0 → rotas; `USUARIO_EVENT_ENABLED=true` só quando o tópico existir no ambiente.
 
 ---
 ## 4. Guia de Ação Rápida para as Equipes Parceiras

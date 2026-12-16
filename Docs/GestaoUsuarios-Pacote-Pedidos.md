@@ -1,6 +1,6 @@
 # Gestão de usuários (spec 006): pacote de pedidos, checklist de deploy e notas de fecho
 
-> **Estado: PREPARADO, NÃO ENVIADO.** Nada deste documento foi enviado aos DBAs, à kit-infra ou ao front, nenhuma issue foi aberta e nada foi aplicado em ambiente. O envio e a aplicação são da **T-051**, depois de 13/12/2026 e **só com a confirmação explícita da pessoa a cada passo**. Os textos abaixo são rascunhos prontos para copiar.
+> **Estado em 2026-12-16: HISTÓRICO.** Os pedidos foram abertos como BDSD#40 (DBAs) e kit-infra#20 (tópico), mas a AWS foi desligada e eles não bloqueiam mais a entrega; a gestão de usuários está na `main` (PR #70) e na VPS. O texto abaixo vale só se um ambiente com banco administrado por DBAs voltar. Escrito originalmente assim: nada deste documento tinha sido enviado, nenhuma issue aberta e nada aplicado em ambiente. O envio e a aplicação são da **T-051**, depois de 13/12/2026 e **só com a confirmação explícita da pessoa a cada passo**. Os textos abaixo são rascunhos prontos para copiar.
 >
 > **Fora desta entrega:** a fase 4 (papéis personalizados, REQ-013, EP-48 a EP-50) foi adiada (C-134). Por isso **não há Pedido 2** neste pacote.
 

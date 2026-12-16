@@ -14,7 +14,7 @@ Este guia não traz senha, segredo, IP nem e-mail real. Onde há exemplo, os val
 | Ambiente | Base | Estado |
 |---|---|---|
 | VPS (produção) | `https://identity.matheus-alves.dev` | No ar, com HTTPS válido. "Esqueci minha senha" funcionando. |
-| AWS (integração) | DNS do balanceador, com certificado autoassinado (o endereço atual está em `pages/js/config.js`, constante `AWS_BASE_URL`) | No ar. "Esqueci minha senha" ainda **depende da infra** (kit-infra#15). Endereço HTTPS oficial e CORS também pendentes da infra. |
+| AWS (integração) | DNS do balanceador, com certificado autoassinado (o endereço atual está em `pages/js/config.js`, constante `AWS_BASE_URL`) | No ar. "Esqueci minha senha" funcionando: a entrega do código por e-mail foi confirmada em teste de ponta a ponta da equipe. Endereço HTTPS oficial e CORS pendentes da infra. |
 
 **CORS.** O serviço não implementa CORS e o gateway da AWS ainda não devolve os cabeçalhos; a pendência está com a infra. Por isso, um navegador chamando a AWS diretamente pode ser bloqueado (e o certificado autoassinado também gera aviso). A página de testes contorna assim: no domínio dela, o Caddy da VPS repassa `/aws-api/*` para a AWS, então o navegador fala com a mesma origem. Para o front, enquanto o CORS não existir: chame pelo seu próprio backend/proxy, ou combine com a infra a liberação da origem do front.
 
@@ -111,9 +111,9 @@ A lista completa está no openapi.
 
 Mais detalhes em [`Playground-Testes-AWS.md`](Playground-Testes-AWS.md). Para uma conta de teste, peça à equipe do Identity: ela é criada por um administrador e a senha temporária chega por canal seguro.
 
-## 7. Gestão de usuários (ainda não publicada)
+## 7. Gestão de usuários (publicada)
 
-Construída e ainda **não publicada** em nenhum ambiente: a publicação depende do Pedido 1 aos DBAs e da confirmação da pessoa (`Docs/GestaoUsuarios-Pacote-Pedidos.md`). Papéis personalizados ficaram para depois.
+Na `main` desde o PR #70 e implantada na VPS (a AWS foi desligada). Conferida na VPS por teste de fumaça autenticado de leitura (C-157): `GET /roles` e `GET /members` respondem 200 para o admin de empresa e 403 para o fornecedor. O evento `usuario_atualizado` fica desligado por padrão (`USUARIO_EVENT_ENABLED=false`). Papéis personalizados ficaram para depois (trabalho futuro).
 
 - **Rotas:** membros do tenant (listar, detalhar, trocar papéis, editar, suspender por tenant, remover), conta (nome, troca de e-mail por código, destravar, excluir e restaurar), sessões (listar e revogar), auditoria do usuário, convite por e-mail com aceite anônimo e dados do titular. Lista, permissões e exemplos no `/swagger`; resumo na seção 6H de [`Especificacao-Melhorias-Pos-MVP.md`](Especificacao-Melhorias-Pos-MVP.md).
 - **Erros novos:** `409 ERR-CTX-009` (proteção: último administrador, dono ou `PLATFORM_ADMIN` ativo, auto-exclusão, restaurar conta anonimizada; mostre a regra, não "já existe") e `429 ERR-REQ-005` (3 pedidos de troca de e-mail por hora, sem `Retry-After`; mostre "tente mais tarde").
