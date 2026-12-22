@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal;
@@ -9,7 +11,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace IdentityService.Modules.M04Projetos;
 
@@ -30,12 +31,14 @@ public static partial class ProjectEndpoints
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{1,39}\z")]
     private static partial Regex SlugRegex();
 
-    // https absoluta, com host, sem usuário, fragmento, espaço ou caractere de controle.
-    [GeneratedRegex(@"^https://[^/?#@:\s\p{Cc}\\][^/?#@\s\p{Cc}\\]*([/?][^#\s\p{Cc}]*)?\z", RegexOptions.IgnoreCase)]
+    // https absoluta, sem usuário, fragmento, espaço ou controle. Host só ASCII (IDN em punycode): barra ou arroba de
+    // largura total, caractere invisível e letra de outro alfabeto não passam. Sem IgnoreCase, que casa o sinal Kelvin com "k".
+    [GeneratedRegex(@"^[Hh][Tt][Tt][Pp][Ss]://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?([/?][^#\s\p{Cc}]*)?\z")]
     private static partial Regex UrlRegex();
 
-    public static async Task<IResult> ListAsync(IdentityDbContext dbContext, CancellationToken cancellationToken)
+    public static async Task<IResult> ListAsync(HttpContext httpContext, IdentityDbContext dbContext, CancellationToken cancellationToken)
     {
+        httpContext.Response.Headers.CacheControl = "no-store";
         var projects = await dbContext.Projects.AsNoTracking()
             .OrderBy(p => p.SortOrder).ThenBy(p => p.Name).ThenBy(p => p.Slug)
             .ToListAsync(cancellationToken);
@@ -74,16 +77,11 @@ public static partial class ProjectEndpoints
         dbContext.Projects.Add(project);
         auditLog.Append(AuditEventType.PROJECT_CREATED, null, authContext.UserId, project.Id, new { slug });
 
-        try
-        {
-            // Projeto e auditoria na mesma transação (um só SaveChanges); o slug repetido é o índice único que decide.
-            await dbContext.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            throw new ApiErrorException("ERR-CTX-005", "Conflito de unicidade de registo");
-        }
+        // Projeto e auditoria na mesma transação (um só SaveChanges). O slug repetido é o índice único que decide, e o
+        // GlobalExceptionHandlerMiddleware converte em ERR-CTX-005.
+        await dbContext.SaveChangesAsync(cancellationToken);
 
+        httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Created($"{Path}/{project.Id:D}", ToResponse(project));
     }
 
@@ -145,13 +143,14 @@ public static partial class ProjectEndpoints
             await tx.CommitAsync(cancellationToken);
         }
 
+        httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Ok(ToResponse(project));
     }
 
     private static string ReadName(JsonElement root)
     {
         var name = StrictJson.ReadString(root, "name").Trim();
-        return Length(name) is >= 2 and <= 160 ? name : throw Invalid();
+        return Length(name) is >= 2 and <= 160 && IsClean(name) ? name : throw Invalid();
     }
 
     private static string ReadUrl(JsonElement root)
@@ -166,7 +165,7 @@ public static partial class ProjectEndpoints
     private static string ReadIcon(JsonElement root)
     {
         var icon = StrictJson.ReadString(root, "icon");
-        return Length(icon) <= 64 ? icon : throw Invalid();
+        return Length(icon) <= 64 && IsClean(icon) ? icon : throw Invalid();
     }
 
     private static int ReadSortOrder(JsonElement root)
@@ -181,6 +180,16 @@ public static partial class ProjectEndpoints
         nameof(ProjectStatus.SUSPENDED) => ProjectStatus.SUSPENDED,
         _ => throw Invalid()
     };
+
+    // Sem controle (Cc) nem formatação invisível (Cf). Exceção: o U+200D que une emoji composto, entre dois visíveis.
+    private static bool IsClean(string text)
+    {
+        var runes = text.EnumerateRunes().ToArray();
+        static bool Hidden(Rune r) => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format;
+        static bool Visible(Rune r) => !Hidden(r) && !Rune.IsWhiteSpace(r);
+        return !runes.Where((r, i) => Hidden(r) &&
+            !(r.Value == 0x200D && i > 0 && i < runes.Length - 1 && Visible(runes[i - 1]) && Visible(runes[i + 1]))).Any();
+    }
 
     private static int Length(string text) => text.EnumerateRunes().Count();
 

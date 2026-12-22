@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 {
     [DbContext(typeof(IdentityDbContext))]
-    [Migration("20261222175437_PersonalInitial")]
+    [Migration("20261222181237_PersonalInitial")]
     partial class PersonalInitial
     {
         /// <inheritdoc />
@@ -154,7 +154,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
 
-                            t.HasCheckConstraint("ck_project_url", "url ~* '^https://[^/?#@:[:space:]\\\\][^/?#@[:space:]\\\\]*([/?][^#[:space:]]*)?$'");
+                            t.HasCheckConstraint("ck_project_url", "url ~ '^[Hh][Tt][Tt][Pp][Ss]://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?([/?][^#[:space:]]*)?$'");
                         });
                 });
 

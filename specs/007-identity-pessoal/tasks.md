@@ -170,6 +170,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
 - Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
 - Requisito: `LockUserAccountAsync` exige transação aberta (`ProtectionRules.RequireTransaction`); os testes que revogam fora de transação são adaptados.
+- Requisito, em commit próprio: corpo JSON com texto Unicode inválido (`"\ud800"`), em valor ou nome de chave, responde 400 em todas as rotas, inclusive as anônimas; hoje dá 500.
 - Gate: padrão.
 - Status: todo
 

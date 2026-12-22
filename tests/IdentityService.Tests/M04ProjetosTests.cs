@@ -40,6 +40,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         var created = await SendAsync(client, HttpMethod.Post, Path,
             """{"slug":"planner","name":" Planner ","url":"https://planner.example.test/app?a=1","icon":"cal","sort_order":2}""");
         Assert.Equal(HttpStatusCode.Created, created.Status);
+        Assert.True(created.NoStore);
         var id = created.Body.GetProperty("id").GetString()!;
         Assert.Equal($"{Path}/{id}", created.Location);
         Assert.Equal(["id", "slug", "name", "url", "icon", "sort_order", "status", "created_at", "updated_at"],
@@ -47,7 +48,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         Assert.Equal(("planner", "Planner", "https://planner.example.test/app?a=1", "cal", 2, "ACTIVE"), Fields(created.Body));
 
         // icon e sort_order são opcionais; a lista sai por sort_order e nome.
-        foreach (var (slug, name, order) in new[] { ("zeta", "Zeta", 1), ("beta", "Beta", 2) })
+        foreach (var (slug, name, order) in new[] { ("zeta", "Zeta", 1), ("sigma", "Beta", 2) })
         {
             Assert.Equal(HttpStatusCode.Created, (await SendAsync(client, HttpMethod.Post, Path,
                 $$"""{"slug":"{{slug}}","name":"{{name}}","url":"https://{{slug}}.example.test","sort_order":{{order}}}""")).Status);
@@ -57,11 +58,13 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         Assert.Equal(("", 0), (minimal.Body.GetProperty("icon").GetString(), minimal.Body.GetProperty("sort_order").GetInt32()));
         var list = await SendAsync(client, HttpMethod.Get, Path, null);
         Assert.Equal(HttpStatusCode.OK, list.Status);
-        Assert.Equal(["minimo", "zeta", "beta", "planner"], list.Body.EnumerateArray().Select(p => p.GetProperty("slug").GetString()));
+        Assert.True(list.NoStore);
+        Assert.Equal(["minimo", "zeta", "sigma", "planner"], list.Body.EnumerateArray().Select(p => p.GetProperty("slug").GetString()));
 
         var edited = await SendAsync(client, HttpMethod.Patch, $"{Path}/{id}",
             """{"name":"Agenda","url":"https://agenda.example.test","icon":"","sort_order":-1}""");
         Assert.Equal(HttpStatusCode.OK, edited.Status);
+        Assert.True(edited.NoStore);
         Assert.Equal(("planner", "Agenda", "https://agenda.example.test", "", -1, "ACTIVE"), Fields(edited.Body));
 
         foreach (var status in new[] { "SUSPENDED", "ACTIVE" })
@@ -129,6 +132,25 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
     [InlineData("url", "\" https://x.example.test\"")]
     [InlineData("url", "\"https://x.example.test/a b\"")]
     [InlineData("url", "7")]
+    [InlineData("url", "\"https://good.test\\uFF0Fevil.test\"")]
+    [InlineData("url", "\"https://good.test\\uFF20evil.test\"")]
+    [InlineData("url", "\"https://\\u2100.test\"")]
+    [InlineData("url", "\"https://x.te\\u200Bst\"")]
+    [InlineData("url", "\"https://ex\\u0430mple.test\"")]
+    [InlineData("url", "\"https://\\u212A.example.test\"")]
+    [InlineData("url", "\"https://x.example.test:99999\"")]
+    [InlineData("url", "\"https://x%40evil.test\"")]
+    [InlineData("url", "\"https://x.example.test/a\\u0001b\"")]
+    [InlineData("name", "\"Plan\\u0007ner\"")]
+    [InlineData("name", "\"Plan\\u200Bner\"")]
+    [InlineData("name", "\"\\u202Erennalp\"")]
+    [InlineData("name", "\"Plan\\u200D ner\"")]
+    [InlineData("icon", "\"a\\u0007\"")]
+    [InlineData("icon", "\"a\\u200Bb\"")]
+    [InlineData("icon", "\"\\u200D\"")]
+    [InlineData("icon", "\"a\\u200D\"")]
+    [InlineData("icon", "\"a\\u200D\\u200Db\"")]
+    [InlineData("icon", "\"\\uDB40\\uDC01\"")]
     [InlineData("slug", "\"a\"")]
     [InlineData("slug", "\"-ab\"")]
     [InlineData("slug", "\"Planner\"")]
@@ -185,6 +207,10 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
             ("slug", "'A_b'", "ck_project_slug"), ("name", "' a '", "ck_project_name"),
             ("url", "'http://x.example.test'", "ck_project_url"), ("url", "'https://u:p@x.example.test'", "ck_project_url"),
             ("url", "'https://x.example.test/#a'", "ck_project_url"), ("url", "'https:///a'", "ck_project_url"),
+            ("url", "U&'https://good.test\\FF0Fevil.test'", "ck_project_url"), ("url", "U&'https://good.test\\FF20evil.test'", "ck_project_url"),
+            ("url", "U&'https://\\2100.test'", "ck_project_url"), ("url", "U&'https://x.te\\200Bst'", "ck_project_url"),
+            ("url", "U&'https://ex\\0430mple.test'", "ck_project_url"), ("url", "U&'https://\\212A.test'", "ck_project_url"),
+            ("url", "'https://x%40evil.test'", "ck_project_url"),
             ("status", "'OFF'", "ck_project_status")
         })
         {
@@ -195,12 +221,84 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
 
     [Theory(Timeout = 60000)]
     [Trait("Category", "e2e")]
+    [InlineData("https://xn--exmple-cua.test")]
+    [InlineData("HTTPS://X.Example.test:8443/caf\u00e9?q=\u00e7")]
+    [InlineData("https://[::1]:8443/a")]
+    public async Task AC_005_1_host_ascii_e_emoji_composto_sao_aceitos(string url)
+    {
+        await using var factory = CreateFactory();
+        var (client, _) = await AdminAsync(factory);
+        const string name = "Bandeira \U0001F3F3\uFE0F\u200D\U0001F308";
+        const string icon = "\U0001F469\u200D\U0001F4BB";
+
+        var response = await SendAsync(client, HttpMethod.Post, Path, JsonSerializer.Serialize(new { slug = "planner", name, url, icon }));
+
+        Assert.Equal(HttpStatusCode.Created, response.Status);
+        Assert.Equal(("planner", name, url, icon, 0, "ACTIVE"), Fields(response.Body));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_6_sem_auditoria_o_projeto_nao_e_gravado()
+    {
+        await using var factory = CreateFactory();
+        var (client, _) = await AdminAsync(factory);
+        var id = (await SendAsync(client, HttpMethod.Post, Path, Body("planner"))).Body.GetProperty("id").GetString();
+
+        // NOT VALID: recusa só as linhas novas, e o evento da criação acima fica.
+        await ScalarAsync("ALTER TABLE auth_audit_log ADD CONSTRAINT ck_teste_sem_auditoria CHECK (event_type NOT LIKE 'PROJECT%') NOT VALID");
+        try
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, (await SendAsync(client, HttpMethod.Post, Path, Body("outro"))).Status);
+            Assert.Equal(HttpStatusCode.InternalServerError,
+                (await SendAsync(client, HttpMethod.Patch, $"{Path}/{id}", """{"name":"Novo","status":"SUSPENDED"}""")).Status);
+            Assert.Equal("planner Projeto ACTIVE", await ScalarAsync("SELECT string_agg(slug || ' ' || name || ' ' || status, ',') FROM project"));
+        }
+        finally
+        {
+            await ScalarAsync("ALTER TABLE auth_audit_log DROP CONSTRAINT ck_teste_sem_auditoria");
+        }
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_6_patches_iguais_em_paralelo_auditam_uma_vez()
+    {
+        await using var factory = CreateFactory();
+        var (client, _) = await AdminAsync(factory);
+        var id = (await SendAsync(client, HttpMethod.Post, Path, Body("planner"))).Body.GetProperty("id").GetString();
+
+        // Ordem forçada: o teste segura a linha até os dois pedidos pararem em uma trava; só então os solta.
+        await using var holder = new NpgsqlConnection(fixture.GetConnectionString());
+        await holder.OpenAsync();
+        await using var tx = await holder.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand($"SELECT id FROM project WHERE id = '{id}' FOR NO KEY UPDATE", holder, tx))
+            await cmd.ExecuteNonQueryAsync();
+
+        var pending = Enumerable.Range(0, 2)
+            .Select(_ => Task.Run(() => SendAsync(client, HttpMethod.Patch, $"{Path}/{id}", """{"status":"SUSPENDED"}""")))
+            .ToArray();
+        for (var i = 0; await ScalarAsync("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") != "2"; i++)
+        {
+            Assert.True(i < 500 && !pending.Any(p => p.IsCompleted), "os pedidos não esperaram a trava do projeto");
+            await Task.Delay(20);
+        }
+
+        await tx.CommitAsync();
+
+        Assert.All(await Task.WhenAll(pending), r => Assert.Equal(HttpStatusCode.OK, r.Status));
+        Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type = 'PROJECT_STATUS_CHANGED'"));
+    }
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
     [InlineData("""{"slug":"outro"}""")]
     [InlineData("""{"slug":"planner"}""")]
     [InlineData("""{"url":"http://x.example.test"}""")]
     [InlineData("""{"name":""}""")]
     [InlineData("""{"status":"DELETED"}""")]
     [InlineData("""{"icon":null}""")]
+    [InlineData("""{"icon":"a\u200Bb"}""")]
     [InlineData("""{"name":"Valido","url":"https://u@x.example.test"}""")]
     [InlineData("")]
     public async Task AC_005_1_patch_invalido_da_400_e_nada_muda(string json)
@@ -252,7 +350,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         (p.GetProperty("slug").GetString(), p.GetProperty("name").GetString(), p.GetProperty("url").GetString(),
             p.GetProperty("icon").GetString(), p.GetProperty("sort_order").GetInt32(), p.GetProperty("status").GetString());
 
-    private sealed record Response(HttpStatusCode Status, JsonElement Body, string? Location)
+    private sealed record Response(HttpStatusCode Status, JsonElement Body, string? Location, bool NoStore)
     {
         public string? Code => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty("code", out var c) ? c.GetString() : null;
     }
@@ -264,7 +362,8 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         var response = await client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(text.Length == 0 ? "null" : text);
-        return new Response(response.StatusCode, doc.RootElement.Clone(), response.Headers.Location?.OriginalString);
+        return new Response(response.StatusCode, doc.RootElement.Clone(), response.Headers.Location?.OriginalString,
+            response.Headers.CacheControl?.NoStore == true);
     }
 
     private async Task<(HttpClient Client, Guid AdminId)> AdminAsync(WebApplicationFactory<Program> factory)

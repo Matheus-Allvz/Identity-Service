@@ -332,9 +332,9 @@
                 "required": ["slug", "name", "url"],
                 "properties": {
                   "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,39}$" },
-                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados" },
-                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço" },
-                  "icon": { "type": "string", "maxLength": 64 },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados; sem controle nem formatação invisível (U+200D só em emoji composto)" },
+                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço; host só ASCII (IDN em punycode)" },
+                  "icon": { "type": "string", "maxLength": 64, "description": "Mesma regra de caracteres do `name`" },
                   "sort_order": { "type": "integer", "format": "int32" }
                 }
               },
@@ -367,9 +367,9 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados" },
-                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço" },
-                  "icon": { "type": "string", "maxLength": 64 },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados; sem controle nem formatação invisível (U+200D só em emoji composto)" },
+                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço; host só ASCII (IDN em punycode)" },
+                  "icon": { "type": "string", "maxLength": 64, "description": "Mesma regra de caracteres do `name`" },
                   "sort_order": { "type": "integer", "format": "int32" },
                   "status": { "enum": ["ACTIVE", "SUSPENDED"] }
                 }

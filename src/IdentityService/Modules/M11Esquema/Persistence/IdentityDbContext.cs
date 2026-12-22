@@ -136,7 +136,7 @@ public class IdentityDbContext : DbContext
             {
                 t.HasCheckConstraint("ck_project_slug", "slug ~ '^[a-z0-9][a-z0-9-]{1,39}$'");
                 t.HasCheckConstraint("ck_project_name", "name = btrim(name) AND char_length(name) >= 2");
-                t.HasCheckConstraint("ck_project_url", @"url ~* '^https://[^/?#@:[:space:]\\][^/?#@[:space:]\\]*([/?][^#[:space:]]*)?$'");
+                t.HasCheckConstraint("ck_project_url", @"url ~ '^[Hh][Tt][Tt][Pp][Ss]://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?([/?][^#[:space:]]*)?$'");
                 t.HasCheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
             });
         });
