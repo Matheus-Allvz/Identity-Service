@@ -3,6 +3,7 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -174,7 +175,7 @@ public static class ConfirmPasswordResetEndpoint
             catch (Exception ex)
             {
                 logger.LogWarning("Recuperação de senha: aviso de senha alterada para {Email} não enfileirado ({Error}), correlation_id {CorrelationId}.",
-                    PasswordResetMask.Email(email), ex.GetType().Name, authContext.CorrelationId);
+                    EmailMask.Mask(email), ex.GetType().Name, authContext.CorrelationId);
             }
 
             httpContext.Response.Headers.CacheControl = "no-store";

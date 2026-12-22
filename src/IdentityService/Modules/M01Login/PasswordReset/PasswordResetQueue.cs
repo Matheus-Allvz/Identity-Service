@@ -50,21 +50,3 @@ public sealed class PasswordResetQueue
 
     public ChannelReader<PasswordResetWorkItem> Reader => _channel.Reader;
 }
-
-/// <summary>E-mail mascarado para log (<c>j***@d***.dev</c>): nunca o endereço completo.</summary>
-public static class PasswordResetMask
-{
-    public static string Email(string email)
-    {
-        var at = email.LastIndexOf('@');
-        if (at <= 0 || at == email.Length - 1)
-        {
-            return "***";
-        }
-
-        var domain = email[(at + 1)..];
-        var dot = domain.LastIndexOf('.');
-        var tld = dot > 0 ? domain[dot..] : string.Empty;
-        return $"{email[0]}***@{domain[0]}***{tld}";
-    }
-}

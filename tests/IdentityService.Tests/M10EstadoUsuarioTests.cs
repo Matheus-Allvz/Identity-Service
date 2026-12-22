@@ -60,7 +60,6 @@ public class M10EstadoUsuarioTests
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
-        builder.Services.AddM10EstadoUsuario();
         builder.Services.AddM11Esquema(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);

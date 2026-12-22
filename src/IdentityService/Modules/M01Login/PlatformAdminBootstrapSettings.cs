@@ -35,8 +35,6 @@ public sealed record PlatformAdminBootstrapSettings(
     public const int MinNameLength = 2;
     public const int MaxNameLength = 160;
 
-    public bool IsValid => Status == PlatformAdminBootstrapStatus.Valid;
-
     /// <summary>Texto para log ou mensagem fatal: só nomes de variáveis e regras, nunca valores.</summary>
     public string Describe() => Problems.Count == 0
         ? string.Empty

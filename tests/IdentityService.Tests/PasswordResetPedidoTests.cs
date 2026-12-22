@@ -542,7 +542,7 @@ public class PasswordResetPedidoTests
         await Pedir(amb.Client, recusado);
         await Esperar(() => amb.Logs.Entries.Any(e => e.Text.Contains("não foi aceito")));
 
-        var mascarado = PasswordResetMask.Email(email);
+        var mascarado = EmailMask.Mask(email);
         Assert.Matches(@"^p\*\*\*@e\*\*\*\.test$", mascarado);
         Assert.Contains(amb.Logs.Entries, e => e.Level == LogLevel.Warning && e.Text.Contains(mascarado));
         Assert.DoesNotContain(email, amb.Logs.All);
@@ -632,7 +632,7 @@ public class PasswordResetPedidoTests
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Equal(CorpoFixo, await response.Content.ReadAsStringAsync());
-        Assert.Contains(amb.Logs.Entries, e => e.Level == LogLevel.Warning && e.Text.Contains("fila cheia") && e.Text.Contains(PasswordResetMask.Email(descartado)));
+        Assert.Contains(amb.Logs.Entries, e => e.Level == LogLevel.Warning && e.Text.Contains("fila cheia") && e.Text.Contains(EmailMask.Mask(descartado)));
         Assert.DoesNotContain(descartado, amb.Logs.All);
         liberar.SetResult();
     }

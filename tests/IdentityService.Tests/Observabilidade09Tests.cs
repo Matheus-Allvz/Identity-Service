@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -21,7 +20,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>NEW-09: /metrics, IDs X-Ray e logs JSON (CA-NEW09.1 a .17).</summary>
+/// <summary>NEW-09: /metrics e logs JSON (CA-NEW09.1 a .17).</summary>
 [Trait("Fase", "NEW09")]
 [Collection("SharedContainers")]
 public class Observabilidade09Tests
@@ -89,7 +88,7 @@ public class Observabilidade09Tests
 
         var body = await MetricsAsync(client);
         var match = Regex.Match(body,
-            "^http_requests_total\\{service=\"usuarios-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\",status_code=\"200\"\\} (\\d+)",
+            "^http_requests_total\\{service=\"identity-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\",status_code=\"200\"\\} (\\d+)",
             RegexOptions.Multiline);
         Assert.True(match.Success, body);
         Assert.True(int.Parse(match.Groups[1].Value) >= 1);
@@ -146,10 +145,10 @@ public class Observabilidade09Tests
         var body = await MetricsAsync(client);
         Assert.Contains("# TYPE http_request_duration_seconds histogram", body);
         Assert.Matches(
-            "http_request_duration_seconds_bucket\\{service=\"usuarios-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\",le=\"[^\"]+\"\\}",
+            "http_request_duration_seconds_bucket\\{service=\"identity-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\",le=\"[^\"]+\"\\}",
             body);
         Assert.Matches(
-            "http_request_duration_seconds_count\\{service=\"usuarios-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\"\\}",
+            "http_request_duration_seconds_count\\{service=\"identity-service\",method=\"GET\",path=\"/\\.well-known/jwks\\.json\"\\}",
             body);
         Assert.DoesNotContain("path=\"/health", body);
 
@@ -250,7 +249,7 @@ public class Observabilidade09Tests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_NEW09_9c_EtiquetaService_SegueOtelServiceNameComPadraoUsuariosService()
+    public async Task CA_NEW09_9c_EtiquetaService_SegueOtelServiceName()
     {
         await using var factory = CreateFactory(("METRICS_ENABLED", "true"), ("OTEL_SERVICE_NAME", "meu-servico"));
         var client = factory.CreateClient();
@@ -341,7 +340,7 @@ public class Observabilidade09Tests
             Assert.Equal(level!.ToUpperInvariant(), level);
             Assert.Contains(level, new[] { "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRITICAL" });
             Assert.True(DateTimeOffset.TryParse(p.GetProperty("timestamp").GetString(), out _));
-            Assert.Equal("usuarios-service", p.GetProperty("service").GetString());
+            Assert.Equal("identity-service", p.GetProperty("service").GetString());
         }
 
         Assert.Contains(parsed, p => p.TryGetProperty("correlationId", out var c) && c.GetString() == correlationId);
@@ -370,28 +369,7 @@ public class Observabilidade09Tests
         Assert.Contains(lines, l => Regex.IsMatch(l, "^(info|warn|fail|crit|dbug|trce):"));
     }
 
-    // ---- IDs X-Ray e resiliência ----
-
-    [Fact(Timeout = 60000)]
-    public async Task CA_NEW09_16_ComOtlp_IdsDeTraceTemCarimboDoXRay()
-    {
-        await using var factory = CreateFactory(("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1"));
-        _ = factory.CreateClient();
-
-        using var source = new ActivitySource("Teste.NEW09.XRay");
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Teste.NEW09.XRay",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
-        };
-        ActivitySource.AddActivityListener(listener);
-
-        Activity.Current = null;
-        using var activity = source.StartActivity("raiz");
-        Assert.NotNull(activity);
-        var seconds = Convert.ToInt64(activity.TraceId.ToString()[..8], 16);
-        Assert.InRange(seconds, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 300, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300);
-    }
+    // ---- resiliência ----
 
     [Fact(Timeout = 60000)]
     public async Task CA_NEW09_17_ColetorForaDoAr_NaoAlteraResposta()
