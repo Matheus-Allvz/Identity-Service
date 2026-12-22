@@ -169,6 +169,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Reuses: `PagedResult`, `PageRequest`, `SearchTerm`.
 - Done when: suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
 - Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
+- Requisito: `LockUserAccountAsync` exige transação aberta (`ProtectionRules.RequireTransaction`); os testes que revogam fora de transação são adaptados.
 - Gate: padrão.
 - Status: todo
 
@@ -197,6 +198,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-010
 - Done when: administrador não desliga o próprio (`409 ERR-CTX-009`); gerar códigos invalida os antigos; o aparelho antigo só para de valer depois do `confirm` do novo.
 - Tests: `SegundoFatorGestaoTests.cs` — `AC_005_2_zerar_revoga_sessoes`, `AC_006_5_...`, `AC_006_6_...`, `Comando_recuperar_conta_...`.
+- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidir entre `recuperar-conta` gerar senha temporária e `change-password` aceitar conta ativa com a senha atual.
 - Gate: padrão.
 - Status: todo
 
@@ -216,6 +218,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-009
 - Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
+- Requisito (decidir aqui): a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada.
+- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
 - Gate: padrão.
 - Status: todo
 
@@ -236,6 +240,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-011, T-012
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
+- Requisito, antes desta tarefa: a exportação de dados traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
 - Gate: padrão.
 - Status: todo
 
@@ -272,6 +277,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
 - Depends on: T-014, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
+- Requisito: as imagens rodam com usuário sem root.
+- Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
 - Gate: padrão; conferência manual.
 - Status: todo
 
@@ -399,3 +407,10 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-006 | `M02AccessRevokerTests.cs`: o `FakeStore` perde `GetRevocableFamilyIdsAsync` e a lista `Families`; as contagens esperadas (2 sessões ao revogar todas, 1 ao revogar uma) não mudam | A contagem passou para depois da trava, dentro de `RevokeByUserAsync` |
 | T-006 | `ArquiteturaStatusContaTests.cs`: na lista fechada, `LoginEndpoint.cs`, `ChangePasswordEndpoint.cs` e `CredentialFailureHandler.cs` dão lugar a `CredentialCheck.cs` | Login e EP-16 decidem o status em um ponto só; a lista ficou menor |
 | T-021 | Nenhum removido. `AwsProntidaoTests` virou `SslModeESchemaTests`; `Schema_Inexistente_FalhaClaraSemDdl` confere a mensagem nova. Os assuntos de e-mail esperados em 5 arquivos trocaram "Portal B2B" por "Identity" | Adaptação |
+| Revisão da F1 | `Observabilidade09Tests.cs`: `CA_NEW09_16_ComOtlp_IdsDeTraceTemCarimboDoXRay` | O formato de ID do X-Ray e o pacote `OpenTelemetry.Extensions.AWS` saíram |
+| Revisão da F1 | `Observabilidade09Tests.cs`: o rótulo esperado passa de `usuarios-service` a `identity-service`; `CA_NEW09_9c_EtiquetaService_SegueOtelServiceNameComPadraoUsuariosService` virou `CA_NEW09_9c_EtiquetaService_SegueOtelServiceName` | Nome do serviço único |
+| Revisão da F1 | `M00TransversalTests.cs`: em `CA_15_3_Borda_TratamentoGlobalExcecoes_RFC9457`, a rota inexistente do `404` sai de `/api/v1`; o par `401` sem token e `404` com token está em `Rota_desconhecida_da_api_nega_sem_token_e_da_404_com_token` | A API nega por padrão |
+| Revisão da F1 | `M01PlatformAdminBootstrapTests.cs`: as asserções de `IsValid` passam a olhar `Status`; a de `NotConfigured` já existia | `IsValid` só tinha chamador em teste |
+| Revisão da F1 | `PasswordResetPedidoTests.cs` usa `EmailMask`; `M10EstadoUsuarioTests.cs` perde a chamada a `AddM10EstadoUsuario`; `ArquiteturaStatusContaTests.cs` ganha `AcceptInviteEndpoint.cs` na lista fechada | Uma máscara de e-mail só, registro vazio e aceite que destrava a conta |
+| Revisão da F1 | `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` não concede mais o `USAGE`; `CA_01_4_Borda_...` virou `[Theory]` com 4 e 5 falhas anteriores; `AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_...` espera `503 ERR-SYS-002` exatos | Acréscimo ou aperto, nada saiu |
+| Revisão da F1 | `M09LogoutTests.cs`, `PessoalRotasRemovidasTests.cs`, `F03AceitacaoTests.cs` e `TokenHelper.cs`: `aud` passa de `b2b-platform` a `identity` | Público padrão novo |
