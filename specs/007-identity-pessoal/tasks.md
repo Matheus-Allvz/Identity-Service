@@ -51,7 +51,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: infra.
 - Done when: totais e hash anotados; só `secret-scan.yml` na pasta.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-002 — Tirar o Kafka e a outbox
 - What: remover `M14Eventos`, a entidade `OutboxMessage`, o enum `OutboxStatus`, os interruptores `EMPRESA_EVENT_*` e `USUARIO_EVENT_*`, o pacote `Confluent.Kafka` e a exigência de `KAFKA_BOOTSTRAP_SERVERS`. Apagar as chamadas a `IEventOutbox` nos chamadores, mantendo auditoria e transação como estão.
@@ -285,7 +285,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 
 ## Linha de base
 
-A preencher na T-001: commit base, testes unitários, testes de aceitação.
+- Commit base: `eda202b` (o mesmo da tag `faculdade-v1`).
+- `dotnet build IdentityService.slnx --warnaserror`: 0 avisos, 0 erros.
+- `dotnet test IdentityService.slnx`: verde. 1.011 em `IdentityService.Tests` + 211 em `IdentityService.Acceptance` = **1.222**.
 
 ## Testes removidos
 
