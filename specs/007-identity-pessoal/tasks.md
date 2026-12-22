@@ -33,7 +33,7 @@ Cada um tem teste na tarefa indicada.
 ## Ordem
 
 ```
-F1: T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-021
+F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
 F4: T-009 → T-012 → T-013 ;  T-011, T-012 → T-014
@@ -73,8 +73,23 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Gate: padrão.
 - Status: done
 
+### T-022 — Contas criadas pelo administrador, sem tenant (EP-54, parte 1)
+- What: levar a criação por convite, o reenvio e a senha temporária das rotas de tenant (EP-15, EP-17, EP-43) e de plataforma (EP-20, EP-21) para rotas únicas de conta, só para `PLATFORM_ADMIN`. As cinco rotas antigas saem. A conta nasce sem vínculo a tenant.
+- Interfaces:
+  - `POST /api/v1/users` com `{ email, name, platform_role }`, `platform_role` obrigatório em `NONE | PLATFORM_ADMIN` → `201 { id, invite_sent }`. Envio de e-mail ligado: convite como hoje, fila cheia desfaz tudo com `503`. Envio desligado: a conta nasce sem senha utilizável e com troca pendente, e `invite_sent` é `false`.
+  - `POST /api/v1/users/{user_id}/invite` → `202 { invite_expires_at }`; envio desligado → `503`.
+  - `POST /api/v1/users/{user_id}/temporary-password` → `200` com o corpo de hoje e `Cache-Control: no-store`; vale para qualquer conta com troca pendente e invalida o convite em aberto.
+- Where: `Modules/M01Login/`; saem os arquivos equivalentes de M01 e M05.
+- Satisfies: AC-005.2 (API: convidar, reenviar, senha temporária).
+- Depends on: T-003
+- Reuses: `IUserAccountProvisioner`, `IUserCodeStore`, `UserCodes`, `UserCodeTtls`, `ITransactionalMail`, `WriteGuard.RequirePlatformAdmin`.
+- Done when: `" Ana@X.com "` e `ana@x.com` são a mesma conta (`409 ERR-CTX-005` na segunda); convite de ponta a ponta termina em login; conta comum recebe `403 ERR-CTX-007` nas três rotas; auditoria com ator e alvo, sem e-mail, nome, senha nem código.
+- Tests: `M01ContasPessoalTests.cs` — `AC_005_2_convite_...`, `AC_005_2_reenvio_...`, `AC_005_2_senha_temporaria_...`; os testes das rotas antigas são adaptados, não descartados.
+- Gate: padrão.
+- Status: todo
+
 ### T-004 — Tirar contexto, tenant, grupo, papéis e isolamento
-- What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto. **Preservar para a T-009:** criação de conta por convite, reenvio e reemissão de senha temporária.
+- What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto.
 - Interfaces (o que fica):
   - `AccessTokenClaims(Guid Sub, Guid FamilyId, PlatformRole PlatformRole)`
   - `ISessionStore.CreateFamilyAsync(Guid userId, string? originIp, CancellationToken)`, `RevokeFamilyAsync`, `RevokeByUserAsync`, `GetRevocableFamilyIdsAsync(Guid userId, Guid? familyId, CancellationToken)`
@@ -83,7 +98,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
   - Filtro `RequirePlatformAdmin`, aplicado ao grupo de rotas de administração; sem o papel, `403 ERR-CTX-007`
 - Where: módulos citados; `RequireTransaction`, `LeavesNone` e `Refuse` saem de `MemberProtection` para `M10EstadoUsuario`.
 - Satisfies: ADR-27 §2.2; base do AC-005.4.
-- Depends on: T-003
+- Depends on: T-022
 - Done when: o login responde sem `available_contexts` e recusa `tenant_id` com `400`; o token só tem as claims acima e as de protocolo; `git grep -iE "cnpj|economic_group|OperationalScope" -- src` não acha nada.
 - Tests: adaptar `M01LoginTests`, `M02RefreshTests` e `M08AcessosTests`; `PessoalAdministracaoTests.cs` — `AC_005_4_rota_de_administracao_recusa_quem_nao_e_admin`, que percorre todas as rotas do grupo.
 - Gate: padrão.
@@ -145,15 +160,15 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Gate: padrão.
 - Status: todo
 
-### T-009 — Contas (EP-54) e último administrador
-- What: `GET /api/v1/users` paginada e com busca; `POST` cria por convite; `POST /{id}/invite` reenvia; `POST /{id}/temporary-password` reemite para qualquer conta com troca pendente. Suspender passa a usar `PlatformAdminProtection`. `EP-20` e `EP-21` saem, absorvidas aqui.
-- Interfaces: `POST /api/v1/users` com `{ email, name, platform_role }` → `201 { id, invite_sent }`. Se o e-mail estiver desligado, `invite_sent: false` e a tela oferece a senha temporária.
+### T-009 — Lista de contas (EP-54, parte 2) e último administrador
+- What: `GET /api/v1/users` paginada e com busca. Suspender passa a usar `PlatformAdminProtection`.
+- Interfaces: item da lista `{ id, email, name, platform_role, status, pending_password_change, last_login_at, projects: [{ slug, role }] }`; omitir campo que o banco não tenha.
 - Where: `Modules/M01Login/` e `M10EstadoUsuario/UserStatusEndpoint.cs`.
 - Satisfies: AC-005.2 (API), AC-005.4, AC-005.5 e AC-005.6 `[e2e]`.
 - Depends on: T-008
-- Reuses: `IUserAccountProvisioner`, `ITransactionalMail`, `PagedResult`, `PageRequest`, `SearchTerm`.
-- Done when: `" Ana@X.com "` e `ana@x.com` são a mesma conta (`409` na segunda); suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
-- Tests: `M01ContasPessoalTests.cs` — `AC_005_2_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
+- Reuses: `PagedResult`, `PageRequest`, `SearchTerm`.
+- Done when: suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
+- Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
 - Gate: padrão.
 - Status: todo
 
