@@ -280,6 +280,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
+- Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
+- Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
 - Gate: padrão; conferência manual.
 - Status: todo
 
