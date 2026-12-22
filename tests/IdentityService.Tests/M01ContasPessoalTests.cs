@@ -141,9 +141,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     private string Token(AccessTokenClaims claims) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(claims).AccessToken;
 
-    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN));
+    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: fixture.OpenSession(seed.PlatformAdminId), PlatformRole: PlatformRole.PLATFORM_ADMIN));
 
-    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE));
+    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: fixture.OpenSession(seed.RegularUserId), PlatformRole: PlatformRole.NONE));
 
     private static HttpClient ClientWith(WebApplication app, string? token)
     {

@@ -92,6 +92,71 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         }
     }
 
+    [Theory(Timeout = 120000)]
+    [Trait("Category", "e2e")]
+    [InlineData("UPDATE refresh_token SET status = 'REVOKED', revoked_at = now() WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE refresh_token SET created_at = now() - interval '8 days', expires_at = now() - interval '1 second' WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE refresh_token SET user_id = @outra WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE user_account SET status = 'SUSPENDED' WHERE id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE user_account SET platform_role = 'NONE' WHERE id = @u", HttpStatusCode.Forbidden, "ERR-CTX-007")]
+    public async Task AC_005_4_administracao_confere_sessao_e_papel_no_banco_antes_de_gravar(string cut, HttpStatusCode status, string code)
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var (adminId, adminEmail) = await SeedAsync("PLATFORM_ADMIN");
+        var (otherId, _) = await SeedAsync("NONE");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginTokenAsync(client, adminEmail));
+        string NewProject() => $$"""{"slug":"p-{{Guid.NewGuid():N}}","name":"Projeto","url":"https://x.example.test"}""";
+        var created = await SendJsonAsync(client, "POST", "/api/v1/projects", NewProject());
+        Assert.Equal(HttpStatusCode.Created, created.Status);
+        var project = $"/api/v1/projects/{created.Body.GetProperty("id").GetString()}";
+
+        // Direto no banco, sem denylist: o token do administrador continua assinado, válido e com o papel antigo.
+        await ScalarAsync(cut.Replace("@u", $"'{adminId}'").Replace("@outra", $"'{otherId}'"));
+        const string state = "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM project t), " +
+            "(SELECT string_agg(t::text, ',' ORDER BY user_id, project_id) FROM project_access t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), (SELECT count(*) FROM auth_audit_log))";
+        var before = await ScalarAsync(state);
+
+        // Pedidos que gravariam.
+        foreach (var (method, path, json) in new[]
+        {
+            ("PUT", $"{project}/access/{otherId}", """{"role":"ADMIN"}"""),
+            ("POST", "/api/v1/projects", NewProject()),
+            ("PATCH", project, """{"name":"Outro","status":"SUSPENDED"}"""),
+            ("PATCH", $"/api/v1/users/{otherId}/status", """{"status":"SUSPENDED","reason":"Teste de corte"}"""),
+            ("DELETE", $"/api/v1/users/{otherId}", "{}")
+        })
+        {
+            var response = await SendJsonAsync(client, method, path, json);
+            Assert.True((status, code) == (response.Status, Code(response.Body)), $"{method} {path}: {response.Status} {Code(response.Body)}");
+        }
+
+        // Todas as rotas do grupo, e antes de o handler ler o caminho.
+        foreach (var route in AdminRoutes)
+        {
+            var parts = route.Split(' ');
+            var response = await SendJsonAsync(client, parts[0], parts[1].Replace("{user_id}", "nao-e-uuid").Replace("{id}", "nao-e-uuid"), null);
+            Assert.True((status, code) == (response.Status, Code(response.Body)), $"{route}: {response.Status} {Code(response.Body)}");
+        }
+
+        Assert.Equal(before, await ScalarAsync(state));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_4_conta_travada_administra_e_o_papel_novo_vale_com_o_token_antigo()
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var (id, email) = await SeedAsync("NONE");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginTokenAsync(client, email));
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendJsonAsync(client, "GET", "/api/v1/projects", null)).Status);
+
+        await ScalarAsync($"UPDATE user_account SET platform_role = 'PLATFORM_ADMIN', status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{id}'");
+
+        Assert.Equal(HttpStatusCode.OK, (await SendJsonAsync(client, "GET", "/api/v1/projects", null)).Status);
+    }
+
     [Fact(Timeout = 60000)]
     [Trait("Category", "e2e")]
     public async Task T004_login_de_conta_sem_vinculo_entra_sem_contexto_e_token_so_tem_as_claims_do_contrato()
@@ -146,6 +211,27 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         Assert.Equal(["jti", "sub", "iat", "exp", "iss", "aud", "platform_role", "fid"], Keys(doc.RootElement));
         Assert.Equal(userId.ToString("D"), doc.RootElement.GetProperty("sub").GetString());
         Assert.Equal("NONE", doc.RootElement.GetProperty("platform_role").GetString());
+    }
+
+    private static string? Code(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty("code", out var code) ? code.GetString() : null;
+
+    private static async Task<(HttpStatusCode Status, JsonElement Body)> SendJsonAsync(HttpClient client, string method, string path, string? json)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (json is not null) request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(text.Length == 0 ? "null" : text);
+        return (response.StatusCode, doc.RootElement.Clone());
+    }
+
+    private async Task<string> ScalarAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(fixture.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return Convert.ToString(await command.ExecuteScalarAsync())!;
     }
 
     private static string[] Keys(JsonElement body) => body.EnumerateObject().Select(p => p.Name).ToArray();

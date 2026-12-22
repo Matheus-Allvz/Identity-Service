@@ -1,7 +1,6 @@
 using System.Data;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
@@ -25,15 +24,10 @@ public static class MyProjectsEndpoint
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var (userId, familyId, now) = (authContext.UserId!.Value, authContext.FamilyId!.Value, timeProvider.GetUtcNow());
-
         // As duas leituras saem do mesmo instante: uma suspensão ou um rebaixamento entre elas não mistura permissões.
         await using var tx = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
-        var user = await dbContext.UserAccounts.AsNoTracking()
-            .Where(AccountStatusRule.CanUseSessionFilter())
-            .Where(u => u.Id == userId && dbContext.RefreshTokens.Any(r =>
-                r.FamilyId == familyId && r.UserId == userId && r.Status == RefreshTokenStatus.ACTIVE && r.ExpiresAt > now))
+        var user = await dbContext.AccountWithLiveSession(authContext, timeProvider.GetUtcNow())
             .Select(u => new { u.Id, u.Email, u.Name, u.PlatformRole })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new ApiErrorException("ERR-AUTH-002", "Token de acesso ausente, inválido, expirado ou revogado");
@@ -41,7 +35,7 @@ public static class MyProjectsEndpoint
         var active = dbContext.Projects.AsNoTracking().Where(p => p.Status == ProjectStatus.ACTIVE);
         var allowed = user.PlatformRole == PlatformRole.PLATFORM_ADMIN
             ? active.Select(p => new { Project = p, Role = ProjectRole.ADMIN })
-            : active.Join(dbContext.ProjectAccesses.Where(a => a.UserId == userId), p => p.Id, a => a.ProjectId,
+            : active.Join(dbContext.ProjectAccesses.Where(a => a.UserId == user.Id), p => p.Id, a => a.ProjectId,
                 (p, a) => new { Project = p, a.Role });
         var projects = await allowed
             .OrderBy(x => x.Project.SortOrder).ThenBy(x => x.Project.Name).ThenBy(x => x.Project.Slug)

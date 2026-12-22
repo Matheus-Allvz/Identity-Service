@@ -8,11 +8,13 @@ using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
+using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -90,6 +92,15 @@ public class M01ExcluirUsuarioTests
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// O filtro só deixa passar um PLATFORM_ADMIN ativo, que contaria na proteção do último. Este ator passa pelo filtro e é
+    /// suspenso antes da primeira leitura do handler.
+    /// </summary>
+    private static Action<IServiceCollection> SuspendAfterFilter(string cs, Guid actorId) => s =>
+        s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new BeforeRead(sql => sql.Contains("refresh_token")
+            ? Task.CompletedTask
+            : ExecAsync(cs, $"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{actorId}' AND status = 'ACTIVE'"))));
+
     private async Task<string> NewDatabaseAsync()
     {
         var master = _fixture.GetConnectionString();
@@ -135,10 +146,10 @@ public class M01ExcluirUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, string? connectionString = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId, connectionString), PlatformRole: role)).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -474,25 +485,26 @@ public class M01ExcluirUsuarioTests
     }
 
     /// <summary>
-    /// Banco próprio: no banco compartilhado sempre há outros PLATFORM_ADMIN. O ator existe no banco (FK de
-    /// <c>deleted_by</c>) mas não conta como PLATFORM_ADMIN ativo, para o alvo ser o último.
+    /// Banco próprio: no banco compartilhado sempre há outros PLATFORM_ADMIN. O ator deixa de contar como
+    /// PLATFORM_ADMIN ativo entre o filtro e o handler, para o alvo ser o último.
     /// </summary>
     [Fact(Timeout = 180000)]
     public async Task AC_005_17_UltimoPlatformAdminAtivo_Recebe409_ComOutroAtivoPassa()
     {
         var cs = await NewDatabaseAsync();
-        var ator = await SeedAsync("SUSPENDED", "PLATFORM_ADMIN", connectionString: cs);
+        var ator = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
         var ultimo = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
         await SeedAsync("SUSPENDED", "PLATFORM_ADMIN", connectionString: cs); // não conta
 
-        await using var factory = Criar(cs);
+        await using var factory = Criar(cs, SuspendAfterFilter(cs, ator.Id));
         var client = factory.CreateClient();
 
-        await Is(await Delete(client, Token(ator.Id), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
+        await Is(await Delete(client, Token(ator.Id, connectionString: cs), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
         Assert.Equal("ACTIVE", (await EstadoAsync(ultimo.Id, cs)).Status);
 
         await SeedAsync("LOCKED", "PLATFORM_ADMIN", locked: true, connectionString: cs); // LOCKED conta como ativo
-        await Is(await Delete(client, Token(ator.Id), ultimo.Id), HttpStatusCode.NoContent);
+        await ExecAsync(cs, $"UPDATE user_account SET status = 'ACTIVE' WHERE id = '{ator.Id}'"); // de novo só até o filtro
+        await Is(await Delete(client, Token(ator.Id, connectionString: cs), ultimo.Id), HttpStatusCode.NoContent);
         Assert.Equal("DELETED", (await EstadoAsync(ultimo.Id, cs)).Status);
     }
 
@@ -637,12 +649,13 @@ public class M01ExcluirUsuarioTests
     public async Task AC_005_13_SoPlatformAdmin_SenaoRecebe403()
     {
         var admin = await SeedAdminAsync();
+        var comum = await SeedAsync();
         var alvo = await SeedAsync();
         await using var factory = Criar();
         var client = factory.CreateClient();
         await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
 
-        await Is(await Restore(client, Token(admin.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Restore(client, Token(comum.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         Assert.Equal("DELETED", (await EstadoAsync(alvo.Id)).Status);
         Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_RESTORED"));
     }

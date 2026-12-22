@@ -375,7 +375,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
             "INSERT INTO user_account (id, email, password_hash, name, status, platform_role, created_at, updated_at) VALUES " +
             $"('{id}', 'admin@example.test', '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g', 'Admin', 'ACTIVE', 'PLATFORM_ADMIN', now(), now())");
         var token = factory.Services.GetRequiredService<ITokenIssuer>()
-            .Issue(new AccessTokenClaims(id, Guid.NewGuid(), PlatformRole.PLATFORM_ADMIN)).AccessToken;
+            .Issue(new AccessTokenClaims(id, fixture.OpenSession(id), PlatformRole.PLATFORM_ADMIN)).AccessToken;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return (client, id);
     }

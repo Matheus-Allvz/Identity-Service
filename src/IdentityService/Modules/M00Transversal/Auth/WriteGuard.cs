@@ -4,16 +4,15 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 namespace IdentityService.Modules.M00Transversal.Auth;
 
 /// <summary>
-/// Regras de autorização das rotas autenticadas (ADR-27 §2.2), sempre pelo token (RT-1; o corpo nunca concede poder):
-/// administração da plataforma ou titular da conta, nada além disso.
+/// Regras de autorização das rotas autenticadas (ADR-27 §2.2; RT-1: o corpo nunca concede poder): administração da
+/// plataforma, pelo papel no banco, ou titular da conta, pelo token. Nada além disso.
 /// </summary>
 public static class WriteGuard
 {
     /// <summary>Rotas de administração (aplicada pelo filtro <see cref="Auth.RequirePlatformAdmin"/>) → senão <c>403 ERR-CTX-007</c>.</summary>
-    public static void RequirePlatformAdmin(IAuthContext auth)
+    public static void RequirePlatformAdmin(PlatformRole role)
     {
-        ArgumentNullException.ThrowIfNull(auth);
-        if (!IsPlatformAdmin(auth))
+        if (role != PlatformRole.PLATFORM_ADMIN)
             throw Forbidden();
     }
 
@@ -25,12 +24,10 @@ public static class WriteGuard
     {
         ArgumentNullException.ThrowIfNull(auth);
         var isSelf = auth.UserId == userId;
-        if (!isSelf && !(allowPlatformAdmin && IsPlatformAdmin(auth)))
+        if (!isSelf && !(allowPlatformAdmin && auth.PlatformRole == PlatformRole.PLATFORM_ADMIN))
             throw Forbidden();
         return isSelf;
     }
-
-    private static bool IsPlatformAdmin(IAuthContext auth) => auth.PlatformRole == PlatformRole.PLATFORM_ADMIN;
 
     private static ApiErrorException Forbidden() => new("ERR-CTX-007", "Permissão insuficiente");
 }

@@ -8,11 +8,13 @@ using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
+using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -87,6 +89,15 @@ public class M01AnonimizarUsuarioTests
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// O filtro só deixa passar um PLATFORM_ADMIN ativo, que contaria na proteção do último. Este ator passa pelo filtro e é
+    /// suspenso antes da primeira leitura do handler.
+    /// </summary>
+    private static Action<IServiceCollection> SuspendAfterFilter(string cs, Guid actorId) => s =>
+        s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new BeforeRead(sql => sql.Contains("refresh_token")
+            ? Task.CompletedTask
+            : ExecAsync(cs, $"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{actorId}' AND status = 'ACTIVE'"))));
+
     private async Task<string> NewDatabaseAsync()
     {
         var master = _fixture.GetConnectionString();
@@ -132,10 +143,10 @@ public class M01AnonimizarUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, string? connectionString = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId, connectionString), PlatformRole: role)).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -414,11 +425,11 @@ public class M01AnonimizarUsuarioTests
     public async Task AC_015_6_UltimoPlatformAdminAtivo_Recebe409_ERedisForaDoAr_Responde503SemMudarNada()
     {
         var cs = await NewDatabaseAsync();
-        var ator = await SeedAsync("SUSPENDED", "PLATFORM_ADMIN", connectionString: cs);
+        var ator = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
         var ultimo = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
-        await using (var factory = Criar(cs))
+        await using (var factory = Criar(cs, SuspendAfterFilter(cs, ator.Id)))
         {
-            await Is(await Anonymize(factory.CreateClient(), Token(ator.Id), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
+            await Is(await Anonymize(factory.CreateClient(), Token(ator.Id, connectionString: cs), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
             Assert.Equal("ACTIVE", (await EstadoAsync(ultimo.Id, cs)).Status);
         }
 

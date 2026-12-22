@@ -54,7 +54,7 @@ public class M01PedidoAnonimizacaoTests
     private string CreateToken(Guid userId, PlatformRole platformRole = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId), PlatformRole: platformRole)).AccessToken;
     }
 
     private sealed record Scenario(Guid PlatformAdmin, Guid Target, Guid Other);

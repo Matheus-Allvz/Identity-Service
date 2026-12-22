@@ -3,7 +3,9 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Middleware;
+using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -14,7 +16,8 @@ namespace IdentityService.Tests;
 
 /// <summary>Regras de autorização (ADR-27 §2.2): só PLATFORM_ADMIN ou titular, com 403 no formato de erro.</summary>
 [Trait("Fase", "GestaoUsuarios")]
-public class M00GestaoUsuariosGuardiaoTests
+[Collection("SharedContainers")]
+public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
 {
     private static readonly Guid Self = Guid.Parse("01900000-0000-7000-8000-0000000000c1");
     private static readonly Guid Other = Guid.Parse("01900000-0000-7000-8000-0000000000c2");
@@ -22,6 +25,16 @@ public class M00GestaoUsuariosGuardiaoTests
     private static AuthContext PlatformAdmin() => new() { UserId = Self, PlatformRole = PlatformRole.PLATFORM_ADMIN };
 
     private static AuthContext CommonUser() => new() { UserId = Self, PlatformRole = PlatformRole.NONE };
+
+    /// <summary>Conta do ator com este papel e uma sessão ativa no banco, que é onde o filtro confere.</summary>
+    private async Task<Guid> SeedSelfAsync(PlatformRole role)
+    {
+        await fixture.CleanDatabaseAsync();
+        await using var db = fixture.CreateDbContext();
+        db.UserAccounts.Add(new UserAccount { Id = Self, Email = "ator@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Ator", PlatformRole = role, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        return fixture.OpenSession(Self);
+    }
 
     private static string? Outcome(Action action)
     {
@@ -32,9 +45,8 @@ public class M00GestaoUsuariosGuardiaoTests
     [Fact]
     public void RT_1_Matriz_SoPlatformAdmin()
     {
-        Assert.Null(Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformAdmin())));
-        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(CommonUser())));
-        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(new AuthContext())));
+        Assert.Null(Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformRole.PLATFORM_ADMIN)));
+        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformRole.NONE)));
     }
 
     [Theory]
@@ -45,7 +57,9 @@ public class M00GestaoUsuariosGuardiaoTests
     public async Task T004_FiltroDeAdministracao_SemToken401_SemPapel403(bool authenticated, PlatformRole? role, string? expected)
     {
         var auth = new AuthContext { IsAuthenticated = authenticated, PlatformRole = role };
-        await using var services = new ServiceCollection().AddSingleton<IAuthContext>(auth).BuildServiceProvider();
+        if (authenticated) (auth.UserId, auth.FamilyId) = (Self, await SeedSelfAsync(role!.Value));
+        await using var services = new ServiceCollection().AddSingleton<IAuthContext>(auth).AddSingleton(TimeProvider.System)
+            .AddScoped(_ => fixture.CreateDbContext()).BuildServiceProvider();
         var context = EndpointFilterInvocationContext.Create(new DefaultHttpContext { RequestServices = services });
         var reached = false;
 
@@ -84,8 +98,11 @@ public class M00GestaoUsuariosGuardiaoTests
         builder.WebHost.UseTestServer();
         builder.Services.AddRouting();
         builder.Services.AddScoped<IAuthContext, AuthContext>();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddScoped(_ => fixture.CreateDbContext());
 
         AuthContext current = CommonUser();
+        var family = await SeedSelfAsync(PlatformRole.NONE);
         await using var app = builder.Build();
         app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
         app.Use((ctx, next) =>
@@ -94,6 +111,7 @@ public class M00GestaoUsuariosGuardiaoTests
             var auth = (AuthContext)ctx.RequestServices.GetRequiredService<IAuthContext>();
             auth.IsAuthenticated = true;
             auth.UserId = current.UserId;
+            auth.FamilyId = family;
             auth.PlatformRole = current.PlatformRole;
             return next(ctx);
         });
@@ -122,6 +140,7 @@ public class M00GestaoUsuariosGuardiaoTests
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Delete, Self));
 
         current = PlatformAdmin();
+        family = await SeedSelfAsync(PlatformRole.PLATFORM_ADMIN);
         Assert.Equal((HttpStatusCode.NoContent, null), await Call(HttpMethod.Delete, Other));
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Get, Other));
 

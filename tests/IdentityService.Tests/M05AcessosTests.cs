@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -13,7 +12,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -484,16 +482,6 @@ public class M05AcessosTests(TestcontainersFixture fixture)
     }
 
     // ---------- Apoio ----------
-
-    private sealed class BeforeRead(Func<string, Task> action) : DbCommandInterceptor
-    {
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            await action(command.CommandText);
-            return result;
-        }
-    }
 
     private static string[] Keys(JsonElement body) => body.EnumerateObject().Select(p => p.Name).ToArray();
 

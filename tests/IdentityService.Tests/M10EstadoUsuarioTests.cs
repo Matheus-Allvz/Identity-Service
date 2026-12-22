@@ -83,7 +83,7 @@ public class M10EstadoUsuarioTests
     private string CreateToken(Guid userId, PlatformRole platformRole = PlatformRole.NONE)
     {
         var issuer = CreateIssuer();
-        var claims = new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole);
+        var claims = new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId), PlatformRole: platformRole);
         return issuer.Issue(claims).AccessToken;
     }
 
@@ -351,10 +351,11 @@ public class M10EstadoUsuarioTests
     [InlineData(PlatformRole.NONE, 403, "ERR-CTX-007")]
     public async Task CA_10_4_AlvoInexistenteDevolve404Ou403(PlatformRole ator, int statusEsperado, string erroEsperado)
     {
+        var (adminId, comumId, _) = await SeedSuspensionScenarioAsync();
         await using var app = CreateTestApp();
         await app.StartAsync();
         var client = app.GetTestClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Guid.NewGuid(), ator));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(ator == PlatformRole.PLATFORM_ADMIN ? adminId : comumId, ator));
 
         var response = await client.PatchAsync($"/api/v1/users/{Guid.NewGuid():D}/status", SuspendBody());
 
