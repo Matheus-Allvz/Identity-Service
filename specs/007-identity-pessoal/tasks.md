@@ -171,6 +171,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
 - Requisito: `LockUserAccountAsync` exige transação aberta (`ProtectionRules.RequireTransaction`); os testes que revogam fora de transação são adaptados.
 - Requisito, em commit próprio: corpo JSON com texto Unicode inválido (`"\ud800"`), em valor ou nome de chave, responde 400 em todas as rotas, inclusive as anônimas; hoje dá 500.
+- Requisito: `UpdateUserEndpoint.cs:43` usa `FOR UPDATE` e causa deadlock e 500 quando dois administradores renomeiam um ao outro; usar `LockUserAccountAsync`.
 - Gate: padrão.
 - Status: todo
 
@@ -231,6 +232,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-012
 - Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
 - Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
+- Requisito: `CheckedAt` é a hora de início da chamada ao EP-51. Testar recusa com 401 e com 403.
 - Gate: padrão.
 - Status: todo
 
@@ -242,6 +244,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
 - Requisito, antes desta tarefa: a exportação de dados traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
+- Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
 - Gate: padrão.
 - Status: todo
 

@@ -30,12 +30,12 @@ public static class ProjectAccessEndpoints
 
         var rows = await dbContext.ProjectAccesses.AsNoTracking()
             .Where(a => a.ProjectId == projectId)
-            .Join(dbContext.UserAccounts, a => a.UserId, u => u.Id, (access, user) => new { access, user })
-            .OrderBy(r => r.user.Name).ThenBy(r => r.user.Email)
+            .Join(dbContext.UserAccounts, a => a.UserId, u => u.Id, (a, u) => new { u.Id, u.Email, u.Name, u.Status, a.Role, a.CreatedAt })
+            .OrderBy(r => r.Name).ThenBy(r => r.Email)
             .ToListAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(rows.Select(r => ToResponse(r.access, r.user)));
+        return Results.Ok(rows.Select(r => ToResponse(r.Id, r.Email, r.Name, r.Status, r.Role, r.CreatedAt)));
     }
 
     public static async Task<IResult> PutAsync(
@@ -86,7 +86,7 @@ public static class ProjectAccessEndpoints
         }
 
         httpContext.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(ToResponse(access, user));
+        return Results.Ok(ToResponse(user.Id, user.Email, user.Name, user.Status, access.Role, access.CreatedAt));
     }
 
     public static async Task<IResult> DeleteAsync(
@@ -158,10 +158,10 @@ public static class ProjectAccessEndpoints
 
     private static ApiErrorException NotFound() => new("ERR-CTX-008", "Recurso de domínio não encontrado");
 
-    private static object ToResponse(ProjectAccess access, UserAccount user) => new
+    private static object ToResponse(Guid id, string email, string name, UserStatus status, ProjectRole role, DateTimeOffset createdAt) => new
     {
-        user = new { id = user.Id.ToString("D"), email = user.Email, name = user.Name, status = user.Status.ToString() },
-        role = access.Role.ToString(),
-        created_at = access.CreatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        user = new { id = id.ToString("D"), email, name, status = status.ToString() },
+        role = role.ToString(),
+        created_at = createdAt.ToString("yyyy-MM-ddTHH:mm:ssZ")
     };
 }

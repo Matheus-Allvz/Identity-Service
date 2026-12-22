@@ -71,7 +71,8 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MyProjectsResponse" } } }
           },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002` token ausente, inválido ou expirado, sessão revogada ou vencida, ou conta que não vale mais" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` todas as sessões da conta foram revogadas (suspensão, exclusão, troca de senha)" }
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` todas as sessões da conta foram revogadas (suspensão, exclusão, troca de senha)" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível" }
         }
       }
     },

@@ -1,3 +1,4 @@
+using System.Data;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login;
@@ -25,6 +26,9 @@ public static class MyProjectsEndpoint
         CancellationToken cancellationToken)
     {
         var (userId, familyId, now) = (authContext.UserId!.Value, authContext.FamilyId!.Value, timeProvider.GetUtcNow());
+
+        // As duas leituras saem do mesmo instante: uma suspensão ou um rebaixamento entre elas não mistura permissões.
+        await using var tx = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
         var user = await dbContext.UserAccounts.AsNoTracking()
             .Where(AccountStatusRule.CanUseSessionFilter())

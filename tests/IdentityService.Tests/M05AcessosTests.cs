@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -5,11 +6,14 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -30,13 +34,18 @@ public class M05AcessosTests(TestcontainersFixture fixture)
     private const string AccessEvents =
         "SELECT coalesce(string_agg(event_type || ' ' || (metadata->>'role'), ',' ORDER BY id), '') FROM auth_audit_log WHERE event_type LIKE 'PROJECT_ACCESS%'";
 
-    private WebApplicationFactory<Program> CreateFactory() =>
+    private WebApplicationFactory<Program> CreateFactory(Func<string, Task>? beforeRead = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
-            builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(new TestSigningKey("key-2026-01")));
+            builder.ConfigureTestServices(s =>
+            {
+                s.AddSingleton<ISigningKey>(new TestSigningKey("key-2026-01"));
+                if (beforeRead is not null)
+                    s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new BeforeRead(beforeRead)));
+            });
         });
 
     // ---------- EP-53 ----------
@@ -89,6 +98,23 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         }
 
         Assert.Equal(2, (await SendAsync(admin.Client, HttpMethod.Get, $"{Projects}/{project}/access")).Body.GetArrayLength());
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_3_lista_nao_le_o_hash_da_senha()
+    {
+        var reads = new List<string>();
+        await using var factory = CreateFactory(sql => { reads.Add(sql); return Task.CompletedTask; });
+        var admin = await AdminAsync(factory);
+        var project = await ProjectAsync(admin.Client, "planner");
+        await PutAsync(admin.Client, project, await SeedAsync("Bruno", "bruno@example.test"), "USER");
+        reads.Clear();
+
+        Assert.Equal(1, (await SendAsync(admin.Client, HttpMethod.Get, $"{Projects}/{project}/access")).Body.GetArrayLength());
+
+        Assert.Contains(reads, sql => sql.Contains("FROM project_access"));
+        Assert.DoesNotContain(reads, sql => sql.Contains("password_hash"));
     }
 
     [Fact(Timeout = 60000)]
@@ -332,6 +358,29 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         Assert.Equal("NONE", (await SendAsync(admin.Client, HttpMethod.Get, Mine)).Body.GetProperty("user").GetProperty("platform_role").GetString());
     }
 
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_004_1_ep51_le_conta_e_projetos_do_mesmo_instante()
+    {
+        // Ordem forçada: entre a leitura da conta e a dos projetos, o administrador é rebaixado e nasce um projeto.
+        var armed = false;
+        await using var factory = CreateFactory(async sql =>
+        {
+            if (!armed || !sql.Contains("FROM project AS")) return;
+            armed = false;
+            await ScalarAsync("UPDATE user_account SET platform_role = 'NONE'; " +
+                              "INSERT INTO project SELECT gen_random_uuid(), 'depois', 'Depois', url, icon, status, 9, created_at, updated_at FROM project");
+        });
+        var admin = await AdminAsync(factory);
+        await ProjectAsync(admin.Client, "planner");
+
+        armed = true;
+        Assert.Equal("planner:ADMIN", await MineAsync(admin.Client));
+        Assert.False(armed);
+        Assert.Equal("planner,depois", await ScalarAsync("SELECT string_agg(slug, ',' ORDER BY sort_order) FROM project"));
+        Assert.Equal("", await MineAsync(admin.Client));
+    }
+
     [Theory(Timeout = 60000)]
     [Trait("Category", "e2e")]
     [InlineData("remover acesso")]
@@ -435,6 +484,16 @@ public class M05AcessosTests(TestcontainersFixture fixture)
     }
 
     // ---------- Apoio ----------
+
+    private sealed class BeforeRead(Func<string, Task> action) : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            await action(command.CommandText);
+            return result;
+        }
+    }
 
     private static string[] Keys(JsonElement body) => body.EnumerateObject().Select(p => p.Name).ToArray();
 
