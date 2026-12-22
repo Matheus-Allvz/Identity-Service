@@ -1382,6 +1382,60 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.DoesNotContain(reads, sql => sql.Contains("password_hash"));
     }
 
+    // ---- Nome da conta: mesma regra do nome do projeto ----
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("\U0001F600", false)] // um caractere só, em duas unidades UTF-16
+    [InlineData("Ana\nMaria", false)]
+    [InlineData("Ana\r\nMaria", false)]
+    [InlineData("Ana\u0007Maria", false)]
+    [InlineData("Ana\u0085Maria", false)]
+    [InlineData("\u202EairaM anA", false)]
+    [InlineData("Ana\u2066Maria", false)]
+    [InlineData("Ana\u200BMaria", false)]
+    [InlineData("José D'Ávila-Conceição", true)]
+    [InlineData("Zoë O’Brien", true)]
+    [InlineData("Ana \U0001F600", true)]
+    [InlineData("\U0001F469\u200D\U0001F469\u200D\U0001F467 Família", true)]
+    public async Task AC_005_2_nome_da_conta_segue_a_regra_do_projeto_na_criacao_e_na_edicao(string name, bool accepted)
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        var created = await CreateAsync(client, Body(name: name));
+        var renamed = await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name }));
+
+        if (accepted)
+        {
+            Assert.Equal((HttpStatusCode.Created, HttpStatusCode.OK), (created.StatusCode, renamed.StatusCode));
+            Assert.Equal($"{name}|{name}", await ScalarAsync("SELECT string_agg(name, '|') FROM user_account"));
+            return;
+        }
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (created.StatusCode, renamed.StatusCode));
+        Assert.Equal(("ERR-VAL-001", "ERR-VAL-001"), (await ErrorCodeAsync(created), await ErrorCodeAsync(renamed)));
+        Assert.Equal("Admin", await ScalarAsync("SELECT string_agg(name, '|') FROM user_account"));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_nome_da_conta_conta_caracteres_e_nao_unidades_UTF16()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        var longest = string.Concat(Enumerable.Repeat("\U0001F600", 160));
+
+        Assert.Equal(HttpStatusCode.Created, (await CreateAsync(client, Body(name: longest))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name = longest }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(client, Body("outra@example.test", longest + "a"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name = longest + "a" }))).StatusCode);
+    }
+
     // ---- Último administrador (T-009) ----
 
     private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status) =>

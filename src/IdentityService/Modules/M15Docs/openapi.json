@@ -512,7 +512,7 @@
                 "required": ["email", "name", "platform_role"],
                 "properties": {
                   "email": { "type": "string", "minLength": 5, "maxLength": 320 },
-                  "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados; sem controle nem formatação invisível (U+200D só em emoji composto)" },
                   "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }
                 }
               },
@@ -535,7 +535,7 @@
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `name` fora de 2 a 160 ou `platform_role` fora de `NONE` e `PLATFORM_ADMIN`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `name` inválido ou `platform_role` fora de `NONE` e `PLATFORM_ADMIN`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida" },
@@ -632,7 +632,7 @@
         "description": "Só o titular ou o `PLATFORM_ADMIN` (senão `403`). Corpo `{name}` de 2 a 160 caracteres após o trim; qualquer outra chave (inclusive `email`, que tem fluxo próprio) → `400`. Não revoga sessões. Auditoria `USER_UPDATED` `{field: name, old_name, new_name}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160 } } } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados; sem controle nem formatação invisível (U+200D só em emoji composto)" } } } } } },
         "responses": {
           "200": { "description": "Conta com o nome atualizado" },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },

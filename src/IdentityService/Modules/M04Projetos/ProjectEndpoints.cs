@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal;
@@ -66,7 +64,7 @@ public static partial class ProjectEndpoints
         {
             Id = Guid.CreateVersion7(now),
             Slug = slug,
-            Name = ReadName(root),
+            Name = StrictJson.ReadName(root),
             Url = ReadUrl(root),
             Icon = root.TryGetProperty("icon", out _) ? ReadIcon(root) : string.Empty,
             SortOrder = root.TryGetProperty("sort_order", out _) ? ReadSortOrder(root) : 0,
@@ -103,7 +101,7 @@ public static partial class ProjectEndpoints
         bool Has(string key) => root.TryGetProperty(key, out _);
 
         // Tudo é validado antes de tocar no banco.
-        var name = Has("name") ? ReadName(root) : null;
+        var name = Has("name") ? StrictJson.ReadName(root) : null;
         var url = Has("url") ? ReadUrl(root) : null;
         var icon = Has("icon") ? ReadIcon(root) : null;
         int? sortOrder = Has("sort_order") ? ReadSortOrder(root) : null;
@@ -147,17 +145,11 @@ public static partial class ProjectEndpoints
         return Results.Ok(ToResponse(project));
     }
 
-    private static string ReadName(JsonElement root)
-    {
-        var name = StrictJson.ReadString(root, "name").Trim();
-        return Length(name) is >= 2 and <= 160 && IsClean(name) ? name : throw Invalid();
-    }
-
     private static string ReadUrl(JsonElement root)
     {
         var url = StrictJson.ReadString(root, "url");
         // O regex fecha o que o Uri aceita com folga (barra invertida, "https:host", espaço); o Uri recusa host e porta ruins.
-        return Length(url) <= 2048 && UrlRegex().IsMatch(url) && Uri.TryCreate(url, UriKind.Absolute, out _)
+        return StrictJson.Length(url) <= 2048 && UrlRegex().IsMatch(url) && Uri.TryCreate(url, UriKind.Absolute, out _)
             ? url
             : throw Invalid();
     }
@@ -165,7 +157,7 @@ public static partial class ProjectEndpoints
     private static string ReadIcon(JsonElement root)
     {
         var icon = StrictJson.ReadString(root, "icon");
-        return Length(icon) <= 64 && IsClean(icon) ? icon : throw Invalid();
+        return StrictJson.Length(icon) <= 64 && StrictJson.IsClean(icon) ? icon : throw Invalid();
     }
 
     private static int ReadSortOrder(JsonElement root)
@@ -180,18 +172,6 @@ public static partial class ProjectEndpoints
         nameof(ProjectStatus.SUSPENDED) => ProjectStatus.SUSPENDED,
         _ => throw Invalid()
     };
-
-    // Sem controle (Cc) nem formatação invisível (Cf). Exceção: o U+200D que une emoji composto, entre dois visíveis.
-    private static bool IsClean(string text)
-    {
-        var runes = text.EnumerateRunes().ToArray();
-        static bool Hidden(Rune r) => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format;
-        static bool Visible(Rune r) => !Hidden(r) && !Rune.IsWhiteSpace(r);
-        return !runes.Where((r, i) => Hidden(r) &&
-            !(r.Value == 0x200D && i > 0 && i < runes.Length - 1 && Visible(runes[i - 1]) && Visible(runes[i + 1]))).Any();
-    }
-
-    private static int Length(string text) => text.EnumerateRunes().Count();
 
     private static ApiErrorException Invalid() => new("ERR-VAL-001", "Pedido inválido ou malformado");
 

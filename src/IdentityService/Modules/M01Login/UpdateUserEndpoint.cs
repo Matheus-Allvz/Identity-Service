@@ -15,9 +15,6 @@ namespace IdentityService.Modules.M01Login;
 /// </summary>
 public static class UpdateUserEndpoint
 {
-    public const int MinNameLength = 2;
-    public const int MaxNameLength = 160;
-
     public static async Task<IResult> HandleAsync(
         string user_id,
         HttpContext httpContext,
@@ -76,7 +73,7 @@ public static class UpdateUserEndpoint
         });
     }
 
-    /// <summary>Corpo estrito <c>{"name": string}</c>, com trim, 2 a 160 caracteres; outra chave (inclusive <c>email</c>) → 400.</summary>
+    /// <summary>Corpo estrito <c>{"name": string}</c>, na regra de <see cref="StrictJson.ReadName"/>; outra chave (inclusive <c>email</c>) → 400.</summary>
     private static async Task<string> ReadNameAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(request.Body, leaveOpen: true);
@@ -89,13 +86,9 @@ public static class UpdateUserEndpoint
             if (root.ValueKind == JsonValueKind.Object)
             {
                 var props = root.EnumerateObject().ToList();
-                if (props.Count == 1 && props[0].Name == "name" && props[0].Value.ValueKind == JsonValueKind.String)
+                if (props.Count == 1 && props[0].Name == "name")
                 {
-                    var name = props[0].Value.GetString()!.Trim();
-                    if (name.Length is >= MinNameLength and <= MaxNameLength && !name.Contains('\0'))
-                    {
-                        return name;
-                    }
+                    return StrictJson.ReadName(root);
                 }
             }
         }
