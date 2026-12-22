@@ -24,8 +24,11 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     private static readonly string[] AdminRoutes =
     [
         "DELETE /api/v1/users/{user_id}",
+        "GET /api/v1/projects",
         "GET /api/v1/users/{user_id}/audit-events",
+        "PATCH /api/v1/projects/{id}",
         "PATCH /api/v1/users/{user_id}/status",
+        "POST /api/v1/projects",
         "POST /api/v1/users",
         "POST /api/v1/users/{user_id}/anonymize",
         "POST /api/v1/users/{user_id}/invite",
@@ -78,7 +81,11 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
 
             // Com o papel, passa do filtro: alvo inexistente ou corpo vazio é problema do handler.
             var admin = await SendAsync(client, method, path, Guid.NewGuid().ToString("D"), adminToken);
-            Assert.True(admin.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest, $"{method} {path}: {admin.Status} para o administrador");
+            // A lista de projetos não tem alvo nem corpo: para o administrador é 200.
+            var passou = $"{method} {path}" == "GET /api/v1/projects"
+                ? admin.Status == HttpStatusCode.OK
+                : admin.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest;
+            Assert.True(passou, $"{method} {path}: {admin.Status} para o administrador");
         }
     }
 
@@ -157,14 +164,15 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
 
     private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string method, string path, string userId, string? token)
     {
-        var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{user_id}", userId));
+        var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{user_id}", userId).Replace("{id}", userId));
         if (token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
         var response = await client.SendAsync(request);
-        return (response.StatusCode, (await ReadAsync(response)).TryGetProperty("code", out var code) ? code.GetString() : null);
+        var body = await ReadAsync(response);
+        return (response.StatusCode, body.ValueKind == JsonValueKind.Object && body.TryGetProperty("code", out var code) ? code.GetString() : null);
     }
 
     private async Task<(Guid Id, string Email)> SeedAsync(string platformRole)

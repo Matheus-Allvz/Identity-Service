@@ -73,7 +73,7 @@ public class M11EsquemaTests
                     return Convert.ToString(await cmd.ExecuteScalarAsync())!;
                 }
 
-                Assert.Equal("__EFMigrationsHistory,auth_audit_log,refresh_token,user_account", await ScalarAsync(
+                Assert.Equal("__EFMigrationsHistory,auth_audit_log,project,refresh_token,user_account", await ScalarAsync(
                     "SELECT string_agg(tablename, ',' ORDER BY tablename COLLATE \"C\") FROM pg_tables WHERE schemaname = 'public'"));
                 Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_policies"));
                 Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_class WHERE relrowsecurity OR relforcerowsecurity"));
@@ -92,7 +92,7 @@ public class M11EsquemaTests
                 // Papel da aplicação: existe, sem DELETE em tabela nenhuma e sem UPDATE na auditoria
                 Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM pg_roles WHERE rolname = 'identity_app'"));
                 Assert.Equal(
-                    "auth_audit_log:INSERT,auth_audit_log:SELECT,refresh_token:INSERT,refresh_token:SELECT,refresh_token:UPDATE,user_account:INSERT,user_account:SELECT,user_account:UPDATE",
+                    "auth_audit_log:INSERT,auth_audit_log:SELECT,project:INSERT,project:SELECT,project:UPDATE,refresh_token:INSERT,refresh_token:SELECT,refresh_token:UPDATE,user_account:INSERT,user_account:SELECT,user_account:UPDATE",
                     await ScalarAsync("SELECT string_agg(table_name || ':' || privilege_type, ',' ORDER BY table_name, privilege_type) FROM information_schema.role_table_grants WHERE grantee = 'identity_app'"));
             }
 

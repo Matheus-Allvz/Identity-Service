@@ -9,9 +9,11 @@ public static class StrictJson
 {
     /// <summary>
     /// Lê o corpo como objeto JSON estrito: não vazio, objeto, sem chave duplicada, desconhecida ou nula,
-    /// sem NUL em textos, e com exatamente todas as chaves permitidas (todas obrigatórias).
+    /// sem NUL em textos, e com as chaves obrigatórias. Sem <paramref name="requiredKeys"/>, todas as permitidas são
+    /// obrigatórias.
     /// </summary>
-    public static async Task<JsonElement> ReadObjectAsync(HttpRequest request, HashSet<string> allowedKeys)
+    public static async Task<JsonElement> ReadObjectAsync(
+        HttpRequest request, HashSet<string> allowedKeys, IReadOnlyCollection<string>? requiredKeys = null)
     {
         request.EnableBuffering();
         using var reader = new StreamReader(request.Body, leaveOpen: true);
@@ -63,7 +65,7 @@ public static class StrictJson
             }
         }
 
-        if (seenKeys.Count != allowedKeys.Count)
+        if (!(requiredKeys ?? allowedKeys).All(seenKeys.Contains))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }

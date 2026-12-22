@@ -145,7 +145,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: `slug` repetido dá `409 ERR-CTX-005`; `slug` ou `url` inválidos dão `400 ERR-VAL-001`; `id` desconhecido dá `404 ERR-CTX-008`.
 - Tests: `M04ProjetosTests.cs` — `AC_005_1_...`, `AC_005_6_projeto_audita_ator_e_alvo`; `[Theory]` com `http://`, `javascript:`, `https://u:p@x`, vazio.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-008 — Acessos e lista da pessoa (EP-53, EP-51)
 - What: entidade `ProjectAccess` e as rotas de liberar, listar e remover. `GET /api/v1/auth/me/projects` devolve conta e projetos ativos; administrador recebe todos, com papel `ADMIN`. O EP-51 confere **no banco** se a família da sessão e a conta seguem ativas.
@@ -416,3 +416,4 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | Revisão da F1 | `PasswordResetPedidoTests.cs` usa `EmailMask`; `M10EstadoUsuarioTests.cs` perde a chamada a `AddM10EstadoUsuario`; `ArquiteturaStatusContaTests.cs` ganha `AcceptInviteEndpoint.cs` na lista fechada | Uma máscara de e-mail só, registro vazio e aceite que destrava a conta |
 | Revisão da F1 | `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` não concede mais o `USAGE`; `CA_01_4_Borda_...` virou `[Theory]` com 4 e 5 falhas anteriores; `AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_...` espera `503 ERR-SYS-002` exatos | Acréscimo ou aperto, nada saiu |
 | Revisão da F1 | `M09LogoutTests.cs`, `PessoalRotasRemovidasTests.cs`, `F03AceitacaoTests.cs` e `TokenHelper.cs`: `aud` passa de `b2b-platform` a `identity` | Público padrão novo |
+| T-007 | Nenhum removido. `PessoalAdministracaoTests.cs`: a lista fechada ganha as 3 rotas de projeto, `{id}` é preenchido como `{user_id}` e `GET /api/v1/projects` espera `200` do administrador. `M11EsquemaTests.cs`, `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs` passam a listar a tabela `project`, as permissões dela e os 3 tipos `PROJECT_*` | Acréscimo, nada saiu |

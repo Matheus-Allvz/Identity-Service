@@ -5,6 +5,7 @@ using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M04Projetos;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
@@ -168,6 +169,7 @@ app.UseM00Transversal();
 // Endpoints dos módulos
 app.MapM01Login();
 app.MapM02Refresh();
+app.MapM04Projetos();
 app.MapM07Chaves();
 app.MapM09Logout();
 app.MapM10EstadoUsuario();

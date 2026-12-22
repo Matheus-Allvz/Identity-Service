@@ -9,6 +9,7 @@ public class IdentityDbContext : DbContext
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
+    public DbSet<Project> Projects => Set<Project>();
 
     public IdentityDbContext(DbContextOptions<IdentityDbContext> options)
         : base(options)
@@ -115,6 +116,31 @@ public class IdentityDbContext : DbContext
             });
         });
 
+        // Projetos (ADR-27 §2.3); os limites são os da validação em ProjectEndpoints.
+        modelBuilder.Entity<Project>(entity =>
+        {
+            entity.ToTable("project");
+            entity.HasKey(e => e.Id).HasName("pk_project");
+            entity.Property(e => e.Slug).HasMaxLength(40).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(160).IsRequired();
+            entity.Property(e => e.Url).HasMaxLength(2048).IsRequired();
+            entity.Property(e => e.Icon).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+            entity.Property(e => e.SortOrder).IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz").IsRequired();
+
+            entity.HasIndex(e => e.Slug).IsUnique().HasDatabaseName("uq_project_slug");
+
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_project_slug", "slug ~ '^[a-z0-9][a-z0-9-]{1,39}$'");
+                t.HasCheckConstraint("ck_project_name", "name = btrim(name) AND char_length(name) >= 2");
+                t.HasCheckConstraint("ck_project_url", @"url ~* '^https://[^/?#@:[:space:]\\][^/?#@[:space:]\\]*([/?][^#[:space:]]*)?$'");
+                t.HasCheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
+            });
+        });
+
         // ENT-09 auth_audit_log
         modelBuilder.Entity<AuthAuditLog>(entity =>
         {
@@ -147,7 +173,8 @@ public class IdentityDbContext : DbContext
             {
                 t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED'," +
                     "'USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED'," +
-                    "'SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED')");
+                    "'SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED'," +
+                    "'PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
             });

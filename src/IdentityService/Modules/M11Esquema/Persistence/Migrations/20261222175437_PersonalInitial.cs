@@ -12,6 +12,29 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "project",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uuid", nullable: false),
+                    slug = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    name = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
+                    url = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: false),
+                    icon = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    status = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
+                    sort_order = table.Column<int>(type: "integer", nullable: false),
+                    created_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false),
+                    updated_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_project", x => x.id);
+                    table.CheckConstraint("ck_project_name", "name = btrim(name) AND char_length(name) >= 2");
+                    table.CheckConstraint("ck_project_slug", "slug ~ '^[a-z0-9][a-z0-9-]{1,39}$'");
+                    table.CheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
+                    table.CheckConstraint("ck_project_url", "url ~* '^https://[^/?#@:[:space:]\\\\][^/?#@[:space:]\\\\]*([/?][^#[:space:]]*)?$'");
+                });
+
+            migrationBuilder.CreateTable(
                 name: "user_account",
                 columns: table => new
                 {
@@ -72,7 +95,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_auth_audit_log", x => x.id);
-                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED')");
+                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED')");
                     table.CheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                     table.CheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
                     table.ForeignKey(
@@ -138,6 +161,12 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 columns: new[] { "user_id", "created_at" });
 
             migrationBuilder.CreateIndex(
+                name: "uq_project_slug",
+                table: "project",
+                column: "slug",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "ix_refresh_token_replaced_by_id",
                 table: "refresh_token",
                 column: "replaced_by_id");
@@ -185,7 +214,7 @@ GRANT identity_app TO CURRENT_USER;
 DO $$ BEGIN
   EXECUTE format('GRANT USAGE ON SCHEMA %I TO identity_app', current_schema());
 END $$;
-GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token TO identity_app;
+GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token, project TO identity_app;
 GRANT SELECT, INSERT ON auth_audit_log TO identity_app;
 ");
 
@@ -230,6 +259,9 @@ GRANT EXECUTE ON FUNCTION anonymize_user_audit(uuid) TO identity_app;
 
             migrationBuilder.DropTable(
                 name: "auth_audit_log");
+
+            migrationBuilder.DropTable(
+                name: "project");
 
             migrationBuilder.DropTable(
                 name: "refresh_token");

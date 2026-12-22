@@ -4,7 +4,7 @@
     "title": "Identity-Service API",
     "version": "1.1.0",
     "summary": "Autenticação, sessão e contas dos projetos pessoais.",
-    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity consultam a denylist e recusam na hora, exceto na revogação de uma única sessão.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (22):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`."
+    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity consultam a denylist e recusam na hora, exceto na revogação de uma única sessão.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (25):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`."
   },
   "servers": [
     { "url": "http://localhost:8080", "description": "Local" }
@@ -12,6 +12,7 @@
   "tags": [
     { "name": "Autenticação", "description": "Login e sessão" },
     { "name": "Governança", "description": "Contas, estado, sessões e auditoria" },
+    { "name": "Projetos", "description": "Cadastro dos projetos, só para PLATFORM_ADMIN" },
     { "name": "Infraestrutura", "description": "Chaves públicas e probes de saúde" }
   ],
   "paths": {
@@ -299,6 +300,90 @@
             "$ref": "#/components/responses/Problem",
             "description": "`ERR-VAL-003` e-mail malformado, senha fora da política (12 a 128 caracteres com maiúscula, minúscula, dígito e especial) ou igual à atual (neste último caso o código não é consumido)"
           }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "tags": ["Projetos"],
+        "operationId": "listProjects",
+        "summary": "Listar projetos",
+        "description": "Exige `PLATFORM_ADMIN`. A lista inteira, sem paginação, por `sort_order` e nome.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Projetos", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } } },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" }
+        }
+      },
+      "post": {
+        "tags": ["Projetos"],
+        "operationId": "createProject",
+        "summary": "Cadastrar projeto",
+        "description": "Exige `PLATFORM_ADMIN`. Nasce `ACTIVE`; `icon` ausente vira texto vazio e `sort_order` ausente vira 0. O `slug` não muda depois. Auditoria `PROJECT_CREATED`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["slug", "name", "url"],
+                "properties": {
+                  "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,39}$" },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados" },
+                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço" },
+                  "icon": { "type": "string", "maxLength": 64 },
+                  "sort_order": { "type": "integer", "format": "int32" }
+                }
+              },
+              "example": { "slug": "planner", "name": "Planner", "url": "https://planner.example.com", "icon": "calendar", "sort_order": 1 }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Projeto criado", "headers": { "Location": { "schema": { "type": "string" }, "description": "`/api/v1/projects/{id}`" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo ou campo inválido" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` `slug` já usado" }
+        }
+      }
+    },
+    "/api/v1/projects/{id}": {
+      "patch": {
+        "tags": ["Projetos"],
+        "operationId": "updateProject",
+        "summary": "Editar, suspender ou reativar projeto",
+        "description": "Exige `PLATFORM_ADMIN`. Parcial: campo ausente não muda; `slug` é recusado. Auditoria `PROJECT_UPDATED` para os campos e `PROJECT_STATUS_CHANGED` para o status; sem mudança, 200 sem auditoria.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados" },
+                  "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "`https` absoluta, sem usuário, fragmento ou espaço" },
+                  "icon": { "type": "string", "maxLength": 64 },
+                  "sort_order": { "type": "integer", "format": "int32" },
+                  "status": { "enum": ["ACTIVE", "SUSPENDED"] }
+                }
+              },
+              "example": { "status": "SUSPENDED" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Projeto como ficou", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, corpo ou campo inválido" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente" }
         }
       }
     },
@@ -725,6 +810,21 @@
     "schemas": {
       "Uuid": { "type": "string", "format": "uuid", "examples": ["01900000-0000-7000-8000-000000000010"] },
       "PlatformRole": { "enum": ["NONE", "PLATFORM_ADMIN"] },
+      "Project": {
+        "type": "object",
+        "required": ["id", "slug", "name", "url", "icon", "sort_order", "status", "created_at", "updated_at"],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Uuid" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "url": { "type": "string", "format": "uri" },
+          "icon": { "type": "string" },
+          "sort_order": { "type": "integer" },
+          "status": { "enum": ["ACTIVE", "SUSPENDED"] },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
       "UserStatus": { "enum": ["ACTIVE", "SUSPENDED"] },
       "Problem": {
         "type": "object",
