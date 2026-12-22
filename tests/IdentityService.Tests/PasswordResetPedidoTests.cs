@@ -667,20 +667,20 @@ public class PasswordResetPedidoTests
 
         var c = porTipo[MailMessageKind.InviteCode];
         Assert.Equal(convite, c.Email);
-        Assert.Equal("Seu convite para o Portal B2B", c.Content.Subject);
+        Assert.Equal("Seu convite para o Identity", c.Content.Subject);
         Assert.Contains(codigoConvite, c.Content.Text);
         Assert.Contains(codigoConvite, c.Content.Html);
         Assert.Contains("vale por 72 horas", c.Content.Text);
 
         var t = porTipo[MailMessageKind.EmailChangeCode];
         Assert.Equal(troca, t.Email);
-        Assert.Equal("Seu código para confirmar o novo e-mail no Portal B2B", t.Content.Subject);
+        Assert.Equal("Seu código para confirmar o novo e-mail no Identity", t.Content.Subject);
         Assert.Contains(codigoTroca, t.Content.Text);
         Assert.Contains("vale por 30 minutos", t.Content.Html);
 
         var a = porTipo[MailMessageKind.EmailChangedNotice];
         Assert.Equal(aviso, a.Email);
-        Assert.Equal("O e-mail da sua conta no Portal B2B foi alterado", a.Content.Subject);
+        Assert.Equal("O e-mail da sua conta no Identity foi alterado", a.Content.Subject);
         Assert.Contains("13/12/2026 às 12:00 (horário de Brasília)", a.Content.Text);
 
         Assert.DoesNotContain(amb.Mailer.Sent, s => s.Email == convite || s.Email == troca || s.Email == aviso);

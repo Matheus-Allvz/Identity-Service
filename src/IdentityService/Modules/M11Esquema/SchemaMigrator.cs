@@ -9,7 +9,7 @@ namespace IdentityService.Modules.M11Esquema;
 /// <summary>
 /// Migração no arranque. Primeiro compara, só com leitura, o histórico do banco com as migrações do assembly:
 /// sem pendentes, nenhum DDL roda (nem o CREATE TABLE IF NOT EXISTS do histórico), o que permite subir com um
-/// usuário só com DML (ambientes onde os DBAs aplicam o esquema). Com pendentes, aplica (AUTO_MIGRATE=true) ou falha.
+/// usuário só com DML (esquema aplicado por fora). Com pendentes, aplica (AUTO_MIGRATE=true) ou falha.
 /// </summary>
 public static class SchemaMigrator
 {
@@ -56,7 +56,7 @@ public static class SchemaMigrator
 
         if (!exists)
         {
-            var message = $"schema '{name}' não existe (DB_SCHEMA); aplicar o DDL dos DBAs. Nenhum DDL foi tentado.";
+            var message = $"schema '{name}' não existe (DB_SCHEMA); crie o schema antes de subir o serviço. Nenhum DDL foi tentado.";
             logger?.LogError("{Message}", message);
             throw new InvalidOperationException(message);
         }

@@ -7,14 +7,14 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>Prontidão para a AWS: DB_SSLMODE e falha clara sem o schema.</summary>
+/// <summary>DB_SSLMODE e falha clara quando o schema de DB_SCHEMA não existe.</summary>
 [Trait("Fase", "F00")]
 [Collection("SharedContainers")]
-public class AwsProntidaoTests
+public class SslModeESchemaTests
 {
     private readonly TestcontainersFixture _fixture;
 
-    public AwsProntidaoTests(TestcontainersFixture fixture)
+    public SslModeESchemaTests(TestcontainersFixture fixture)
     {
         _fixture = fixture;
     }
@@ -75,7 +75,7 @@ public class AwsProntidaoTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaMigrator.EnsureSchemaExistsAsync(conn, "usuarios"));
         Assert.Contains("schema 'usuarios' não existe", ex.Message);
-        Assert.Contains("DDL dos DBAs", ex.Message);
+        Assert.Contains("crie o schema antes de subir", ex.Message);
 
         // Nada criado: sem histórico e sem tabelas no public.
         Assert.Equal(0L, await ScalarAsync(conn,

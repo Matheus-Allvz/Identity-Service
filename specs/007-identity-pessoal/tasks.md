@@ -130,7 +130,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-006
 - Done when: `git grep -nE "Etapa[12]|Docs/|pages/|seed-demo|deploy\.sh"` só acha `.tekumi/`, `specs/` e a menção à tag no README; toda variável do `.env.example` é lida pelo código e vice-versa.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -398,3 +398,4 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-006 | `M08AcessosTests.cs`: `CA_18_4_Borda_VerificacaoUtilizadorSuspensoOuExcluido_CheckUserAsync` ganhou o caso `LOCKED`, aceito | Acréscimo, nada saiu |
 | T-006 | `M02AccessRevokerTests.cs`: o `FakeStore` perde `GetRevocableFamilyIdsAsync` e a lista `Families`; as contagens esperadas (2 sessões ao revogar todas, 1 ao revogar uma) não mudam | A contagem passou para depois da trava, dentro de `RevokeByUserAsync` |
 | T-006 | `ArquiteturaStatusContaTests.cs`: na lista fechada, `LoginEndpoint.cs`, `ChangePasswordEndpoint.cs` e `CredentialFailureHandler.cs` dão lugar a `CredentialCheck.cs` | Login e EP-16 decidem o status em um ponto só; a lista ficou menor |
+| T-021 | Nenhum removido. `AwsProntidaoTests` virou `SslModeESchemaTests`; `Schema_Inexistente_FalhaClaraSemDdl` confere a mensagem nova. Os assuntos de e-mail esperados em 5 arquivos trocaram "Portal B2B" por "Identity" | Adaptação |

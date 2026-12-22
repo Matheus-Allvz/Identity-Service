@@ -28,7 +28,7 @@ public class PasswordResetModelosTests
         var code = SampleCode();
         var email = PasswordResetEmailTemplates.Code(code, TimeSpan.FromMinutes(30));
 
-        Assert.Equal("Seu código para redefinir a senha do Portal B2B", email.Subject);
+        Assert.Equal("Seu código para redefinir a senha do Identity", email.Subject);
         foreach (var body in new[] { email.Html, email.Text })
         {
             Assert.Contains(code, body);
@@ -100,7 +100,7 @@ public class PasswordResetModelosTests
         var changedAt = new DateTimeOffset(2026, 12, 8, 17, 30, 0, TimeSpan.Zero);
         var email = PasswordResetEmailTemplates.PasswordChanged(changedAt);
 
-        Assert.Equal("Sua senha do Portal B2B foi alterada", email.Subject);
+        Assert.Equal("Sua senha do Identity foi alterada", email.Subject);
         foreach (var body in new[] { email.Html, email.Text })
         {
             Assert.Contains("foi redefinida em", body);
