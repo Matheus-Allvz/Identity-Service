@@ -1,0 +1,293 @@
+# Tarefas — Identity pessoal: login único dos projetos da VPS (feature `007-identity-pessoal`)
+
+**Aprovado**: sim, pela pessoa em 2026-12-22 (PRD, ADR-27 e estas tarefas; F1 autorizada)
+
+> **Origem:** `.tekumi/spec/007-identity-pessoal/prd.md` (REQ-001 a REQ-008) e `adr-027.md`. Quem executa lê os dois.
+> **Objetivo:** uma pessoa entra uma vez e abre só os projetos liberados; o administrador controla projetos, contas e acessos.
+> **Arquitetura:** `src/IdentityService` enxuto (sem Kafka e sem B2B) guarda contas, projetos e acessos. `src/AuthGateway`, novo, tem as telas, a sessão do navegador e a verificação que o Caddy chama.
+> **Stack:** .NET 10, ASP.NET Core, EF Core com PostgreSQL 17, Redis 7, xUnit com Testcontainers, Caddy 2.11.
+> **Execução por agente:** superpowers:subagent-driven-development ou superpowers:executing-plans, uma tarefa por vez.
+
+## Regras que valem para todas
+
+- Branch `ma/feat/identity-pessoal`, worktree `Identity-Service-pessoal`. Entra na `main` por PR ao fim de cada fatia, com o ok da pessoa. Commits locais autorizados na F1, um ou mais por tarefa, sem assinatura de ferramenta; push nunca sem pedido.
+- A versão da faculdade está na tag `faculdade-v1`. `Etapa1/`, `Etapa2/`, `Docs/` e `pages/` não são editadas; saem na T-021.
+- Repositório público: nenhum segredo, IP da VPS ou e-mail real em código, teste, log ou documento.
+- Escrever o teste do critério antes do código e vê-lo falhar pelo motivo certo.
+- **Teste existente:** só sai se testa um módulo removido na mesma tarefa. Se testa comportamento que continua, é adaptado sem perder asserção. Cada tarefa registra os removidos e o motivo em "Testes removidos", no fim deste arquivo.
+- **Migração:** da T-002 à T-004, quem muda o esquema acrescenta uma migração gerada pelo EF, para a suíte seguir verde. A T-005 junta tudo na `PersonalInitial`. Dali até a F6, quem muda o esquema **regenera** a `PersonalInitial`; não acrescenta outra.
+- Nenhum pacote NuGet novo no Identity. No gateway, só `StackExchange.Redis`, `Microsoft.AspNetCore.DataProtection.StackExchangeRedis` e `QRCoder`.
+- Erros seguem o `ErrorCatalog`. Código novo: só `ERR-AUTH-012` (401, "Segundo fator inválido ou expirado").
+- Nome do teste começa pelo critério: `AC_003_2_...`. Tags `[e2e]`, `[unit]` e `[manual]` como no PRD.
+- **Gate padrão:** `dotnet build IdentityService.slnx --warnaserror` com 0 avisos e `dotnet test IdentityService.slnx` verde, com `ASPNETCORE_HTTP_PORTS` vazio e Docker ativo.
+
+## Pontos que o PRD não diz e que mais podem incomodar
+
+Cada um tem teste na tarefa indicada.
+1. Enviar formulário de um projeto com a sessão vencida: resposta `401`, nunca redirecionamento que descarte os dados em silêncio (T-013).
+2. Reiniciar o gateway não desloga ninguém (T-012).
+3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012).
+4. `slug` errado no Caddy: `403` e aviso no log, não `500` nem acesso liberado (T-013).
+5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012).
+
+## Ordem
+
+```
+F1: T-001 → T-002 → T-003 → T-004 → T-005 → T-006 → T-021
+F2: T-021 → T-007 → T-008 → T-009
+F3: T-009 → T-010 → T-011
+F4: T-009 → T-012 → T-013 ;  T-011, T-012 → T-014
+F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
+F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
+```
+
+---
+
+## F1 — Identity enxuto
+
+### T-001 — Linha de base
+- What: rodar o gate no commit base e anotar os totais na seção "Linha de base". Apagar `deploy.yml`, `deploy-pages.yml`, `deploy-vps.yml` e `identity-bootstrap-env.yml`.
+- Where: `.github/workflows/`, este arquivo.
+- Satisfies: infra.
+- Done when: totais e hash anotados; só `secret-scan.yml` na pasta.
+- Gate: padrão.
+- Status: todo
+
+### T-002 — Tirar o Kafka e a outbox
+- What: remover `M14Eventos`, a entidade `OutboxMessage`, o enum `OutboxStatus`, os interruptores `EMPRESA_EVENT_*` e `USUARIO_EVENT_*`, o pacote `Confluent.Kafka` e a exigência de `KAFKA_BOOTSTRAP_SERVERS`. Apagar as chamadas a `IEventOutbox` nos chamadores, mantendo auditoria e transação como estão.
+- Where: `Program.cs`, `IdentityService.csproj`, `M11Esquema`, chamadores em M01, M02, M04, M05, M10 e M12; `TestcontainersFixture` perde o `KafkaContainer`.
+- Satisfies: AC-001.1 `[e2e]`, AC-001.2 `[unit]`.
+- Depends on: T-001
+- Done when: o serviço sobe só com Postgres e Redis e atende o login; `git grep -i kafka -- src tests` não acha nada.
+- Tests: `PessoalSemKafkaTests.cs` — `AC_001_1_sobe_e_autentica_sem_variavel_kafka`, `AC_001_2_projeto_nao_referencia_confluent_kafka`.
+- Gate: padrão.
+- Status: todo
+
+### T-003 — Tirar personificação e contas de serviço
+- What: remover M06 e M16, `IntrospectEndpoint`, a claim `act` e o papel `SUPPORT_AGENT`. `PlatformRole` fica `NONE` e `PLATFORM_ADMIN`.
+- Where: módulos citados, `AuthContextMiddleware`, `AuthContext`, `AccessTokenClaims`, `TokenIssuer`, `WriteGuard`, `ArquiteturaEscritaTests`.
+- Satisfies: ADR-27 §2.2, D-45.
+- Depends on: T-002
+- Done when: `/auth/impersonate`, `/auth/token` e `/auth/introspect` respondem `404`; token com claim `act` é recusado com `401`.
+- Tests: `PessoalRotasRemovidasTests.cs`, uma linha de `[Theory]` por rota.
+- Gate: padrão.
+- Status: todo
+
+### T-004 — Tirar contexto, tenant, grupo, papéis e isolamento
+- What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto. **Preservar para a T-009:** criação de conta por convite, reenvio e reemissão de senha temporária.
+- Interfaces (o que fica):
+  - `AccessTokenClaims(Guid Sub, Guid FamilyId, PlatformRole PlatformRole)`
+  - `ISessionStore.CreateFamilyAsync(Guid userId, string? originIp, CancellationToken)`, `RevokeFamilyAsync`, `RevokeByUserAsync`, `GetRevocableFamilyIdsAsync(Guid userId, Guid? familyId, CancellationToken)`
+  - `IAccessQueries.CheckUserAsync` com a assinatura atual
+  - `IAuditLog.Append(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? projectId, object? metadata)`
+  - Filtro `RequirePlatformAdmin`, aplicado ao grupo de rotas de administração; sem o papel, `403 ERR-CTX-007`
+- Where: módulos citados; `RequireTransaction`, `LeavesNone` e `Refuse` saem de `MemberProtection` para `M10EstadoUsuario`.
+- Satisfies: ADR-27 §2.2; base do AC-005.4.
+- Depends on: T-003
+- Done when: o login responde sem `available_contexts` e recusa `tenant_id` com `400`; o token só tem as claims acima e as de protocolo; `git grep -iE "cnpj|economic_group|OperationalScope" -- src` não acha nada.
+- Tests: adaptar `M01LoginTests`, `M02RefreshTests` e `M08AcessosTests`; `PessoalAdministracaoTests.cs` — `AC_005_4_rota_de_administracao_recusa_quem_nao_e_admin`, que percorre todas as rotas do grupo.
+- Gate: padrão.
+- Status: todo
+
+### T-005 — Migração única e triagem da aceitação
+- What: juntar todas as migrações na `PersonalInitial`, manter a criação do primeiro administrador e concluir a triagem de `IdentityService.Acceptance` pela regra de testes existentes (cada tarefa anterior já trata os que ela quebra). Saem os testes dos scripts de DDL da AWS, o texto do `SchemaMigrator` que aponta para eles e `seed-demo.sql`.
+- Where: `M11Esquema/Persistence/Migrations/`, `tests/IdentityService.Acceptance/`.
+- Satisfies: ADR-27 §2.3.
+- Depends on: T-004
+- Done when: banco vazio sobe com uma linha em `__EFMigrationsHistory`; subir de novo não muda nada; a lista de testes removidos está completa.
+- Tests: `M11EsquemaTests` adaptado; `M01PlatformAdminBootstrapTests` sem mudança de asserção.
+- Gate: padrão; `dotnet ef migrations has-pending-model-changes` sem pendência.
+- Status: todo
+
+### T-006 — Revogação, trava e janela do refresh
+- What: aplicar a tabela da ADR-27 §2.5. Revogar uma sessão não grava `denylist:user`. Cinco senhas erradas travam o login por 15 min sem revogar sessão. `CheckUserAsync` aceita `LOCKED` para sessão aberta. Token consumido há menos de 30 s, com sucessor não usado, revoga o sucessor e emite outro; fora disso, revoga só aquela sessão e audita `TOKEN_REUSE_DETECTED`.
+- Where: `RevocationMatrix`, `CredentialFailureHandler`, `RefreshEndpoint`, `AccessQueries`.
+- Satisfies: AC-002.8 `[e2e]`, AC-004.2 `[e2e]`.
+- Depends on: T-005
+- Done when: os testes abaixo passam com duas sessões da mesma pessoa.
+- Tests: `PessoalRevogacaoTests.cs` — `AC_002_8_trava_nao_derruba_sessao_aberta`, `AC_004_2_revogar_uma_sessao_preserva_a_outra`, `Refresh_repetido_em_10s_emite_novo_par`, `Refresh_repetido_apos_31s_revoga_so_a_sessao`, `Refresh_repetido_com_sucessor_ja_usado_revoga_a_sessao`, `Dois_refresh_simultaneos_deixam_um_token_ativo`. Tempo pelo `TestTimeProvider`.
+- Gate: padrão.
+- Status: todo
+
+### T-021 — Documentos da edição pessoal
+- What: apagar `Etapa1/`, `Etapa2/`, `Docs/`, `pages/`, `scripts/montar-entrega.ps1`, `deploy.sh`, `docker-compose.yml` e `docker-compose.infra.yml` (a T-017 cria o compose novo). Reescrever o `README.md`: o que é, como testar, onde estão as specs, e link para a tag `faculdade-v1`. Alinhar `.env.example` ao que o código lê e `secret-scan.yml` às pastas que existem.
+- Satisfies: infra.
+- Depends on: T-006
+- Done when: `git grep -nE "Etapa[12]|Docs/|pages/|seed-demo|deploy\.sh"` só acha `.tekumi/`, `specs/` e a menção à tag no README; toda variável do `.env.example` é lida pelo código e vice-versa.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F2 — Projetos, acessos e contas
+
+### T-007 — Projetos (EP-52)
+- What: entidade `Project` e rotas `GET, POST /api/v1/projects` e `PATCH /api/v1/projects/{id}`. `slug` casa com `^[a-z0-9][a-z0-9-]{1,39}$`, é único e não muda depois de criado. `url` é `https` absoluta, sem usuário nem fragmento. `status` é `ACTIVE` ou `SUSPENDED`.
+- Interfaces: corpo `{ slug, name, url, icon, sort_order }`; resposta acrescenta `id`, `status`, `created_at` e `updated_at`. Auditoria: `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`.
+- Where: módulo novo `Modules/M04Projetos/`.
+- Satisfies: AC-005.1 `[e2e]` (API), parte do AC-005.6.
+- Depends on: T-021
+- Done when: `slug` repetido dá `409 ERR-CTX-005`; `slug` ou `url` inválidos dão `400 ERR-VAL-001`; `id` desconhecido dá `404 ERR-CTX-008`.
+- Tests: `M04ProjetosTests.cs` — `AC_005_1_...`, `AC_005_6_projeto_audita_ator_e_alvo`; `[Theory]` com `http://`, `javascript:`, `https://u:p@x`, vazio.
+- Gate: padrão.
+- Status: todo
+
+### T-008 — Acessos e lista da pessoa (EP-53, EP-51)
+- What: entidade `ProjectAccess` e as rotas de liberar, listar e remover. `GET /api/v1/auth/me/projects` devolve conta e projetos ativos; administrador recebe todos, com papel `ADMIN`. O EP-51 confere **no banco** se a família da sessão e a conta seguem ativas.
+- Interfaces:
+  - `PUT /api/v1/projects/{id}/access/{user_id}` com `{ "role": "USER" | "ADMIN" }`, idempotente; `DELETE` idempotente, `204`
+  - EP-51 → `{ user: { id, email, name, platform_role }, projects: [ { slug, name, url, icon, role } ] }`, por `sort_order` e nome
+- Where: módulo novo `Modules/M05Acessos/`; EP-51 em `M08Acessos`.
+- Satisfies: AC-003.1 e AC-005.3 (API), base do AC-004.1.
+- Depends on: T-007
+- Done when: remover acesso, suspender projeto, suspender conta ou revogar a sessão muda a resposta seguinte do EP-51, com o mesmo access token ainda válido.
+- Tests: `M05AcessosTests.cs` — `AC_003_1_...`, `AC_005_3_...`, `[Theory] AC_004_1_ep51_reflete_corte` com os quatro casos.
+- Gate: padrão.
+- Status: todo
+
+### T-009 — Contas (EP-54) e último administrador
+- What: `GET /api/v1/users` paginada e com busca; `POST` cria por convite; `POST /{id}/invite` reenvia; `POST /{id}/temporary-password` reemite para qualquer conta com troca pendente. Suspender passa a usar `PlatformAdminProtection`. `EP-20` e `EP-21` saem, absorvidas aqui.
+- Interfaces: `POST /api/v1/users` com `{ email, name, platform_role }` → `201 { id, invite_sent }`. Se o e-mail estiver desligado, `invite_sent: false` e a tela oferece a senha temporária.
+- Where: `Modules/M01Login/` e `M10EstadoUsuario/UserStatusEndpoint.cs`.
+- Satisfies: AC-005.2 (API), AC-005.4, AC-005.5 e AC-005.6 `[e2e]`.
+- Depends on: T-008
+- Reuses: `IUserAccountProvisioner`, `ITransactionalMail`, `PagedResult`, `PageRequest`, `SearchTerm`.
+- Done when: `" Ana@X.com "` e `ana@x.com` são a mesma conta (`409` na segunda); suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
+- Tests: `M01ContasPessoalTests.cs` — `AC_005_2_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F3 — Segundo fator
+
+### T-010 — TOTP no login (EP-55, EP-56)
+- What: login de conta com segundo fator, ou de administrador sem ele, responde `200 { mfa_required: true, mfa_token, enroll }` sem tokens. `enroll` gera o segredo, `confirm` ativa, devolve 10 códigos e **cria a sessão**; `verify` aceita código TOTP ou de recuperação.
+- Interfaces:
+  - `static class Totp { static string Compute(ReadOnlySpan<byte> secret, long step); static long? Match(ReadOnlySpan<byte> secret, string code, DateTimeOffset now, long lastStep); }` — devolve o passo aceito em ±1, sempre maior que `lastStep`
+  - `interface ISecretProtector { byte[] Protect(byte[] plain); byte[] Unprotect(byte[] data); }` — AES-GCM, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
+  - `POST /auth/mfa/enroll { mfa_token }` → `{ secret_base32, otpauth_uri }`; `/confirm { mfa_token, code }` → sessão e `recovery_codes`; `/verify { mfa_token, code }` → sessão
+- Where: `Modules/M01Login/SegundoFator/`; colunas de `user_account` e tabela `recovery_code`.
+- Satisfies: AC-006.1 a AC-006.4 `[e2e]`, AC-006.5 (login).
+- Depends on: T-009
+- Done when: as regras da ADR-27 §2.6 valem, com `last_totp_step` atualizado por condição no banco.
+- Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
+- Gate: padrão.
+- Status: todo
+
+### T-011 — Gerir o segundo fator (EP-57, EP-58) e comando de socorro
+- What: administrador zera o de alguém; a pessoa gera novos códigos, troca de aparelho ou desliga, com senha e código atual. Comando `dotnet IdentityService.dll recuperar-conta <email>` zera o segundo fator, destrava e revoga as sessões, com auditoria.
+- Where: `SegundoFator/`, `Program.cs`, no molde do `HashPasswordCommand`.
+- Satisfies: AC-005.2 (zerar), AC-006.5, AC-006.6 `[e2e]`.
+- Depends on: T-010
+- Done when: administrador não desliga o próprio (`409 ERR-CTX-009`); gerar códigos invalida os antigos; o aparelho antigo só para de valer depois do `confirm` do novo.
+- Tests: `SegundoFatorGestaoTests.cs` — `AC_005_2_zerar_revoga_sessoes`, `AC_006_5_...`, `AC_006_6_...`, `Comando_recuperar_conta_...`.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F4 — Gateway
+
+### T-012 — Projeto, sessão, login, portal e saída
+- What: criar `src/AuthGateway` (Razor Pages) e `tests/AuthGateway.Tests`. Telas `/entrar`, `/` e `POST /sair`; sessão da ADR-27 §2.7; antiforgery, conferência de `Origin`, `RateLimiter` e CSP sem script embutido.
+- Interfaces:
+  - `record GatewaySession(Guid UserId, string Email, string Name, bool IsAdmin, string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken, IReadOnlyList<ProjectView> Projects, DateTimeOffset CheckedAt, DateTimeOffset CreatedAt)`
+  - `record ProjectView(string Slug, string Name, Uri Url, string Icon, string Role)`
+  - `interface IGatewaySessions { Task<string> CreateAsync(GatewaySession s, CancellationToken ct); Task<GatewaySession?> GetAsync(string cookie, CancellationToken ct); Task SaveAsync(string cookie, GatewaySession s, CancellationToken ct); Task DeleteAsync(string cookie, CancellationToken ct); }`
+  - `interface IIdentityClient`, um método por rota usada; resultado distingue **recusado**, **indisponível** e **ok**
+  - `static Uri? ReturnUrl.Resolve(string? raw, IReadOnlyList<ProjectView> projects)` — só `https`, com host igual ao de um projeto da lista
+- Satisfies: AC-002.1 a AC-002.4 e AC-002.6 `[e2e]`, AC-003.1 (tela).
+- Depends on: T-009
+- Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
+- Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
+- Gate: padrão.
+- Status: todo
+
+### T-013 — `/verificar`
+- What: implementar os 6 passos da ADR-27 §2.7. Conferência única por sessão em memória, esperada pelas outras requisições. `GET` que aceita HTML recebe `302`; **qualquer outro método** recebe `401`. Nome em `X-Auth-User` vai codificado de modo seguro para cabeçalho. `/verificar` responde `404` quando o `Host` é o endereço público.
+- Where: `src/AuthGateway/Verificacao/`.
+- Satisfies: AC-003.2 a AC-003.6, AC-004.1, AC-007.1 e AC-007.2 `[e2e]`.
+- Depends on: T-012
+- Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
+- Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
+- Gate: padrão.
+- Status: todo
+
+### T-014 — Demais telas de acesso
+- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
+- Where: `src/AuthGateway/Pages/`.
+- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas do REQ-006.
+- Depends on: T-011, T-012
+- Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
+- Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F5 — Painel
+
+### T-015 — Projetos
+- What: `/admin/projetos` lista, cria, edita, suspende e reativa. Mostra o trecho de Caddy pronto para copiar, com o `slug`.
+- Satisfies: AC-005.1 (tela), AC-005.4.
+- Depends on: T-013
+- Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
+- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Gate: padrão.
+- Status: todo
+
+### T-016 — Pessoas e acessos
+- What: `/admin/pessoas` com lista, convite, reenvio, senha temporária (mostrada uma vez), suspensão, sessões e segundo fator. Liberação por pessoa e por projeto, com papel.
+- Satisfies: AC-005.2, AC-005.3 (telas).
+- Depends on: T-011, T-015
+- Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
+- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F6 — VPS
+
+> Cada tarefa desta fatia muda produção e pede confirmação da pessoa antes de começar. Conferências anotadas aqui, sem valores sensíveis.
+
+### T-017 — Subir ao lado do atual
+- What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
+- Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
+- Depends on: T-014, T-016
+- Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
+- Gate: padrão; conferência manual.
+- Status: todo
+
+### T-018 — Caddy e Planner
+- What: snippet `(login)` testado da ADR-27 §2.8 e remoção do cookie em **todos** os `reverse_proxy`. Migrar só o Planner. `caddy validate`, cópia do arquivo atual e `reload`.
+- Satisfies: AC-008.1, AC-003.6 `[manual]` na VPS.
+- Depends on: T-017
+- Done when: o Planner abre pelo portal; `X-Auth-Email` forjado não passa; um eco temporário não recebe o cookie; voltar ao gateway antigo e retornar foi feito uma vez; os demais sites respondem como antes.
+- Status: todo
+
+### T-019 — Grafana, Kuma e Forca
+- What: um por vez, com um dia entre eles. Grafana com `auth.proxy` restrito à rede do Caddy e leitor por padrão; promover o dono à mão. Kuma com as rotas públicas atuais intactas. Forca só em `/ops*` e `/api/admin/*`, com `/logout` apontando para o novo. `stream_timeout 1h` nos três.
+- Satisfies: AC-002.9, AC-004.3, AC-008.1, AC-008.2 `[manual]`.
+- Depends on: T-018
+- Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
+- Status: todo
+
+### T-020 — Aposentar o antigo
+- What: depois de 7 dias sem voltar atrás, desligar o login próprio do Kuma, redirecionar `auth.` para `portal.`, parar o gateway antigo com backup final e atualizar runbook, README desta branch e `STATE.md`.
+- Satisfies: AC-008.3, AC-002.9 (Kuma) `[manual]`, métricas da §7 do PRD.
+- Depends on: T-019
+- Done when: nenhum bloco do Caddy cita a porta 8099; o container antigo está parado, com volume e dump guardados; os 7 dias estão registrados.
+- Status: todo
+
+---
+
+## Linha de base
+
+A preencher na T-001: commit base, testes unitários, testes de aceitação.
+
+## Testes removidos
+
+| Tarefa | Teste ou arquivo | Módulo removido |
+|---|---|---|
