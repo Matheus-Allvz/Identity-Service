@@ -129,13 +129,12 @@ public class M01DesbloquearUsuarioTests
         await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
         await c.OpenAsync();
         await using var cmd = new NpgsqlCommand(
-            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) " +
-            "VALUES (@id, @fam, @u, @h, 'ACTIVE', 'NONE', @at, now() + interval '1 day', now())", c);
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at) " +
+            "VALUES (@id, @fam, @u, @h, 'ACTIVE', now() + interval '1 day', now())", c);
         cmd.Parameters.AddWithValue("id", Guid.NewGuid());
         cmd.Parameters.AddWithValue("fam", Guid.NewGuid());
         cmd.Parameters.AddWithValue("u", userId);
         cmd.Parameters.AddWithValue("h", (Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")));
-        cmd.Parameters.AddWithValue("at", Array.Empty<Guid>());
         await cmd.ExecuteNonQueryAsync();
     }
 

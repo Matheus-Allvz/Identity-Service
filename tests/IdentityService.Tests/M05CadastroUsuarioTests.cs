@@ -16,7 +16,6 @@ public class M05CadastroUsuarioTests
     private const string ServiceAccountMigration = "20261117001520_AddServiceAccount";
     // Estes testes verificam a AddUserProvisioning: migram até ela, sem aplicar as migrações que vieram depois (NEW-12 em diante).
     private const string UserProvisioningMigration = "20261204004614_AddUserProvisioning";
-    private const string GroupManagerId = "01900000-0000-7000-8000-000000000004";
     private const string Hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA";
 
     private readonly TestcontainersFixture _fixture;
@@ -27,7 +26,7 @@ public class M05CadastroUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task CA_NEW08_15_Migracao_AplicaEmBaseExistenteEConcedePermissao()
+    public async Task CA_NEW08_15_Migracao_AplicaEmBaseExistente()
     {
         var connStr = await CreateDatabaseAsync();
         await MigrateToAsync(connStr, ServiceAccountMigration);
@@ -62,48 +61,6 @@ public class M05CadastroUsuarioTests
         }
         Assert.Equal("16", await ScalarAsync(connStr,
             "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='ck_auth_audit_log_event_type'), '''[A-Z_]+''', 'g')"));
-
-        // GROUP_MANAGER com usuario:criar, em ordem alfabética.
-        Assert.Equal("{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}",
-            await ScalarAsync(connStr, $"SELECT permissions::text FROM role WHERE id='{GroupManagerId}'"));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task CA_NEW08_15b_ScriptDba_EhIdempotente()
-    {
-        var script = await File.ReadAllTextAsync(FindRepoFile("Docs/DDL-AWS-AddUserProvisioning.sql"));
-
-        // O script não cria papel nem concede privilégio.
-        var upper = script.ToUpperInvariant();
-        Assert.DoesNotContain("GRANT ", upper);
-        Assert.DoesNotContain("CREATE ROLE", upper);
-        Assert.DoesNotContain("CREATE USER", upper);
-        Assert.Contains("BEGIN;", script);
-        Assert.Contains("COMMIT;", script);
-
-        var viaScript = await CreateDatabaseAsync();
-        await MigrateToAsync(viaScript, ServiceAccountMigration);
-
-        await ExecAsync(viaScript, script);
-        var afterFirst = await SchemaFingerprintAsync(viaScript);
-        await ExecAsync(viaScript, script); // segunda vez: sem erro
-        var afterSecond = await SchemaFingerprintAsync(viaScript);
-        Assert.Equal(afterFirst, afterSecond);
-
-        // O resultado do script é igual ao da migração EF.
-        var viaEf = await CreateDatabaseAsync();
-        await MigrateToAsync(viaEf, UserProvisioningMigration);
-        Assert.Equal(await SchemaFingerprintAsync(viaEf), afterFirst);
-
-        // O histórico tem a migração uma única vez, com o ID real.
-        Assert.Equal("1", await ScalarAsync(viaScript,
-            "SELECT count(*)::text FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserProvisioning'"));
-        var realId = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>()
-                .UseNpgsql(viaScript).UseSnakeCaseNamingConvention().Options)
-            .GetService<IMigrationsAssembly>().Migrations.Keys.Single(k => k.EndsWith("_AddUserProvisioning"));
-        Assert.Equal(realId, await ScalarAsync(viaScript,
-            "SELECT migration_id FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserProvisioning'"));
-        Assert.Contains(realId, script);
     }
 
     private async Task<string> CreateDatabaseAsync()
@@ -138,19 +95,5 @@ public class M05CadastroUsuarioTests
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         return Convert.ToString(await cmd.ExecuteScalarAsync())!;
-    }
-
-    private static Task<string> SchemaFingerprintAsync(string connStr) => ScalarAsync(connStr,
-        "SELECT (SELECT string_agg(table_name||'.'||column_name||':'||data_type||':'||is_nullable||':'||coalesce(column_default,''), ';' ORDER BY table_name, column_name) " +
-        "FROM information_schema.columns WHERE table_schema=current_schema()) " +
-        "|| '#' || (SELECT string_agg(conname||'='||pg_get_constraintdef(oid), ';' ORDER BY conname) FROM pg_constraint WHERE contype='c') " +
-        $"|| '#' || (SELECT permissions::text FROM role WHERE id='{GroupManagerId}')");
-
-    private static string FindRepoFile(string relative)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "IdentityService.slnx"))) dir = dir.Parent;
-        Assert.NotNull(dir);
-        return Path.Combine(dir!.FullName, relative);
     }
 }

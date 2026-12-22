@@ -79,7 +79,7 @@ public static class ResendInviteEndpoint
             .SingleAsync(cancellationToken);
 
         // Só a chave permitida resend, sem e-mail nem código.
-        auditLog.Append(AuditEventType.INVITE_SENT, targetUserId, authContext.UserId, null, null, null, new { resend = true });
+        auditLog.Append(AuditEventType.INVITE_SENT, targetUserId, authContext.UserId, null, new { resend = true });
         await dbContext.SaveChangesAsync(cancellationToken);
 
         await AccountInvite.SendAsync(services, mail, targetUserId, account.Email, account.PasswordHash, ttl);

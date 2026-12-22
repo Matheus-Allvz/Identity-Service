@@ -172,7 +172,7 @@ public static class PlatformAdminBootstrapper
         });
 
         provider.GetRequiredService<IAuditLog>().Append(
-            AuditEventType.USER_CREATED, userId, null, null, null, null, new { origin = "bootstrap" });
+            AuditEventType.USER_CREATED, userId, null, null, new { origin = "bootstrap" });
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

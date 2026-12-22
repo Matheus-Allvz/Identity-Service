@@ -77,9 +77,9 @@ public class GestaoUsuariosMetricasTests
 
         // Auditoria: a metadata traz dado pessoal de propósito; o log não pode repeti-lo.
         var pessoal = new { email = "fulano.secreto@exemplo.com", name = "Fulano Secreto" };
-        audit.Append(AuditEventType.USER_DELETED, target, actor, null, null, null, pessoal);
-        audit.Append(AuditEventType.USER_RESTORED, target, actor, null, null, null, pessoal);
-        audit.Append(AuditEventType.LOGIN_SUCCESS, target, null, null, null, null, pessoal);
+        audit.Append(AuditEventType.USER_DELETED, target, actor, null, pessoal);
+        audit.Append(AuditEventType.USER_RESTORED, target, actor, null, pessoal);
+        audit.Append(AuditEventType.LOGIN_SUCCESS, target, null, null, pessoal);
 
         Assert.Equal(1, rec.Sum("identity.user_lifecycle", "op", "delete"));
         Assert.Equal(1, rec.Sum("identity.user_lifecycle", "op", "restore"));

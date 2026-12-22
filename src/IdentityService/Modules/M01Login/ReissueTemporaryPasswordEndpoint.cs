@@ -50,7 +50,7 @@ public static class ReissueTemporaryPasswordEndpoint
         }
 
         // Auditoria sem a senha.
-        auditLog.Append(AuditEventType.TEMP_PASSWORD_REISSUED, targetUserId, authContext.UserId, null, null, null, new { });
+        auditLog.Append(AuditEventType.TEMP_PASSWORD_REISSUED, targetUserId, authContext.UserId, null, new { });
 
         await dbContext.SaveChangesAsync(cancellationToken);
 

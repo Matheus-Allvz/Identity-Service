@@ -70,13 +70,13 @@ public static class CreateUserEndpoint
         var account = dbContext.UserAccounts.Local.Single(u => u.Id == created.UserId);
 
         // Auditoria sem e-mail, nome nem senha.
-        auditLog.Append(AuditEventType.USER_CREATED, created.UserId, callerId, null, null, null, new { platform_role = rawRole });
+        auditLog.Append(AuditEventType.USER_CREATED, created.UserId, callerId, null, new { platform_role = rawRole });
 
         var inviteTtl = services.GetRequiredService<UserCodeTtls>().Invite;
         if (inviteSent)
         {
             account.TemporaryPasswordExpiresAt = timeProvider.GetUtcNow().Add(inviteTtl);
-            auditLog.Append(AuditEventType.INVITE_SENT, created.UserId, callerId, null, null, null, new { resend = false });
+            auditLog.Append(AuditEventType.INVITE_SENT, created.UserId, callerId, null, new { resend = false });
         }
 
         try

@@ -37,9 +37,7 @@ public class AuditLog : IAuditLog
         AuditEventType eventType,
         Guid? userId,
         Guid? actorUserId,
-        Guid? tenantId,
-        Guid? groupId,
-        string? ticketId,
+        Guid? projectId,
         object? metadata)
     {
         var metadataJson = metadata != null
@@ -52,9 +50,7 @@ public class AuditLog : IAuditLog
             EventType = eventType,
             UserId = userId,
             ActorUserId = actorUserId,
-            TenantId = tenantId,
-            GroupId = groupId,
-            TicketId = ticketId,
+            ProjectId = projectId,
             IpAddress = _authContext.IpAddress,
             CorrelationId = _authContext.CorrelationId,
             Metadata = metadataJson,
@@ -63,12 +59,12 @@ public class AuditLog : IAuditLog
 
         _dbContext.AuthAuditLogs.Add(logEntry);
 
-        RecordMutation(eventType, userId, actorUserId, tenantId);
+        RecordMutation(eventType, userId, actorUserId, projectId);
     }
 
     // T-049: toda mutação da gestão de usuários passa por aqui; uma métrica e uma linha de log por evento.
     // O log leva só identificadores e a operação: nunca e-mail, nome nem metadata (que pode ter dado pessoal).
-    private void RecordMutation(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? tenantId)
+    private void RecordMutation(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? projectId)
     {
         var (family, op) = MutationOp(eventType);
         if (family is null)
@@ -82,8 +78,8 @@ public class AuditLog : IAuditLog
         }
 
         _logger?.LogInformation(
-            "Mutação {Operation}: correlation_id {CorrelationId}, ator {ActorUserId}, alvo {TargetUserId}, tenant {TenantId}.",
-            eventType, _authContext.CorrelationId, actorUserId, userId, tenantId);
+            "Mutação {Operation}: correlation_id {CorrelationId}, ator {ActorUserId}, alvo {TargetUserId}, projeto {ProjectId}.",
+            eventType, _authContext.CorrelationId, actorUserId, userId, projectId);
     }
 
     /// <summary>Classifica o evento: "lifecycle" também vira métrica; "other" só gera o log; leituras e login ficam fora.</summary>

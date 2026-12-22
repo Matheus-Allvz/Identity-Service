@@ -457,9 +457,9 @@ public class M01PlatformAdminBootstrapE2ETests
         var userId = await ScalarAsync(cs, "SELECT id::text FROM user_account WHERE platform_role = 'PLATFORM_ADMIN'");
         Assert.Equal("1", await ScalarAsync(cs, "SELECT count(*) FROM auth_audit_log WHERE event_type = 'USER_CREATED'"));
         var audit = await ScalarAsync(cs,
-            "SELECT (user_id::text)||'|'||coalesce(actor_user_id::text,'null')||'|'||coalesce(tenant_id::text,'null')||'|'||coalesce(group_id::text,'null')||'|'||ip_address::text||'|'||(correlation_id <> '00000000-0000-0000-0000-000000000000')::text " +
+            "SELECT (user_id::text)||'|'||coalesce(actor_user_id::text,'null')||'|'||coalesce(project_id::text,'null')||'|'||ip_address::text||'|'||(correlation_id <> '00000000-0000-0000-0000-000000000000')::text " +
             "FROM auth_audit_log WHERE event_type = 'USER_CREATED'");
-        Assert.Equal($"{userId}|null|null|null|0.0.0.0|true", audit);
+        Assert.Equal($"{userId}|null|null|0.0.0.0|true", audit);
 
         var everything = await ScalarAsync(cs, "SELECT row_to_json(a)::text FROM auth_audit_log a WHERE event_type = 'USER_CREATED'");
         Assert.DoesNotContain(email, everything);

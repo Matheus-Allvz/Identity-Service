@@ -64,9 +64,7 @@ public static class UserStatusEndpoint
             AuditEventType.USER_STATUS_CHANGED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new
             {
                 status = targetStatus.ToString(),

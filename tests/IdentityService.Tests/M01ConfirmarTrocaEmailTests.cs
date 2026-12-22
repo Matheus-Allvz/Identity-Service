@@ -95,8 +95,8 @@ public class M01ConfirmarTrocaEmailTests
         await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
         await c.OpenAsync();
         await using var cmd = new NpgsqlCommand(
-            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{userId}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'ACTIVE', 'NONE', '{{}}', now() + interval '1 day', now());", c);
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at) " +
+            $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{userId}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'ACTIVE', now() + interval '1 day', now());", c);
         await cmd.ExecuteNonQueryAsync();
     }
 

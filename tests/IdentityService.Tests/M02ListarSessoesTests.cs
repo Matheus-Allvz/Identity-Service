@@ -65,10 +65,10 @@ public class M02ListarSessoesTests
         var consumed = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var active = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var ip = originIp == null ? "NULL" : $"'{originIp}'";
-        const string cols = "(id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, origin_ip, expires_at, created_at, consumed_at)";
+        const string cols = "(id, family_id, user_id, token_hash, status, origin_ip, expires_at, created_at, consumed_at)";
         await ExecAsync(
-            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{consumed}', 'CONSUMED', 'NONE', '{{}}', {ip}, now() + interval '1 day', now() - interval '2 hours', now() - interval '1 hour');" +
-            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{active}', 'ACTIVE', 'NONE', '{{}}', {ip}, now() + interval '7 days', now() - interval '1 hour', NULL);");
+            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{consumed}', 'CONSUMED', {ip}, now() + interval '1 day', now() - interval '2 hours', now() - interval '1 hour');" +
+            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{active}', 'ACTIVE', {ip}, now() + interval '7 days', now() - interval '1 hour', NULL);");
         return (family, active);
     }
 
@@ -122,8 +122,8 @@ public class M02ListarSessoesTests
         var titular = await SeedUserAsync();
         var (atual, hashAtual) = await SeedSessionAsync(titular, "203.0.113.7");
         var (antiga, hashAntiga) = await SeedSessionAsync(titular, null);
-        await ExecAsync($"INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at, revoked_at) " +
-                        $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{titular}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'REVOKED', 'NONE', '{{}}', now() + interval '1 day', now(), now())");
+        await ExecAsync($"INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at, revoked_at) " +
+                        $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{titular}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'REVOKED', now() + interval '1 day', now(), now())");
         await using var factory = Criar();
         var client = factory.CreateClient();
 

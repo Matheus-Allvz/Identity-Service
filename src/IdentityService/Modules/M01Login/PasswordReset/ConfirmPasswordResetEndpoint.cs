@@ -154,7 +154,7 @@ public static class ConfirmPasswordResetEndpoint
                 }
 
                 await sessionStore.RevokeByUserAsync(userId, cancellationToken);
-                auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, null, null, ResetOrigin);
+                auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, ResetOrigin);
                 await dbContext.SaveChangesAsync(cancellationToken);
 
                 // Antes do commit: se a denylist falhar, a transação desfaz tudo (AC-005.12).
@@ -200,7 +200,7 @@ public static class ConfirmPasswordResetEndpoint
     private static async Task<ApiErrorException> RejectedAsync(
         Guid userId, IAuditLog auditLog, IdentityDbContext dbContext, IPasswordResetMetrics metrics, CancellationToken cancellationToken)
     {
-        auditLog.Append(AuditEventType.LOGIN_FAILED, userId, null, null, null, null, ResetOrigin);
+        auditLog.Append(AuditEventType.LOGIN_FAILED, userId, null, null, ResetOrigin);
         await dbContext.SaveChangesAsync(cancellationToken);
         return Invalid(metrics);
     }

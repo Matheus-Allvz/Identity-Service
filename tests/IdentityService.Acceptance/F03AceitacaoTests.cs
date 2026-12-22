@@ -575,7 +575,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             await using var conn = new NpgsqlConnection(_connectionString);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) VALUES (@id, @familyId, @userId, @hash, @status, 'NONE', '{}', @expires, @now);";
+            cmd.CommandText = "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at) VALUES (@id, @familyId, @userId, @hash, @status, @expires, @now);";
             cmd.Parameters.AddWithValue("id", id);
             cmd.Parameters.AddWithValue("familyId", familyId);
             cmd.Parameters.AddWithValue("userId", userId);

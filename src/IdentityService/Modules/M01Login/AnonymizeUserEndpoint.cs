@@ -92,10 +92,8 @@ public static partial class AnonymizeUserEndpoint
             AuditEventType.USER_ANONYMIZED,
             userId: targetUserId,
             actorUserId: actorUserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: ticketId,
-            metadata: new { request_found = requestFound, previously_deleted = result.PreviouslyDeleted });
+            projectId: null,
+            metadata: new { request_found = requestFound, previously_deleted = result.PreviouslyDeleted, ticket_id = ticketId });
 
         // Passo 8: códigos do Redis antes do commit; falha → 503 e a transação desfaz.
         await pendingCodes.DeleteAllAsync(targetUserId, cancellationToken);

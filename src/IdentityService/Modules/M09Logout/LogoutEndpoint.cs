@@ -34,9 +34,7 @@ public static class LogoutEndpoint
             AuditEventType.LOGOUT,
             authContext.UserId,
             actorUserId: null,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             null);
 
         // RN-111: SET denylist:jti in Redis before commit

@@ -26,7 +26,7 @@ public static class CredentialFailureHandler
         // C1: só ACTIVE/LOCKED contam falha. SUSPENDED e DELETED (defesa em profundidade) nunca viram LOCKED.
         if (!AccountStatusRule.CountsPasswordFailure(user.Status))
         {
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
         }
@@ -35,7 +35,7 @@ public static class CredentialFailureHandler
         {
             user.FailedLoginAttempts += 1;
             user.UpdatedAt = now;
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
         }
@@ -48,7 +48,7 @@ public static class CredentialFailureHandler
 
         await denylist.BlockUserAsync(user.Id, cancellationToken);
         await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
-        auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null, null, null);
+        auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null);
 
         await dbContext.SaveChangesAsync(cancellationToken);
         throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");

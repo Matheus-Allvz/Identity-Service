@@ -42,9 +42,7 @@ public static class UnlockUserEndpoint
                 AuditEventType.USER_UNLOCKED,
                 userId: targetUserId,
                 actorUserId: authContext.UserId,
-                tenantId: null,
-                groupId: null,
-                ticketId: null,
+                projectId: null,
                 metadata: new { });
             await dbContext.SaveChangesAsync(cancellationToken);
         }

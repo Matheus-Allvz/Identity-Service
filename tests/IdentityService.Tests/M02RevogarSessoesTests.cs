@@ -65,8 +65,8 @@ public class M02RevogarSessoesTests
         var raw = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
         await ExecAsync(
-            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, origin_ip, expires_at, created_at, consumed_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{hash}', 'ACTIVE', 'NONE', '{{}}', NULL, now() + interval '7 days', now() - interval '1 hour', NULL)");
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, origin_ip, expires_at, created_at, consumed_at) " +
+            $"VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{hash}', 'ACTIVE', NULL, now() + interval '7 days', now() - interval '1 hour', NULL)");
         return (family, raw);
     }
 

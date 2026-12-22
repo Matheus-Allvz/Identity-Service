@@ -61,9 +61,7 @@ public static class RestoreUserEndpoint
             AuditEventType.USER_RESTORED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { restored_status = restoredStatus });
 
         await dbContext.SaveChangesAsync(cancellationToken);

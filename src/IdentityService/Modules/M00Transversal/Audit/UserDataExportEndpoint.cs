@@ -50,15 +50,13 @@ public static class UserDataExportEndpoint
             ["event_type"] = a.EventType.ToString(),
             ["user_id"] = a.UserId?.ToString("D"),
             ["actor_user_id"] = a.ActorUserId?.ToString("D"),
-            ["tenant_id"] = a.TenantId?.ToString("D"),
-            ["group_id"] = a.GroupId?.ToString("D"),
-            ["ticket_id"] = a.TicketId,
+            ["project_id"] = a.ProjectId?.ToString("D"),
             ["created_at"] = Format(a.CreatedAt),
             ["ip_address"] = a.IpAddress,
             ["metadata"] = AuditMetadataKeys.FilterForRead(a.EventType, a.Metadata),
         }).ToList();
 
-        auditLog.Append(AuditEventType.DATA_EXPORTED, targetId, authContext.UserId, null, null, null,
+        auditLog.Append(AuditEventType.DATA_EXPORTED, targetId, authContext.UserId, null,
             new { requested_by = isSelf ? "SELF" : "PLATFORM_ADMIN" });
         await dbContext.SaveChangesAsync(cancellationToken);
 

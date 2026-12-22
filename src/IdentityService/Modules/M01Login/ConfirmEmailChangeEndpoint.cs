@@ -119,9 +119,7 @@ public static class ConfirmEmailChangeEndpoint
             AuditEventType.USER_UPDATED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { field = "email", old_email = oldEmail, new_email = newEmail });
 
         try

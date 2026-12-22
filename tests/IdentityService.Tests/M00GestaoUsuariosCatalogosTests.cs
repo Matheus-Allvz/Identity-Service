@@ -27,13 +27,10 @@ public class M00GestaoUsuariosCatalogosTests
 
     private static readonly AuditEventType[] NewAuditTypes =
     [
-        AuditEventType.MEMBER_ROLES_CHANGED, AuditEventType.MEMBER_REMOVED, AuditEventType.MEMBER_UPDATED,
-        AuditEventType.MEMBER_STATUS_CHANGED, AuditEventType.USER_DELETED, AuditEventType.USER_RESTORED,
-        AuditEventType.USER_UPDATED, AuditEventType.EMAIL_CHANGE_REQUESTED, AuditEventType.USER_UNLOCKED,
-        AuditEventType.SESSION_REVOKED, AuditEventType.SESSIONS_LISTED, AuditEventType.ROLE_CREATED,
-        AuditEventType.ROLE_UPDATED, AuditEventType.ROLE_DELETED, AuditEventType.INVITE_SENT,
-        AuditEventType.INVITE_ACCEPTED, AuditEventType.ANONYMIZATION_REQUESTED, AuditEventType.USER_ANONYMIZED,
-        AuditEventType.DATA_EXPORTED, AuditEventType.MEMBER_SESSIONS_REVOKED,
+        AuditEventType.USER_DELETED, AuditEventType.USER_RESTORED, AuditEventType.USER_UPDATED,
+        AuditEventType.EMAIL_CHANGE_REQUESTED, AuditEventType.USER_UNLOCKED, AuditEventType.SESSION_REVOKED,
+        AuditEventType.SESSIONS_LISTED, AuditEventType.INVITE_SENT, AuditEventType.INVITE_ACCEPTED,
+        AuditEventType.ANONYMIZATION_REQUESTED, AuditEventType.USER_ANONYMIZED, AuditEventType.DATA_EXPORTED,
     ];
 
     // ---------- ERR-CTX-009 ----------
@@ -70,7 +67,7 @@ public class M00GestaoUsuariosCatalogosTests
     [Fact]
     public void RT_8_Arquitetura_TodoTipoNovoDeAuditoriaTemAsChavesClassificadas()
     {
-        // Os tipos novos são exatamente os que vêm depois dos 16 originais no enum; todos têm entrada na tabela.
+        // Os tipos novos são exatamente os que vêm depois dos originais no enum; todos têm entrada na tabela.
         var all = Enum.GetValues<AuditEventType>();
         var afterOriginal = all.SkipWhile(t => t != AuditEventType.TEMP_PASSWORD_REISSUED).Skip(1).ToArray();
         Assert.Equal(NewAuditTypes.Order(), afterOriginal.Order());

@@ -81,7 +81,7 @@ $fontes = @(
     'src', 'tests', 'pages', 'Dockerfile', '.dockerignore', '.gitignore', '.config',
     'docker-compose.yml', 'docker-compose.infra.yml', '.env.example', 'global.json',
     'IdentityService.slnx', 'Directory.Build.props', 'deploy.sh', '.github/workflows',
-    'seed-demo.sql', 'README.md',
+    'README.md',
     'Docs/sdks', 'Docs/postman-collection-b2b.json', 'Docs/postman-carga-contas-teste.json'
 )
 Export-Arquivo (Join-Path $raiz 'fontes') $fontes
@@ -123,7 +123,7 @@ Pacote gerado em $data a partir do commit ``$commit``.
 
 | Pasta | Conteúdo |
 |---|---|
-| ``fontes/`` | Código-fonte, testes, Dockerfile, docker-compose, ``.env.example``, workflows de CI/CD, ``seed-demo.sql`` e ``README.md`` do projeto. Inclui ``Docs/sdks`` e as coleções do Postman que o manual usa. |
+| ``fontes/`` | Código-fonte, testes, Dockerfile, docker-compose, ``.env.example``, workflows de CI/CD e ``README.md`` do projeto. Inclui ``Docs/sdks`` e as coleções do Postman que o manual usa. |
 | ``documentacao/`` | ``Docs/`` (índice em ``Docs/README.md``), ``Etapa1/`` (método de especificação para LLMs), ``Etapa2/`` (especificação v2 e validações) e ``specs/``. |
 | ``planejamento/`` | Requisitos (PRD), propostas técnicas (RFC), planos técnicos (TDD) e decisões de arquitetura (ADR) das melhorias pós-MVP. |
 

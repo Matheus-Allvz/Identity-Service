@@ -82,9 +82,7 @@ public static class ListSessionsEndpoint
                 AuditEventType.SESSIONS_LISTED,
                 userId: targetUserId,
                 actorUserId: authContext.UserId,
-                tenantId: null,
-                groupId: null,
-                ticketId: null,
+                projectId: null,
                 metadata: new { sessions_count = items.Count });
             await dbContext.SaveChangesAsync(cancellationToken);
         }

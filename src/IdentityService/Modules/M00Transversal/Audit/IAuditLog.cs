@@ -8,8 +8,6 @@ public interface IAuditLog
         AuditEventType eventType,
         Guid? userId,
         Guid? actorUserId,
-        Guid? tenantId,
-        Guid? groupId,
-        string? ticketId,
+        Guid? projectId,
         object? metadata);
 }

@@ -280,7 +280,7 @@ public class M01AnonimizarUsuarioTests
         await InsertAuditAsync(b, "USER_UPDATED", alvo.Id, admin.Id, "203.0.113.5", "{\"old_name\":\"n\",\"new_email\":\"e\",\"note\":\"n\",\"status\":\"s\"}");
         await InsertAuditAsync(c, "USER_UPDATED", outro.Id, alvo.Id, "198.51.100.2", "{\"name\":\"n\",\"status\":\"s\"}");
         await InsertAuditAsync(d, "LOGIN_SUCCESS", outro.Id, null, "198.51.100.3", "{\"email\":\"keep@y\"}");
-        const string Resto = "SELECT md5(string_agg(concat_ws('|', id, event_type, user_id, actor_user_id, tenant_id, group_id, ticket_id, correlation_id, created_at), ',' ORDER BY id)) FROM auth_audit_log";
+        const string Resto = "SELECT md5(string_agg(concat_ws('|', id, event_type, user_id, actor_user_id, project_id, correlation_id, created_at), ',' ORDER BY id)) FROM auth_audit_log";
         var restoAntes = await TextAsync(Resto + " WHERE @id IS NOT NULL", alvo.Id);
         var totalAntes = await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE @id IS NOT NULL", alvo.Id);
         await using var factory = Criar();
@@ -341,7 +341,7 @@ public class M01AnonimizarUsuarioTests
         Assert.Equal("SUSPENDED", depois.StatusBeforeDelete);
         Assert.Equal(antes.DeletedAt, depois.DeletedAt);
         Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_ANONYMIZED"));
-        Assert.Equal("TCK-77", await TextAsync("SELECT ticket_id FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id));
+        Assert.Equal("TCK-77", await TextAsync("SELECT metadata->>'ticket_id' FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id));
         var meta = await TextAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id);
         Assert.DoesNotContain("@", meta);
         using (var doc = JsonDocument.Parse(meta))

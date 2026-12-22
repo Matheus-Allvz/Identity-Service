@@ -53,7 +53,7 @@ public static class ChangePasswordEndpoint
         if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
         {
             passwordHasher.VerifyPasswordDummy(currentPassword);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw InvalidCredentials();
         }
@@ -64,7 +64,7 @@ public static class ChangePasswordEndpoint
             if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
             {
                 passwordHasher.VerifyPasswordDummy(currentPassword);
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
                 await dbContext.SaveChangesAsync(cancellationToken);
                 throw InvalidCredentials();
             }
@@ -95,7 +95,7 @@ public static class ChangePasswordEndpoint
             user.TemporaryPasswordExpiresAt is not { } expiresAt ||
             expiresAt <= now)
         {
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw InvalidCredentials();
         }
@@ -124,7 +124,7 @@ public static class ChangePasswordEndpoint
         }
 
         await sessionStore.RevokeByUserAsync(userId, cancellationToken);
-        auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, null, null, null);
+        auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 

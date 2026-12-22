@@ -309,8 +309,6 @@ public class M00TransversalTests
             authContext.UserId,
             null,
             null,
-            null,
-            null,
             details);
 
         await dbContext.SaveChangesAsync();
@@ -323,7 +321,7 @@ public class M00TransversalTests
         Assert.Equal(AuditEventType.LOGIN_SUCCESS, savedLog.EventType);
         Assert.Null(savedLog.UserId);
         Assert.Null(savedLog.ActorUserId);
-        Assert.Null(savedLog.TenantId);
+        Assert.Null(savedLog.ProjectId);
         Assert.Equal("198.51.100.42", savedLog.IpAddress);
         Assert.Equal(authContext.CorrelationId, savedLog.CorrelationId);
         Assert.Contains("Teste de auditoria estruturada", savedLog.Metadata);

@@ -37,7 +37,7 @@ public static class RevokeAllSessionsEndpoint
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var revoked = await revoker.RevokeAsync(
             RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
-        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null, null, null,
+        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null,
             new { scope = "ALL", sessions_revoked = revoked });
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

@@ -52,7 +52,7 @@ public static class RevokeSessionEndpoint
         await revoker.RevokeAsync(
             isSelf ? RevocationOperation.OwnFamily : RevocationOperation.FamilyByAdmin,
             targetUserId, familyId: familyId, cancellationToken: cancellationToken);
-        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null, null, null,
+        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null,
             new { session_id = familyId.ToString("D"), scope = "ONE" });
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

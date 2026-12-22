@@ -46,7 +46,7 @@ public static class LoginEndpoint
         if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
         {
             passwordHasher.VerifyPasswordDummy(password);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
         }
@@ -56,7 +56,7 @@ public static class LoginEndpoint
             if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
             {
                 passwordHasher.VerifyPasswordDummy(password);
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
                 await dbContext.SaveChangesAsync(cancellationToken);
                 throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
             }
@@ -89,7 +89,7 @@ public static class LoginEndpoint
             if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
             {
                 // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
                 await dbContext.SaveChangesAsync(cancellationToken);
                 throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
             }
@@ -98,7 +98,7 @@ public static class LoginEndpoint
             user.FailedLoginAttempts = 0;
             user.LockedUntil = null;
             user.UpdatedAt = now;
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
         }
@@ -111,7 +111,7 @@ public static class LoginEndpoint
         var newSession = await sessionStore.CreateFamilyAsync(user.Id, authContext.IpAddress, cancellationToken);
         var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(user.Id, newSession.FamilyId, user.PlatformRole));
 
-        auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null, null, null);
+        auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";

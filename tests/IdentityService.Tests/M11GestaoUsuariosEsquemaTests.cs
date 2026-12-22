@@ -12,25 +12,22 @@ namespace IdentityService.Tests;
 
 /// <summary>
 /// Gestão de usuários, T-002: a migração local <c>AddUserManagement</c> (conteúdo do Pedido 1, TDD §4.5) — checks da
-/// exclusão lógica (REQ-005, ADR-19, ADR-26), <c>refresh_token.origin_ip</c> (REQ-012), 34 tipos de auditoria, tópico
-/// <c>usuario_atualizado</c>, <c>GRANT DELETE</c> em <c>tenant_member</c>/<c>member_role</c>, função
-/// <c>anonymize_user_audit</c> (REQ-015, ADR-25) e permissões novas do <c>GROUP_MANAGER</c>. Testes diretos no banco.
+/// exclusão lógica (REQ-005, ADR-19, ADR-26), <c>refresh_token.origin_ip</c> (REQ-012), tipos de auditoria, privilégios
+/// da aplicação e função <c>anonymize_user_audit</c> (REQ-015, ADR-25). Testes diretos no banco.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
 [Collection("SharedContainers")]
 public class M11GestaoUsuariosEsquemaTests
 {
     private const string PreviousMigration = "20261208101733_AddEmpresaAtualizadaTopic";
-    private const string GroupManagerId = "01900000-0000-7000-8000-000000000004";
     private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdGVzdGU$aGFzaHRlc3Rl";
-    private static readonly string[] NewPermissions = ["auditoria:ler", "membro:editar", "membro:remover", "papel:gerenciar"];
 
-    private static readonly string[] NewAuditTypes =
+    private static readonly string[] AuditTypes =
     [
-        "MEMBER_ROLES_CHANGED", "MEMBER_REMOVED", "MEMBER_UPDATED", "MEMBER_STATUS_CHANGED", "USER_DELETED", "USER_RESTORED",
-        "USER_UPDATED", "EMAIL_CHANGE_REQUESTED", "USER_UNLOCKED", "SESSION_REVOKED", "SESSIONS_LISTED", "ROLE_CREATED",
-        "ROLE_UPDATED", "ROLE_DELETED", "INVITE_SENT", "INVITE_ACCEPTED", "ANONYMIZATION_REQUESTED", "USER_ANONYMIZED",
-        "DATA_EXPORTED", "MEMBER_SESSIONS_REVOKED",
+        "LOGIN_SUCCESS", "LOGIN_FAILED", "USER_LOCKED", "TOKEN_REFRESHED", "TOKEN_REUSE_DETECTED", "LOGOUT",
+        "USER_STATUS_CHANGED", "USER_CREATED", "PASSWORD_CHANGED", "TEMP_PASSWORD_REISSUED", "USER_DELETED", "USER_RESTORED",
+        "USER_UPDATED", "EMAIL_CHANGE_REQUESTED", "USER_UNLOCKED", "SESSION_REVOKED", "SESSIONS_LISTED", "INVITE_SENT",
+        "INVITE_ACCEPTED", "ANONYMIZATION_REQUESTED", "USER_ANONYMIZED", "DATA_EXPORTED",
     ];
 
     private readonly TestcontainersFixture _fixture;
@@ -69,11 +66,6 @@ public class M11GestaoUsuariosEsquemaTests
         await MigrateToAsync(viaPrevious, PreviousMigration);
         Assert.Equal(await SchemaFingerprintAsync(viaPrevious), await SchemaFingerprintAsync(cs));
         Assert.Equal("", await ScalarAsync(cs, "SELECT coalesce(to_regprocedure('anonymize_user_audit(uuid)')::text, '')"));
-        Assert.Equal("false", await ScalarAsync(cs, "SELECT has_table_privilege('identity_app', 'member_role', 'DELETE')::text"));
-        Assert.Equal("false", await ScalarAsync(cs, "SELECT has_table_privilege('identity_app', 'tenant_member', 'DELETE')::text"));
-        Assert.Equal(
-            "mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender",
-            await ScalarAsync(cs, $"SELECT array_to_string(permissions, ',') FROM role WHERE id = '{GroupManagerId}'"));
 
         // E aplica de novo sem erro.
         await M11Module.MigrateDatabaseAsync(cs);
@@ -130,31 +122,18 @@ public class M11GestaoUsuariosEsquemaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task RT_5_IdentityApp_ApagaMembroEPapelMasNaoAuditoriaNemConta()
+    public async Task RT_5_IdentityApp_NaoApagaAuditoriaNemConta()
     {
         var cs = await CreateDatabaseAsync();
         await M11Module.MigrateDatabaseAsync(cs);
 
-        // Dados reais para apagar: grupo, empresa, conta, vínculo e papel do vínculo.
         var user = await InsertUserAsync(cs, "ACTIVE");
-        var group = Guid.NewGuid();
-        var tenant = Guid.NewGuid();
-        var member = Guid.NewGuid();
-        await ExecAsync(cs,
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{group}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenant}', '{group}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{member}', '{tenant}', '{user}', false, false, 'ACTIVE', now(), now());" +
-            $"INSERT INTO member_role (id, tenant_member_id, tenant_id, role_id, created_at) VALUES ('{Guid.NewGuid()}', '{member}', '{tenant}', '{GroupManagerId}', now());");
         await InsertAuditAsync(cs, "LOGIN_SUCCESS", user, null, "{}");
 
         await using var conn = new NpgsqlConnection(cs);
         await conn.OpenAsync();
-        await ExecOnAsync(conn, "SET ROLE identity_app; SELECT set_config('app.auth_flow', 'true', false);");
+        await ExecOnAsync(conn, "SET ROLE identity_app;");
 
-        Assert.Equal(1, await ExecOnAsync(conn, $"DELETE FROM member_role WHERE tenant_member_id = '{member}'"));
-        Assert.Equal(1, await ExecOnAsync(conn, $"DELETE FROM tenant_member WHERE id = '{member}'"));
 
         var exAudit = await Assert.ThrowsAsync<PostgresException>(() => ExecOnAsync(conn, $"DELETE FROM auth_audit_log WHERE user_id = '{user}'"));
         Assert.Equal("42501", exAudit.SqlState);
@@ -170,48 +149,27 @@ public class M11GestaoUsuariosEsquemaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task RT_5_Auditoria_Aceita34TiposERecusaTipoDesconhecido()
+    public async Task RT_5_Auditoria_AceitaOsTiposDoServicoERecusaTipoDesconhecido()
     {
         var cs = await CreateDatabaseAsync();
         await M11Module.MigrateDatabaseAsync(cs);
 
-        Assert.Equal("34", await ScalarAsync(cs,
-            "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_auth_audit_log_event_type'), '''[A-Z_]+''', 'g')"));
-
-        // O enum da aplicação tem os 34, e os 20 novos estão nele (inclusive SESSIONS_LISTED).
+        // Enum da aplicação e check do banco têm a mesma lista fechada.
         var all = Enum.GetNames<AuditEventType>();
-        Assert.Equal(34, all.Length);
-        Assert.All(NewAuditTypes, t => Assert.Contains(t, all));
+        Assert.Equal(AuditTypes.Order(), all.Order());
+        Assert.Equal(all.Length.ToString(), await ScalarAsync(cs,
+            "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_auth_audit_log_event_type'), '''[A-Z_]+''', 'g')"));
 
         foreach (var type in all)
         {
             await InsertAuditAsync(cs, type, null, null, "{}");
         }
 
-        Assert.Equal("34", await ScalarAsync(cs, "SELECT count(DISTINCT event_type)::text FROM auth_audit_log"));
+        Assert.Equal(all.Length.ToString(), await ScalarAsync(cs, "SELECT count(DISTINCT event_type)::text FROM auth_audit_log"));
         await AssertCheckViolationAsync(cs, "ck_auth_audit_log_event_type",
             () => InsertAuditAsync(cs, "TIPO_INEXISTENTE", null, null, "{}"));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task RT_5_GroupManager_Ganha4PermissoesEMantemAsAtuais()
-    {
-        var cs = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(cs);
-
-        var permissions = (await ScalarAsync(cs,
-            $"SELECT array_to_string(permissions, ',') FROM role WHERE id = '{GroupManagerId}'")).Split(',');
-        Assert.All(NewPermissions, p => Assert.Contains(p, permissions));
-        Assert.Contains("membro:listar", permissions);
-        Assert.Contains("usuario:suspender", permissions);
-        Assert.Contains("usuario:criar", permissions);
-        Assert.Equal(11, permissions.Length);
-        Assert.Equal(permissions.Order(StringComparer.Ordinal), permissions); // em ordem e sem duplicata
-        Assert.Equal(permissions.Length, permissions.Distinct().Count());
-
-        // Os outros papéis não mudam.
-        Assert.Equal("0", await ScalarAsync(cs,
-            $"SELECT count(*)::text FROM role WHERE id <> '{GroupManagerId}' AND permissions && '{{membro:editar,membro:remover,auditoria:ler,papel:gerenciar}}'::text[]"));
+        await AssertCheckViolationAsync(cs, "ck_auth_audit_log_event_type",
+            () => InsertAuditAsync(cs, "MEMBER_ADDED", null, null, "{}"));
     }
 
     [Fact(Timeout = 120000)]
@@ -235,9 +193,9 @@ public class M11GestaoUsuariosEsquemaTests
         var person = await InsertUserAsync(cs, "ACTIVE");
         var admin = await InsertUserAsync(cs, "ACTIVE");
         var other = await InsertUserAsync(cs, "ACTIVE");
-        const string personal = "{\"email\":\"x@exemplo.test\",\"name\":\"N\",\"old_email\":\"a\",\"new_email\":\"b\",\"old_name\":\"c\",\"new_name\":\"d\",\"note\":\"e\",\"scope\":\"TENANT\"}";
+        const string personal = "{\"email\":\"x@exemplo.test\",\"name\":\"N\",\"old_email\":\"a\",\"new_email\":\"b\",\"old_name\":\"c\",\"new_name\":\"d\",\"note\":\"e\",\"scope\":\"ALL\"}";
         var own = await InsertAuditAsync(cs, "LOGIN_SUCCESS", person, null, personal, "10.1.1.1");      // ação dela, sem ator
-        var acted = await InsertAuditAsync(cs, "MEMBER_REMOVED", other, person, personal, "10.1.1.2");  // ela agiu sobre outro
+        var acted = await InsertAuditAsync(cs, "SESSION_REVOKED", other, person, personal, "10.1.1.2");  // ela agiu sobre outro
         var byAdmin = await InsertAuditAsync(cs, "USER_DELETED", person, admin, personal, "10.1.1.3");  // admin agiu sobre ela
         var unrelated = await InsertAuditAsync(cs, "LOGIN_SUCCESS", other, null, personal, "10.1.1.4"); // não é dela
         var before = await ScalarAsync(cs, AuditSnapshotSql(unrelated));
@@ -257,7 +215,7 @@ public class M11GestaoUsuariosEsquemaTests
         Assert.Equal("10.1.1.3", await ScalarAsync(cs, $"SELECT ip_address FROM auth_audit_log WHERE id = '{byAdmin}'"));
         foreach (var id in new[] { own, acted, byAdmin })
         {
-            Assert.Equal("{\"scope\": \"TENANT\"}", await ScalarAsync(cs, $"SELECT metadata::text FROM auth_audit_log WHERE id = '{id}'"));
+            Assert.Equal("{\"scope\": \"ALL\"}", await ScalarAsync(cs, $"SELECT metadata::text FROM auth_audit_log WHERE id = '{id}'"));
         }
 
         // A linha que não é dela fica intacta; nenhuma linha é apagada e as outras colunas não mudam.
@@ -266,8 +224,44 @@ public class M11GestaoUsuariosEsquemaTests
         Assert.Equal(otherColumns, await ScalarAsync(cs, OtherColumnsSql));
     }
 
+    [Fact(Timeout = 120000)]
+    public async Task REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico()
+    {
+        // Banco compartilhado (DB_SCHEMA): tabelas só no schema do serviço, nada dele no public.
+        var plain = await CreateDatabaseAsync();
+        await ExecAsync(plain, "CREATE SCHEMA usuarios; GRANT USAGE ON SCHEMA usuarios TO identity_app;");
+        var cs = new NpgsqlConnectionStringBuilder(plain) { SearchPath = "usuarios,public" }.ConnectionString;
+        await M11Module.MigrateDatabaseAsync(cs);
+        Assert.Equal("0", await ScalarAsync(plain, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'public'"));
+        Assert.Equal("usuarios|search_path=usuarios, pg_temp", await ScalarAsync(cs,
+            "SELECT pronamespace::regnamespace::text||'|'||array_to_string(proconfig, ';') FROM pg_proc WHERE proname = 'anonymize_user_audit'"));
+
+        // Tabela isca com o mesmo nome no public: a função não pode tocá-la.
+        await ExecAsync(plain,
+            "CREATE TABLE public.auth_audit_log (user_id uuid, actor_user_id uuid, ip_address text, metadata jsonb); " +
+            "GRANT SELECT, INSERT, UPDATE ON public.auth_audit_log TO PUBLIC;");
+        var person = await InsertUserAsync(cs, "ACTIVE");
+        await InsertAuditAsync(cs, "LOGIN_SUCCESS", person, null, "{\"email\":\"x@exemplo.test\",\"reason\":\"r\"}", "10.2.2.2");
+        await ExecAsync(plain,
+            $"INSERT INTO public.auth_audit_log VALUES ('{person}', NULL, '10.9.9.9', '{{\"email\":\"isca@exemplo.test\"}}'::jsonb)");
+
+        // identity_app chama a função com o search_path da sessão sem o schema: ela acha a tabela certa mesmo assim.
+        await using (var conn = new NpgsqlConnection(plain))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SET ROLE identity_app; SET search_path TO public; SELECT usuarios.anonymize_user_audit('{person}');";
+            Assert.Equal(1, Convert.ToInt32(await cmd.ExecuteScalarAsync()));
+        }
+
+        Assert.Equal("0.0.0.0|{\"reason\": \"r\"}", await ScalarAsync(cs,
+            $"SELECT ip_address||'|'||metadata::text FROM usuarios.auth_audit_log WHERE user_id = '{person}'"));
+        Assert.Equal("10.9.9.9|{\"email\": \"isca@exemplo.test\"}", await ScalarAsync(plain,
+            $"SELECT ip_address||'|'||metadata::text FROM public.auth_audit_log WHERE user_id = '{person}'"));
+    }
+
     private const string OtherColumnsSql =
-        "SELECT string_agg(id::text||'|'||event_type||'|'||coalesce(user_id::text,'')||'|'||coalesce(actor_user_id::text,'')||'|'||correlation_id::text||'|'||created_at::text, ';' ORDER BY id) FROM auth_audit_log";
+        "SELECT string_agg(id::text||'|'||event_type||'|'||coalesce(user_id::text,'')||'|'||coalesce(actor_user_id::text,'')||'|'||coalesce(project_id::text,'')||'|'||correlation_id::text||'|'||created_at::text, ';' ORDER BY id) FROM auth_audit_log";
 
     private static string AuditSnapshotSql(Guid id) =>
         $"SELECT ip_address || '|' || metadata::text FROM auth_audit_log WHERE id = '{id}'";

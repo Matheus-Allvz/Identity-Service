@@ -129,7 +129,7 @@ public static class AcceptInviteEndpoint
                 throw Invalid();
             }
 
-            auditLog.Append(AuditEventType.INVITE_ACCEPTED, userId, userId, null, null, null, new { });
+            auditLog.Append(AuditEventType.INVITE_ACCEPTED, userId, userId, null, new { });
             await dbContext.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
 

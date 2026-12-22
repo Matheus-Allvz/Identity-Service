@@ -76,9 +76,7 @@ public static class DeleteUserEndpoint
             AuditEventType.USER_DELETED,
             userId: targetUserId,
             actorUserId: actorUserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new
             {
                 reason,

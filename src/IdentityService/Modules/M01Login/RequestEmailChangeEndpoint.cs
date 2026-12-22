@@ -92,9 +92,7 @@ public static class RequestEmailChangeEndpoint
             AuditEventType.EMAIL_CHANGE_REQUESTED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { new_email = newEmail });
         await dbContext.SaveChangesAsync(cancellationToken);
 

@@ -112,7 +112,7 @@ public static class RefreshEndpoint
             }
 
             dbContext.RefreshTokens.Add(childEntity);
-            auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, null, null, null, null);
+            auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, null, null);
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
@@ -163,7 +163,7 @@ public static class RefreshEndpoint
         await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
         await denylist.BlockUserAsync(token.UserId, cancellationToken);
 
-        auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, null, null, null, null);
+        auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

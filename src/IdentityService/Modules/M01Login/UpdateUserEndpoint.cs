@@ -59,9 +59,7 @@ public static class UpdateUserEndpoint
                 AuditEventType.USER_UPDATED,
                 userId: targetUserId,
                 actorUserId: authContext.UserId,
-                tenantId: null,
-                groupId: null,
-                ticketId: null,
+                projectId: null,
                 metadata: new { field = "name", old_name = oldName, new_name = name });
 
             await dbContext.SaveChangesAsync(cancellationToken);

@@ -23,6 +23,5 @@ public class UserAccount
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
-    public ICollection<TenantMember> Memberships { get; set; } = new List<TenantMember>();
     public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
 }

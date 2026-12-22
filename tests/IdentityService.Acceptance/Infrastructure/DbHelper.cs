@@ -94,8 +94,8 @@ public static class DbHelper
     {
         await using var conn = new NpgsqlConnection(cs);
         await conn.OpenAsync();
-        var sql = @"INSERT INTO refresh_token(id, family_id, user_id, token_hash, status, replaced_by_id, view_mode, allowed_tenants, expires_at, consumed_at, revoked_at, created_at)
-                    VALUES (@id, @familyId, @userId, @tokenHash, @status, @replacedById, 'NONE', '{}', @expiresAt, @consumedAt, @revokedAt, @createdAt);";
+        var sql = @"INSERT INTO refresh_token(id, family_id, user_id, token_hash, status, replaced_by_id, expires_at, consumed_at, revoked_at, created_at)
+                    VALUES (@id, @familyId, @userId, @tokenHash, @status, @replacedById, @expiresAt, @consumedAt, @revokedAt, @createdAt);";
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("id", id);
         cmd.Parameters.AddWithValue("familyId", familyId);

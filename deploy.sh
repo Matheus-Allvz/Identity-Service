@@ -90,13 +90,6 @@ if docker ps -a --format '{{.Names}}' | grep -q "^identity-service-identity-serv
     docker rm identity-service-identity-service-1 || true
 fi
 
-# Seed de demonstração: NUNCA aplicado por padrão em produção.
-# Somente aplicado se APPLY_DEMO_SEED=true for informado explicitamente (uso exclusivo em ambiente local/homologação isolada).
-if [ "${APPLY_DEMO_SEED:-false}" = "true" ] && [ -f seed-demo.sql ]; then
-    echo "Aplicando seed-demo.sql (APPLY_DEMO_SEED=true)..."
-    docker exec -i identity-postgres psql -U "${POSTGRES_USER:-identity}" -d "${POSTGRES_DB:-identity}" < seed-demo.sql >/dev/null 2>&1 || true
-fi
-
 # Playground de testes: sincroniza pages/ com a pasta estática servida pelo Caddy em
 # pages-identity.matheus-alves.dev. Só essa pasta é tocada; uma falha aqui não derruba o deploy.
 PAGES_DIR="${PAGES_DIR:-/home/deploy/identity-service-pages}"

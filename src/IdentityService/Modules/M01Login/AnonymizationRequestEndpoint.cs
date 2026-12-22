@@ -53,7 +53,7 @@ public static class AnonymizationRequestEndpoint
                 cancellationToken);
         if (!alreadyRequested)
         {
-            auditLog.Append(AuditEventType.ANONYMIZATION_REQUESTED, targetUserId, authContext.UserId, null, null, null, null);
+            auditLog.Append(AuditEventType.ANONYMIZATION_REQUESTED, targetUserId, authContext.UserId, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
         }
 
