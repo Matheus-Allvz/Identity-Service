@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M10EstadoUsuario;
 
 /// <summary>
-/// Proteção do último PLATFORM_ADMIN ativo (TDD §4.6.3, AC-005.17; EP-30 e EP-47). Uso: abrir a transação,
+/// Proteção do último PLATFORM_ADMIN ativo (TDD §4.6.3, AC-005.17; EP-30, EP-47 e suspensão). Uso: abrir a transação,
 /// <see cref="LockPlatformAsync"/>, <see cref="EnsurePlatformKeepsAdminAsync"/>, e só depois gravar.
 /// </summary>
 public static class PlatformAdminProtection
@@ -27,7 +27,7 @@ public static class PlatformAdminProtection
 
     /// <summary>
     /// Recusa (<c>409 ERR-CTX-009</c>) a mudança que tiraria o último PLATFORM_ADMIN ativo: <paramref name="userId"/> conta
-    /// hoje e deixa de contar (<paramref name="remainsActiveAdmin"/> falso: exclusão, anonimização). Chamar depois de
+    /// hoje e deixa de contar (<paramref name="remainsActiveAdmin"/> falso: exclusão, anonimização, suspensão). Chamar depois de
     /// <see cref="LockPlatformAsync"/>.
     /// </summary>
     public static async Task EnsurePlatformKeepsAdminAsync(IdentityDbContext db, Guid userId, bool remainsActiveAdmin,

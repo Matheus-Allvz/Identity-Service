@@ -1,4 +1,5 @@
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Tests.Fixtures;
@@ -73,6 +74,9 @@ public class M10ProtecaoPlataformaTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformAdminProtection.LockPlatformAsync(db, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             PlatformAdminProtection.EnsurePlatformKeepsAdminAsync(db, Guid.NewGuid(), false, default));
+        // A trava da conta sairia na hora, e a revogação não entraria em fila com o login e o refresh.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => db.LockUserAccountAsync(Guid.NewGuid(), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SessionStore(db, TimeProvider.System).RevokeByUserAsync(Guid.NewGuid()));
     }
 
     [Fact(Timeout = 120000)]

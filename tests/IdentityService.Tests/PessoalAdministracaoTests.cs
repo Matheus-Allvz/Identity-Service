@@ -27,6 +27,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         "DELETE /api/v1/users/{user_id}",
         "GET /api/v1/projects",
         "GET /api/v1/projects/{id}/access",
+        "GET /api/v1/users",
         "GET /api/v1/users/{user_id}/audit-events",
         "PATCH /api/v1/projects/{id}",
         "PATCH /api/v1/users/{user_id}/status",
@@ -84,8 +85,8 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
 
             // Com o papel, passa do filtro: alvo inexistente ou corpo vazio é problema do handler.
             var admin = await SendAsync(client, method, path, Guid.NewGuid().ToString("D"), adminToken);
-            // A lista de projetos não tem alvo nem corpo: para o administrador é 200.
-            var passou = $"{method} {path}" == "GET /api/v1/projects"
+            // As listas de projetos e de contas não têm alvo nem corpo: para o administrador é 200.
+            var passou = $"{method} {path}" is "GET /api/v1/projects" or "GET /api/v1/users"
                 ? admin.Status == HttpStatusCode.OK
                 : admin.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest;
             Assert.True(passou, $"{method} {path}: {admin.Status} para o administrador");

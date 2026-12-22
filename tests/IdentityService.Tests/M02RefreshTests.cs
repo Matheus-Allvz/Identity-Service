@@ -436,6 +436,7 @@ public class M02RefreshTests
         }
 
         await using var dbContext = _fixture.CreateDbContext();
+        await using var tx = await dbContext.Database.BeginTransactionAsync();
         var sessionStore = new SessionStore(dbContext, _timeProvider);
 
         var count1 = await sessionStore.RevokeFamilyAsync(familyId);

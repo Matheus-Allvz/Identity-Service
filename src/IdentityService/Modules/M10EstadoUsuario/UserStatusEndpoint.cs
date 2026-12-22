@@ -42,6 +42,13 @@ public static class UserStatusEndpoint
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
 
+        if (targetStatus == UserStatus.SUSPENDED)
+        {
+            // AC-005.5: duas suspensões simultâneas entram em fila, e a segunda já vê a primeira.
+            await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
+            await PlatformAdminProtection.EnsurePlatformKeepsAdminAsync(dbContext, targetUserId, remainsActiveAdmin: false, cancellationToken);
+        }
+
         var previousStatus = await userAccountStatusWriter.SetAdministrativeStatusAsync(
             targetUserId,
             targetStatus,

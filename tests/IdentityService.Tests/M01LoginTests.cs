@@ -396,6 +396,7 @@ public class M01LoginTests
 
         // Testar IUserAccountStatusWriter com transições e rollback
         await using var dbContext = _fixture.CreateDbContext();
+        await using var tx = await dbContext.Database.BeginTransactionAsync(); // a trava da conta exige transação
         var writer = new UserAccountStatusWriter(dbContext, _timeProvider);
 
         // LOCKED gera ArgumentException

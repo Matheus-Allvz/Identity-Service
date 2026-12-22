@@ -478,6 +478,24 @@
       }
     },
     "/api/v1/users": {
+      "get": {
+        "tags": ["Governança"],
+        "operationId": "listUsers",
+        "summary": "Listar contas (paginado)",
+        "description": "Exige `PLATFORM_ADMIN`. Conta excluída ou anonimizada não aparece. Ordem por nome e `id`. `q` busca em nome ou e-mail (1 a 320 caracteres após trim; `%`, `_` e a contrabarra valem como texto). `projects` traz todos os acessos, inclusive a projeto suspenso, por `sort_order` e nome.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+          { "name": "page_size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 320 } }
+        ],
+        "responses": {
+          "200": { "description": "Página de contas", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "name": { "type": "string" }, "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }, "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "pending_password_change": { "type": "boolean" }, "last_login_at": { "type": ["string", "null"], "format": "date-time", "description": "Último `LOGIN_SUCCESS` da auditoria; nulo se nunca entrou" }, "projects": { "type": "array", "items": { "type": "object", "properties": { "slug": { "type": "string" }, "role": { "enum": ["USER", "ADMIN"] } } } } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" }
+        }
+      },
       "post": {
         "tags": ["Governança"],
         "operationId": "createUser",
@@ -834,7 +852,7 @@
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora.",
+        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. O último `PLATFORM_ADMIN` ativo não pode ser suspenso.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },
@@ -843,7 +861,8 @@
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
-          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` último `PLATFORM_ADMIN` ativo" }
         }
       }
     },

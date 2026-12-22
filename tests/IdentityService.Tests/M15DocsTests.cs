@@ -83,6 +83,7 @@ public class M15DocsTests
         // NEW-08 e EP-54: as rotas de conta têm de estar no código e no documento, explicitamente.
         string[] newRoutes =
         [
+            "GET /api/v1/users",
             "POST /api/v1/users",
             "POST /api/v1/users/{user_id}/invite",
             "POST /api/v1/users/{user_id}/temporary-password",

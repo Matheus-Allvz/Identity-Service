@@ -290,7 +290,8 @@ public class M10EstadoUsuarioTests
 
         await using var app = CreateTestApp();
         await app.StartAsync();
-        using var scope = app.Services.CreateScope();
+        await using var scope = app.Services.CreateAsyncScope();
+        await using var tx = await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().Database.BeginTransactionAsync();
         var revoker = scope.ServiceProvider.GetRequiredService<IAccessRevoker>();
 
         var count = await revoker.RevokeAsync(
@@ -299,15 +300,16 @@ public class M10EstadoUsuarioTests
             operation == RevocationOperation.FamilyByAdmin ? familyId : null);
         Assert.Equal(1, count);
 
-        await using var check = _fixture.CreateDbContext();
-        Assert.All(await check.RefreshTokens.AsNoTracking().Where(r => r.FamilyId == familyId).ToListAsync(),
-            r => Assert.Equal(RefreshTokenStatus.REVOKED, r.Status));
-
         // Nada mais a revogar: segunda chamada devolve 0.
         Assert.Equal(0, await revoker.RevokeAsync(
             operation,
             targetId,
             operation == RevocationOperation.FamilyByAdmin ? familyId : null));
+        await tx.CommitAsync();
+
+        await using var check = _fixture.CreateDbContext();
+        Assert.All(await check.RefreshTokens.AsNoTracking().Where(r => r.FamilyId == familyId).ToListAsync(),
+            r => Assert.Equal(RefreshTokenStatus.REVOKED, r.Status));
     }
 
     private sealed class BlockUserFailingDenylist : IDenylist

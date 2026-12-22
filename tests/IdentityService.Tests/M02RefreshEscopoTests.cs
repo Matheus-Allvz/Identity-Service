@@ -111,8 +111,9 @@ public class M02RefreshEscopoTests
         // troca/redefinição de senha, suspensão global e exclusão: revogam no banco e gravam a denylist total
         await using (var scope = app.Services.CreateAsyncScope())
         {
+            await using var tx = await scope.ServiceProvider.GetRequiredService<IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext>().Database.BeginTransactionAsync();
             await scope.ServiceProvider.GetRequiredService<IAccessRevoker>().RevokeAsync(op, s.UserId, familyId: s.FamilyA);
-            await scope.ServiceProvider.GetRequiredService<IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext>().SaveChangesAsync();
+            await tx.CommitAsync();
         }
 
         Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-005"), await RefreshAsync(client, s.RawA));
