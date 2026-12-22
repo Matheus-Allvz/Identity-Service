@@ -9,7 +9,6 @@ using IdentityService.Modules.M05Membros.Interface;
 using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using IdentityService.Modules.M01Login;
@@ -33,7 +32,6 @@ public static class UserStatusEndpoint
         IMembershipWriter membershipWriter,
         IAccessQueries accessQueries,
         IAccessRevoker accessRevoker,
-        IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -113,9 +111,6 @@ public static class UserStatusEndpoint
                 // C4: refresh de todos os tenants (IF-01.4) e denylist:user (IF-04.2), antes do commit
                 await accessRevoker.RevokeAsync(
                     RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
-
-                // Enqueue EV-03 usuario_bloqueado (IF-07.4)
-                eventOutbox.EnqueueUserSuspended(targetUserId, trimmedReason, now);
             }
 
             // Audit log USER_STATUS_CHANGED (IF-03.1)

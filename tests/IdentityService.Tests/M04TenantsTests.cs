@@ -22,7 +22,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -55,7 +54,6 @@ public class M04TenantsTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -85,7 +83,6 @@ public class M04TenantsTests
             }
         });
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -176,6 +173,9 @@ public class M04TenantsTests
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
+        Assert.Equal("application/json; charset=utf-8", response.Content.Headers.ContentType!.ToString());
+        Assert.Equal(["branch_type", "cnpj", "created_at", "geo_lat", "geo_lng", "group_id", "id", "legal_name", "scopes", "status"],
+            root.EnumerateObject().Select(o => o.Name).Order(StringComparer.Ordinal));
         Assert.Equal("ACTIVE", root.GetProperty("status").GetString());
 
         string[] scopesJson = root.GetProperty("scopes").EnumerateArray().Select(s => s.GetString()!).ToArray();
@@ -183,7 +183,7 @@ public class M04TenantsTests
 
         var newTenantId = Guid.Parse(root.GetProperty("id").GetString()!);
 
-        // Assert database state: tenant, tenant_scope, membership with GROUP_MANAGER, EV-01, audit log
+        // Assert database state: tenant, tenant_scope, membership with GROUP_MANAGER, audit log
         await using (var db = _fixture.CreateDbContext())
         {
             var tenantInDb = await db.Tenants.Include(t => t.Scopes).FirstOrDefaultAsync(t => t.Id == newTenantId);
@@ -205,10 +205,6 @@ public class M04TenantsTests
             var memberAddedAudit = audits.FirstOrDefault(a => a.EventType == AuditEventType.MEMBER_ADDED);
             Assert.NotNull(memberAddedAudit);
             Assert.Equal(userId, memberAddedAudit.UserId);
-
-            var outboxMsg = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Topic == "empresa_cadastrada" && o.PartitionKey == newTenantId.ToString("D"));
-            Assert.NotNull(outboxMsg);
-            Assert.Equal(OutboxStatus.PENDING, outboxMsg.Status);
         }
     }
 
@@ -277,14 +273,11 @@ public class M04TenantsTests
 
         var newTenantId = Guid.Parse(root.GetProperty("id").GetString()!);
 
-        // Assert database state: sem membros em tenant_member, EV-01 criado
+        // Assert database state: sem membros em tenant_member
         await using (var db = _fixture.CreateDbContext())
         {
             var membersCount = await db.TenantMembers.CountAsync(m => m.TenantId == newTenantId);
             Assert.Equal(0, membersCount);
-
-            var outboxMsg = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Topic == "empresa_cadastrada" && o.PartitionKey == newTenantId.ToString("D"));
-            Assert.NotNull(outboxMsg);
 
             var audits = await db.AuthAuditLogs.Where(a => a.TenantId == newTenantId).ToListAsync();
             Assert.Single(audits);
@@ -577,9 +570,6 @@ public class M04TenantsTests
 
             var scopeCount = await db.TenantScopes.CountAsync();
             Assert.Equal(0, scopeCount);
-
-            var outboxCount = await db.OutboxMessages.CountAsync();
-            Assert.Equal(0, outboxCount);
 
             var auditCount = await db.AuthAuditLogs.CountAsync();
             Assert.Equal(0, auditCount);

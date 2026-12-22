@@ -6,7 +6,6 @@ using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,7 +23,6 @@ public static class ChangePasswordEndpoint
         ISessionStore sessionStore,
         IAuditLog auditLog,
         IDenylist denylist,
-        IEventOutbox eventOutbox,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -82,7 +80,7 @@ public static class ChangePasswordEndpoint
         if (!passwordHasher.VerifyPassword(currentPassword, readHash))
         {
             await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
+                user, now, dbContext, auditLog, denylist, sessionStore, cancellationToken);
         }
 
         // Passo 8: senha certa e conta SUSPENDED (sem alterar o banco).

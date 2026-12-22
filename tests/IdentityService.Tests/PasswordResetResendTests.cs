@@ -341,7 +341,6 @@ public class PasswordResetResendRegistroTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", cs);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
             builder.ConfigureTestServices(services => services.AddSingleton<ISigningKey>(_signingKey));
         });

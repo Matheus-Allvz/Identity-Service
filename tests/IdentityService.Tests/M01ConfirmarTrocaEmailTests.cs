@@ -11,7 +11,6 @@ using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -64,8 +63,6 @@ public class M01ConfirmarTrocaEmailTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
-            builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<ISigningKey>(_signingKey);
@@ -131,9 +128,6 @@ public class M01ConfirmarTrocaEmailTests
 
     private Task<List<string>> AuditAsync(Guid id) =>
         RowsAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_UPDATED'", id);
-
-    private Task<List<string>> EventsAsync(Guid id) =>
-        RowsAsync("SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @id::text", id);
 
     private Task<List<string>> ActiveRefreshAsync(Guid id) =>
         RowsAsync("SELECT id::text FROM refresh_token WHERE user_id = @id AND status::text = 'ACTIVE'", id);
@@ -238,14 +232,10 @@ public class M01ConfirmarTrocaEmailTests
             Assert.Equal(titular.Email, meta.RootElement.GetProperty("old_email").GetString());
             Assert.Equal(novo, meta.RootElement.GetProperty("new_email").GetString());
         }
-
-        var evento = Assert.Single(await EventsAsync(titular.Id));
-        Assert.Contains("\"PROFILE_UPDATED\"", evento);
-        Assert.DoesNotContain("@", evento);
     }
 
     // AC-007.5: errado, sem pedido, vencido, esgotado (5 tentativas) → 400 com a mesma mensagem; e-mail tomado nesse
-    // meio-tempo → 409. Em todos, o e-mail continua o antigo, sem auditoria nem evento.
+    // meio-tempo → 409. Em todos, o e-mail continua o antigo, sem auditoria.
     [Fact(Timeout = 120000)]
     public async Task AC_007_5_CodigoErradoVencidoEsgotadoOuInexistente_400_EmailTomado409_EmailIntacto()
     {
@@ -285,7 +275,6 @@ public class M01ConfirmarTrocaEmailTests
         {
             Assert.Equal(conta.Email, await EmailAsync(conta.Id));
             Assert.Empty(await AuditAsync(conta.Id));
-            Assert.Empty(await EventsAsync(conta.Id));
         }
 
         Assert.Empty(mail.Notices);

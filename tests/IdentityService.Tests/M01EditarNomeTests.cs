@@ -9,7 +9,6 @@ using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -42,8 +41,6 @@ public class M01EditarNomeTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
-            builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
             builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(_signingKey));
         });
 
@@ -132,12 +129,9 @@ public class M01EditarNomeTests
     private Task<List<string>> AuditAsync(Guid id) =>
         RowsAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_UPDATED'", id);
 
-    private Task<List<string>> EventsAsync(Guid id) =>
-        RowsAsync("SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @id::text", id);
-
     // AC-007.10: auditoria com valores anterior e novo, EV-07 PROFILE_UPDATED sem dado pessoal; o PLATFORM_ADMIN também edita.
     [Fact(Timeout = 120000)]
-    public async Task AC_007_1_TitularEPlatformAdmin_AtualizamNome_AuditamEPublicamEvento()
+    public async Task AC_007_1_TitularEPlatformAdmin_AtualizamNome_EAuditam()
     {
         var titular = await SeedAsync();
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
@@ -166,14 +160,9 @@ public class M01EditarNomeTests
             Assert.Equal("Nome Novo Teste", meta.RootElement.GetProperty("new_name").GetString());
         }
 
-        var evento = Assert.Single(await EventsAsync(titular));
-        Assert.Contains("\"PROFILE_UPDATED\"", evento);
-        Assert.DoesNotContain("Nome Novo Teste", evento);
-
-        // Mesmo nome → 200 sem nova auditoria nem evento.
+        // Mesmo nome → 200 sem nova auditoria.
         await Is(await Patch(client, Token(titular), titular, """{"name":"Nome Novo Teste"}"""), HttpStatusCode.OK);
         Assert.Single(await AuditAsync(titular));
-        Assert.Single(await EventsAsync(titular));
 
         await Is(await Patch(client, Token(admin, PlatformRole.PLATFORM_ADMIN), titular, """{"name":"Nome Pelo Admin"}"""), HttpStatusCode.OK);
         Assert.Equal("Nome Pelo Admin", await NameAsync(titular));

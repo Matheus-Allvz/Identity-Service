@@ -9,7 +9,6 @@ using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -36,19 +35,12 @@ public class M01AnonimizarUsuarioTests
         _fixture = fixture;
     }
 
-    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null,
-        bool eventoLigado = false) =>
+    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
-            if (eventoLigado)
-            {
-                builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
-            }
-
             builder.UseSetting("DB_CONNECTION_STRING", connectionString ?? _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<ISigningKey>(_signingKey);
@@ -149,9 +141,6 @@ public class M01AnonimizarUsuarioTests
     private Task<long> CountAuditAsync(Guid userId, string eventType) =>
         ScalarAsync($"SELECT count(*) FROM auth_audit_log WHERE user_id = @id AND event_type::text = '{eventType}'", userId);
 
-    private Task<long> CountOutboxAsync(Guid userId) =>
-        ScalarAsync("SELECT count(*) FROM outbox_message WHERE partition_key = @id::text OR payload::text LIKE '%' || @id::text || '%'", userId);
-
     private Task<long> CountActiveRefreshAsync(Guid userId) =>
         ScalarAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'ACTIVE'", userId);
 
@@ -224,7 +213,6 @@ public class M01AnonimizarUsuarioTests
             Assert.Equal(code, await ErrorCode(response));
         }
     }
-
 
     private static Task<HttpResponseMessage> Anonymize(HttpClient client, string bearer, Guid target, string? rawBody = null)
     {
@@ -362,14 +350,14 @@ public class M01AnonimizarUsuarioTests
         Assert.Equal("DELETED", (await EstadoAsync(alvo.Id)).Status);
     }
 
-    // ---- AC-015.10: auditoria e evento; conta já excluída mantém os dados da exclusão ----
+    // ---- AC-015.10: auditoria; conta já excluída mantém os dados da exclusão ----
 
     [Fact(Timeout = 120000)]
-    public async Task AC_015_10_ContaJaExcluida_GravaAuditoriaComTicketEEventoAnonymized()
+    public async Task AC_015_10_ContaJaExcluida_GravaAuditoriaComTicket()
     {
         var admin = await SeedAdminAsync();
         var alvo = await SeedAsync("SUSPENDED");
-        await using var factory = Criar(eventoLigado: true);
+        await using var factory = Criar();
         var client = factory.CreateClient();
         await Is(await DeleteUser(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
         var antes = await EstadoAsync(alvo.Id);
@@ -388,11 +376,6 @@ public class M01AnonimizarUsuarioTests
             Assert.True(doc.RootElement.GetProperty("request_found").GetBoolean());
             Assert.True(doc.RootElement.GetProperty("previously_deleted").GetBoolean());
         }
-
-        var payload = await TextAsync("SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @id::text AND payload::text LIKE '%ANONYMIZED%'", alvo.Id);
-        Assert.DoesNotContain("@", payload);
-        Assert.Contains("\"change\":\"ANONYMIZED\"", payload.Replace(" ", ""));
-        Assert.Contains("\"status\":\"ANONYMIZED\"", payload.Replace(" ", ""));
     }
 
     // ---- AC-015.11: só PLATFORM_ADMIN ----
@@ -465,10 +448,8 @@ public class M01AnonimizarUsuarioTests
 
         await Is(await Anonymize(client, bearer, alvo.Id, "{}"), HttpStatusCode.NoContent);
         var audits = await CountAuditAsync(alvo.Id, "USER_ANONYMIZED");
-        var outbox = await CountOutboxAsync(alvo.Id);
         await Is(await Anonymize(client, bearer, alvo.Id), HttpStatusCode.NoContent);
         Assert.Equal(audits, await CountAuditAsync(alvo.Id, "USER_ANONYMIZED"));
-        Assert.Equal(outbox, await CountOutboxAsync(alvo.Id));
     }
 
     [Fact(Timeout = 120000)]

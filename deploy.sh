@@ -12,7 +12,7 @@ echo "==> [1/6] Verificando rede docker compartilhada (identity-net)..."
 docker network create identity-net 2>/dev/null || true
 
 # 2. Garantir infraestrutura persistente ativa
-echo "==> [2/6] Garantindo infraestrutura persistente (PostgreSQL, Redis, Kafka)..."
+echo "==> [2/6] Garantindo infraestrutura persistente (PostgreSQL, Redis)..."
 if [ -f docker-compose.infra.yml ]; then
     docker compose -f docker-compose.infra.yml up -d
 fi

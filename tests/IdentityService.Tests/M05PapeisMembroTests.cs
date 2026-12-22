@@ -24,7 +24,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -36,7 +35,6 @@ using StackExchange.Redis;
 using Xunit;
 
 namespace IdentityService.Tests;
-
 
 [Trait("Fase", "GestaoUsuarios")]
 [Collection("SharedContainers")]
@@ -66,7 +64,6 @@ public class M05PapeisMembroTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -99,7 +96,6 @@ public class M05PapeisMembroTests
         builder.Services.AddM11Esquema(builder.Configuration);
         builder.Services.AddM12EstadoTenant();
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -151,7 +147,6 @@ public class M05PapeisMembroTests
         );
         return issuer.Issue(claims).AccessToken;
     }
-
 
     // Cenário: tenant A (escopos TENANT_ADMIN, BUYER e SUPPLIER ativos; CARRIER inativo) e tenant B (BUYER), mesmo grupo.
     // Admin = membro de A com GROUP_MANAGER. Alvo = membro de A e de B com BUYER_OPERATOR, uma família de refresh em cada.

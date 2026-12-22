@@ -22,7 +22,6 @@ public class IdentityDbContext : DbContext
     public DbSet<MemberRole> MemberRoles => Set<MemberRole>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
-    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ServiceAccount> ServiceAccounts => Set<ServiceAccount>();
 
     public IdentityDbContext(
@@ -381,37 +380,6 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_auth_audit_log_ticket_id", "ticket_id IS NULL OR ticket_id ~ '^[A-Z]{2,10}-[0-9]{1,10}$'");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
-            });
-        });
-
-        // ENT-10 outbox_message
-        modelBuilder.Entity<OutboxMessage>(entity =>
-        {
-            entity.ToTable("outbox_message");
-            entity.HasKey(e => e.Id).HasName("pk_outbox_message");
-            entity.Property(e => e.Topic).HasMaxLength(64).IsRequired();
-            entity.Property(e => e.PartitionKey).HasMaxLength(36).IsRequired();
-            entity.Property(e => e.Headers).HasColumnType("jsonb").IsRequired();
-            entity.Property(e => e.Payload).HasColumnType("jsonb").IsRequired();
-            entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(16).HasDefaultValue(OutboxStatus.PENDING).IsRequired();
-            entity.Property(e => e.RetryCount).HasDefaultValue(0).IsRequired();
-            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
-            entity.Property(e => e.ProcessedAt).HasColumnType("timestamptz");
-
-            entity.HasIndex(e => e.CreatedAt)
-                .HasFilter("status = 'PENDING'")
-                .HasDatabaseName("ix_outbox_message_pending");
-
-            entity.ToTable(t =>
-            {
-                t.HasCheckConstraint("ck_outbox_message_topic", "topic IN ('empresa_cadastrada','tenant_bloqueado','usuario_bloqueado','sessao_comprometida','usuario_cadastrado','empresa_atualizada','usuario_atualizado')");
-                t.HasCheckConstraint("ck_outbox_message_partition_key", "partition_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'");
-                t.HasCheckConstraint("ck_outbox_message_headers", "jsonb_typeof(headers) = 'object'");
-                t.HasCheckConstraint("ck_outbox_message_payload", "jsonb_typeof(payload) = 'object'");
-                t.HasCheckConstraint("ck_outbox_message_status", "status IN ('PENDING','PUBLISHED','FAILED')");
-                t.HasCheckConstraint("ck_outbox_message_retry_count", "retry_count BETWEEN 0 AND 5");
-                t.HasCheckConstraint("ck_outbox_message_processed_at", "(status = 'PENDING') = (processed_at IS NULL)");
-                t.HasCheckConstraint("ck_outbox_message_failed_retry", "(status = 'FAILED') = (retry_count = 5)");
             });
         });
 

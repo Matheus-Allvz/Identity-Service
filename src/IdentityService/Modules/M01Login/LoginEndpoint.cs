@@ -10,7 +10,6 @@ using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,7 +26,6 @@ public static class LoginEndpoint
         IAccessQueries accessQueries,
         IAuditLog auditLog,
         IDenylist denylist,
-        IEventOutbox eventOutbox,
         TimeProvider timeProvider,
         IAuthContext authContext,
         CancellationToken cancellationToken)
@@ -80,7 +78,7 @@ public static class LoginEndpoint
         if (!isPasswordValid)
         {
             await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
+                user, now, dbContext, auditLog, denylist, sessionStore, cancellationToken);
         }
 
         // Password is valid

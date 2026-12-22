@@ -16,7 +16,6 @@ using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Modules.M15Docs;
 using IdentityService.Modules.M16ContasServico;
 
@@ -42,16 +41,14 @@ builder.WebHost.ConfigureKestrel(options =>
 var isTesting = builder.Environment.IsEnvironment("Testing") || args.Contains("--testing");
 var dbConnectionString = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(builder.Configuration);
 var redisConnectionString = EnvironmentConfigResolver.ResolveRedisConnectionString(builder.Configuration);
-var kafkaBootstrapServers = builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"];
 
 // D-25: Validação das variáveis de ambiente obrigatórias
 if (!isTesting)
 {
     if (string.IsNullOrWhiteSpace(dbConnectionString) ||
-        string.IsNullOrWhiteSpace(redisConnectionString) ||
-        string.IsNullOrWhiteSpace(kafkaBootstrapServers))
+        string.IsNullOrWhiteSpace(redisConnectionString))
     {
-        StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", "Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL, KAFKA_BOOTSTRAP_SERVERS).");
+        StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", "Variáveis de ambiente obrigatórias não fornecidas (DB_CONNECTION_STRING/DB_HOST/DATABASE_URL, REDIS_CONNECTION_STRING/REDIS_HOST/REDIS_URL).");
         Environment.Exit(1);
         return;
     }
@@ -72,38 +69,6 @@ builder.Services.AddM10EstadoUsuario();
 builder.Services.AddM11Esquema(builder.Configuration);
 builder.Services.AddM12EstadoTenant();
 builder.Services.AddM13Isolamento();
-builder.Services.AddM14Eventos(builder.Configuration);
-
-// NEW-12 (ADR-17 §2): interruptores do EV-06. Valor inválido encerra a subida citando só o nome da variável. Em Testing a
-// exceção sobe para o host de teste, em vez de encerrar o processo dos testes.
-EmpresaEventSettings empresaEvent;
-try
-{
-    empresaEvent = EmpresaEventSettings.Resolve(builder.Configuration);
-}
-catch (InvalidOperationException ex) when (!isTesting)
-{
-    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
-    Environment.Exit(1);
-    return;
-}
-
-builder.Services.AddSingleton(empresaEvent);
-
-// C12 (ADR-24): interruptor do EV-07 usuario_atualizado; ausente = desligado. Valor inválido encerra a subida.
-UsuarioEventSettings usuarioEvent;
-try
-{
-    usuarioEvent = UsuarioEventSettings.Resolve(builder.Configuration);
-}
-catch (InvalidOperationException ex) when (!isTesting)
-{
-    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
-    Environment.Exit(1);
-    return;
-}
-
-builder.Services.AddSingleton(usuarioEvent);
 
 // NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
 // (nunca o valor; a chave do Resend nunca vai para log). Em Testing a exceção sobe para o host de teste.
@@ -124,12 +89,6 @@ IdentityService.Modules.M01Login.PasswordReset.Mail.PasswordResetMailRegistratio
 builder.Services.AddM01PasswordReset(passwordReset);
 
 var app = builder.Build();
-
-if (empresaEvent.InitialLoadIgnored)
-{
-    app.Logger.LogWarning("{InitialLoad}=true sem {Enabled}=true: a carga inicial do EV-06 não roda.",
-        EmpresaEventSettings.InitialLoadVariable, EmpresaEventSettings.EnabledVariable);
-}
 
 if (passwordReset.Enabled && !passwordReset.MailConfigured)
 {
@@ -321,7 +280,6 @@ app.MapGet("/health/ready", async (IdentityService.Modules.M11Esquema.Persistenc
 
     return healthy ? Results.Ok(result) : Results.Json(result, statusCode: 503);
 });
-
 
 app.Run();
 

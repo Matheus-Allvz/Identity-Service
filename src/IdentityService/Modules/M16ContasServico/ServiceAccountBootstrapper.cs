@@ -41,7 +41,7 @@ public sealed record ServiceAccountBootstrapResult(
 /// T-015 (D-35, ADR-15 §8): cria na subida as contas de serviço de <c>SERVICE_ACCOUNT_BOOTSTRAP_&lt;n&gt;_*</c> cujo
 /// <c>client_id</c> ainda não existe. Grava com a conexão da role de login, sem interceptor e sem
 /// <c>SET ROLE identity_app</c>, numa transação por conta limitada ao tenant da conta (<c>app.allowed_tenants</c> e
-/// <c>app.write_tenants</c> = tenant, <c>app.auth_flow</c> = false). Sem evento, rota ou migração. No log, só o
+/// <c>app.write_tenants</c> = tenant, <c>app.auth_flow</c> = false). Sem rota ou migração. No log, só o
 /// <c>client_id</c> e o desfecho; nunca o hash.
 /// </summary>
 public static class ServiceAccountBootstrapper

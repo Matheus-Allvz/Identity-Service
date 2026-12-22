@@ -238,7 +238,6 @@ public class CargaContasTesteTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", cs);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.UseSetting(PlatformAdminBootstrapSettings.EmailVariable, adminEmail);
             builder.UseSetting(PlatformAdminBootstrapSettings.PasswordHashVariable, new PasswordHasher().HashPassword(adminPassword));
             builder.ConfigureTestServices(services => services.AddSingleton<ISigningKey>(_signingKey));
@@ -420,28 +419,6 @@ public class CargaContasTesteTests
             }
 
             Assert.Equal(3, tenantIds.Count);
-            Assert.Equal("3", await ScalarAsync(env.ConnectionString, "SELECT count(*) FROM outbox_message WHERE topic = 'empresa_cadastrada'"));
-
-            var handler = new JsonWebTokenHandler();
-            var parameters = new TokenValidationParameters
-            {
-                ValidateIssuer = false,
-                ValidateAudience = false,
-                ValidateLifetime = false, // o exp é de 5 minutos a partir da gravação; a assinatura é o que se confere
-                IssuerSigningKey = _signingKey.SigningKey,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
-            };
-
-            foreach (var tenantId in tenantIds)
-            {
-                var headersJson = await ScalarAsync(env.ConnectionString,
-                    $"SELECT headers FROM outbox_message WHERE topic = 'empresa_cadastrada' AND partition_key = '{tenantId}'");
-                Assert.NotEmpty(headersJson);
-                var headers = JsonSerializer.Deserialize<Dictionary<string, string>>(headersJson)!;
-                var result = await handler.ValidateTokenAsync(headers["context_jws"], parameters);
-                Assert.True(result.IsValid, $"context_jws do tenant {tenantId} inválido: {result.Exception?.Message}");
-                Assert.Equal(tenantId, headers["tenant_id"]);
-            }
         }
         finally
         {

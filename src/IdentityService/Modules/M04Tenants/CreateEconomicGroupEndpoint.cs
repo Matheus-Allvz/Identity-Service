@@ -13,7 +13,7 @@ namespace IdentityService.Modules.M04Tenants;
 
 /// <summary>
 /// EP-19 (NEW-10): POST /api/v1/economic-groups. Cria um grupo econômico, só para PLATFORM_ADMIN sem impersonation.
-/// O M-04 passa a ser o escritor de <c>economic_group</c> (ADR-10). Nenhum evento. A unicidade do nome é verificada no
+/// O M-04 passa a ser o escritor de <c>economic_group</c> (ADR-10). A unicidade do nome é verificada no
 /// serviço (não há índice único; criar um exigiria migração), sob uma trava consultiva para duas criações simultâneas.
 /// </summary>
 public static class CreateEconomicGroupEndpoint

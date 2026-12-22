@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -15,7 +14,6 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using StackExchange.Redis;
-using Testcontainers.Kafka;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
 using Xunit;
@@ -99,9 +97,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
 
         var hasMember = await _fixture.HasTenantMemberWithRoleAsync(tenantId, userId, "GROUP_MANAGER");
         Assert.True(hasMember);
-
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(tenantId.ToString("D"));
-        Assert.Equal("empresa_cadastrada", outboxTopic);
 
         var auditCount = await _fixture.GetAuditCountAsync("TENANT_CREATED", tenantId: tenantId);
         Assert.True(auditCount >= 1);
@@ -198,9 +193,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
 
         var memberCount = await _fixture.GetMemberCountAsync(tenantId);
         Assert.Equal(0, memberCount);
-
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(tenantId.ToString("D"));
-        Assert.Equal("empresa_cadastrada", outboxTopic);
     }
 
     [Fact(Timeout = 60000)]
@@ -493,9 +485,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
 
             var response = await client.PostAsJsonAsync("/api/v1/tenants", payload);
             Assert.True(response.StatusCode == HttpStatusCode.InternalServerError || response.StatusCode == HttpStatusCode.ServiceUnavailable);
-
-            var outboxCount = await _fixture.GetOutboxCountByCnpjAsync(cnpj);
-            Assert.Equal(0, outboxCount);
 
             var auditCount = await _fixture.GetAuditCountAsync("TENANT_CREATED");
             Assert.Equal(0, auditCount);
@@ -1509,7 +1498,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
     {
         private readonly PostgreSqlContainer _postgres;
         private readonly RedisContainer _redis;
-        private readonly KafkaContainer _kafka;
         private WebApplicationFactory<Program>? _factory;
         private RSA _rsa = null!;
         private TestClock _clock = null!;
@@ -1525,7 +1513,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
                 .Build();
 
             _redis = new RedisBuilder("redis:7.4.6").Build();
-            _kafka = new KafkaBuilder("apache/kafka:3.9.1").Build();
         }
 
         public async Task InitializeAsync()
@@ -1534,15 +1521,13 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
             var pem = _rsa.ExportPkcs8PrivateKeyPem();
             _clock = new TestClock(DateTimeOffset.Parse("2026-10-19T18:00:00Z"));
 
-            await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync(), _kafka.StartAsync());
+            await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync());
 
             _connectionString = _postgres.GetConnectionString();
             var redisConn = _redis.GetConnectionString();
-            var kafkaBootstrap = _kafka.GetBootstrapAddress().Replace("plaintext://", "").TrimEnd('/');
 
             Environment.SetEnvironmentVariable("DB_CONNECTION_STRING", _connectionString);
             Environment.SetEnvironmentVariable("REDIS_CONNECTION_STRING", redisConn);
-            Environment.SetEnvironmentVariable("KAFKA_BOOTSTRAP_SERVERS", kafkaBootstrap);
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Testing");
             Environment.SetEnvironmentVariable("JWT_RSA_PRIVATE_KEY_PEM", pem);
 
@@ -1566,7 +1551,7 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
         {
             _redisMultiplexer.Dispose();
             if (_factory != null) await _factory.DisposeAsync();
-            await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask(), _kafka.DisposeAsync().AsTask());
+            await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask());
             _rsa.Dispose();
         }
 
@@ -1577,7 +1562,7 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
             await using var conn = new NpgsqlConnection(_connectionString);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log, outbox_message CASCADE;";
+            cmd.CommandText = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log CASCADE;";
             await cmd.ExecuteNonQueryAsync();
 
             var server = _redisMultiplexer.GetServer(_redisMultiplexer.GetEndPoints()[0]);
@@ -1764,7 +1749,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
                 DELETE FROM member_role WHERE tenant_id IN (SELECT id FROM tenant WHERE cnpj = @cnpj);
                 DELETE FROM tenant_member WHERE tenant_id IN (SELECT id FROM tenant WHERE cnpj = @cnpj);
                 DELETE FROM tenant_scope WHERE tenant_id IN (SELECT id FROM tenant WHERE cnpj = @cnpj);
-                DELETE FROM outbox_message WHERE topic = 'empresa_cadastrada' AND partition_key IN (SELECT id::text FROM tenant WHERE cnpj = @cnpj);
                 DELETE FROM tenant WHERE cnpj = @cnpj;";
             cmd.Parameters.AddWithValue("cnpj", cnpj);
             await cmd.ExecuteNonQueryAsync();
@@ -1837,26 +1821,6 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
             cmd.Parameters.AddWithValue("roleName", roleName);
             var count = Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
             return count > 0;
-        }
-
-        public async Task<string?> GetLatestOutboxTopicAsync(string partitionKey)
-        {
-            await using var conn = new NpgsqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT topic FROM outbox_message WHERE partition_key = @key ORDER BY created_at DESC LIMIT 1;";
-            cmd.Parameters.AddWithValue("key", partitionKey);
-            return (string?)await cmd.ExecuteScalarAsync();
-        }
-
-        public async Task<int> GetOutboxCountByCnpjAsync(string cnpj)
-        {
-            await using var conn = new NpgsqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM outbox_message WHERE payload->>'cnpj' = @cnpj;";
-            cmd.Parameters.AddWithValue("cnpj", cnpj);
-            return Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
         }
 
         public async Task<int> GetAuditCountAsync(string eventType, Guid? tenantId = null, Guid? userId = null)

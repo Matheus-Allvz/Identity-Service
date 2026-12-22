@@ -288,7 +288,7 @@
         "tags": ["Autenticação"],
         "operationId": "confirmPasswordReset",
         "summary": "Redefinir a senha com o código recebido por e-mail (NEW-13, EP-25)",
-        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Informe o e-mail, o código `XXXX-XXXX` recebido por e-mail (hífen, espaços e minúsculas são aceitos) e a senha nova. O código vale 30 minutos (configurável de 5 a 120), serve uma única vez e tem **5 tentativas**: na quinta errada ele é apagado e é preciso pedir outro (EP-24). Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível, troca de senha por outro caminho depois do pedido, limite por IP estourado (20 tentativas por 15 minutos), recuperação desligada e Redis fora respondem **todos o mesmo 401 `ERR-AUTH-001`**, sem dizer o caso. A senha é validada antes de qualquer consulta (`422`); senha igual à atual também dá `422`, mas só depois de o código conferir, e **não consome** o código. No sucesso (`204`): a senha muda, as falhas e o bloqueio da conta são zerados (conta `LOCKED` volta a `ACTIVE`), as sessões e os refresh tokens do usuário são revogados e os tokens de acesso já emitidos deixam de valer (denylist). Nenhum evento novo é publicado.",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Informe o e-mail, o código `XXXX-XXXX` recebido por e-mail (hífen, espaços e minúsculas são aceitos) e a senha nova. O código vale 30 minutos (configurável de 5 a 120), serve uma única vez e tem **5 tentativas**: na quinta errada ele é apagado e é preciso pedir outro (EP-24). Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível, troca de senha por outro caminho depois do pedido, limite por IP estourado (20 tentativas por 15 minutos), recuperação desligada e Redis fora respondem **todos o mesmo 401 `ERR-AUTH-001`**, sem dizer o caso. A senha é validada antes de qualquer consulta (`422`); senha igual à atual também dá `422`, mas só depois de o código conferir, e **não consome** o código. No sucesso (`204`): a senha muda, as falhas e o bloqueio da conta são zerados (conta `LOCKED` volta a `ACTIVE`), as sessões e os refresh tokens do usuário são revogados e os tokens de acesso já emitidos deixam de valer (denylist).",
         "security": [],
         "requestBody": {
           "required": true,
@@ -422,7 +422,7 @@
         "tags": ["Governança"],
         "operationId": "createTenant",
         "summary": "Criar tenant num grupo económico",
-        "description": "Exige `PLATFORM_ADMIN` ou a permissão `tenant:criar` no grupo. Publica o evento `empresa_cadastrada`.",
+        "description": "Exige `PLATFORM_ADMIN` ou a permissão `tenant:criar` no grupo.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -463,7 +463,7 @@
         ],
         "operationId": "createEconomicGroup",
         "summary": "Criar grupo econômico",
-        "description": "Exige `PLATFORM_ADMIN` sem impersonation. O nome é único sem diferenciar maiúsculas e depois do `trim()`. Não publica evento.",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. O nome é único sem diferenciar maiúsculas e depois do `trim()`.",
         "security": [
           {
             "bearerAuth": []
@@ -558,7 +558,7 @@
         ],
         "operationId": "createPlatformUser",
         "summary": "Criar conta da equipe da plataforma",
-        "description": "Exige `PLATFORM_ADMIN` sem impersonation. Cria a conta sem vínculo a tenant, com senha temporária devolvida uma única vez (`Cache-Control: no-store`) e troca obrigatória no primeiro acesso. Não publica evento.",
+        "description": "Exige `PLATFORM_ADMIN` sem impersonation. Cria a conta sem vínculo a tenant, com senha temporária devolvida uma única vez (`Cache-Control: no-store`) e troca obrigatória no primeiro acesso.",
         "security": [
           {
             "bearerAuth": []
@@ -699,7 +699,7 @@
         ],
         "operationId": "reissuePlatformUserTemporaryPassword",
         "summary": "Reemitir a senha temporária de uma conta da plataforma",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` sem impersonation. O alvo precisa ser conta da plataforma (`platform_role` diferente de `NONE`), sem vínculo a tenant e com troca de senha pendente. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. 403 `ERR-CTX-007`: sem permissão, token `act`, conta sem troca pendente ou suspensa. 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou `platform_role = NONE`. Não publica evento.",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` sem impersonation. O alvo precisa ser conta da plataforma (`platform_role` diferente de `NONE`), sem vínculo a tenant e com troca de senha pendente. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. 403 `ERR-CTX-007`: sem permissão, token `act`, conta sem troca pendente ou suspensa. 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou `platform_role = NONE`.",
         "security": [
           {
             "bearerAuth": []
@@ -980,7 +980,7 @@
         ],
         "operationId": "createUser",
         "summary": "Cadastrar utilizador e vincular a um tenant (senha temporária)",
-        "description": "Cria a conta (`status = ACTIVE`, `platform_role = NONE`) e o vínculo ao tenant na mesma transação; nada é criado se qualquer passo falhar. Exige `PLATFORM_ADMIN` ou a permissão `usuario:criar` com o tenant do path em `allowed_tenants`; `BUYER`, `view_mode = NONE` sem `PLATFORM_ADMIN` e tokens de impersonation (`act`) recebem 403. O e-mail é aparado e normalizado para minúsculas. A senha temporária (20 caracteres) vem **só** nesta resposta (`Cache-Control: no-store`) e vale 72 h (configurável por `TEMP_PASSWORD_TTL_HOURS`, 1 a 168); o primeiro login devolve 403 `ERR-AUTH-011` até a troca em `/api/v1/auth/change-password`. Publica o evento `usuario_cadastrado` (sem dados pessoais).",
+        "description": "Cria a conta (`status = ACTIVE`, `platform_role = NONE`) e o vínculo ao tenant na mesma transação; nada é criado se qualquer passo falhar. Exige `PLATFORM_ADMIN` ou a permissão `usuario:criar` com o tenant do path em `allowed_tenants`; `BUYER`, `view_mode = NONE` sem `PLATFORM_ADMIN` e tokens de impersonation (`act`) recebem 403. O e-mail é aparado e normalizado para minúsculas. A senha temporária (20 caracteres) vem **só** nesta resposta (`Cache-Control: no-store`) e vale 72 h (configurável por `TEMP_PASSWORD_TTL_HOURS`, 1 a 168); o primeiro login devolve 403 `ERR-AUTH-011` até a troca em `/api/v1/auth/change-password`.",
         "security": [
           {
             "bearerAuth": []
@@ -1307,7 +1307,7 @@
         "tags": ["Governança"],
         "operationId": "setTenantStatus",
         "summary": "Suspender ou reativar um tenant",
-        "description": "A suspensão bloqueia o tenant na denylist, revoga as sessões e publica `tenant_bloqueado`.",
+        "description": "A suspensão bloqueia o tenant na denylist e revoga as sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "$ref": "#/components/parameters/TenantId" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" }, "example": { "status": "SUSPENDED", "reason": "Auditoria preventiva." } } } },
@@ -1343,7 +1343,7 @@
         "tags": ["Governança"],
         "operationId": "updateUser",
         "summary": "Editar nome do usuário",
-        "description": "Só o titular ou o `PLATFORM_ADMIN` (senão `403`); `act` → `403`. Corpo `{name}` de 2 a 160 caracteres após o trim; qualquer outra chave (inclusive `email`, que tem fluxo próprio) → `400`. Não revoga sessões. Auditoria `USER_UPDATED` `{field: name, old_name, new_name}` e evento EV-07 `PROFILE_UPDATED`.",
+        "description": "Só o titular ou o `PLATFORM_ADMIN` (senão `403`); `act` → `403`. Corpo `{name}` de 2 a 160 caracteres após o trim; qualquer outra chave (inclusive `email`, que tem fluxo próprio) → `400`. Não revoga sessões. Auditoria `USER_UPDATED` `{field: name, old_name, new_name}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string", "minLength": 2, "maxLength": 160 } } } } } },
@@ -1383,7 +1383,7 @@
         "tags": ["Governança"],
         "operationId": "confirmEmailChange",
         "summary": "Confirmar troca de e-mail",
-        "description": "Só o titular (o código prova a posse do novo endereço); `act` → `403`. Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas) ou inexistente → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, grava `USER_UPDATED` `{field: email, old_email, new_email}`, publica EV-07 `PROFILE_UPDATED` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
+        "description": "Só o titular (o código prova a posse do novo endereço); `act` → `403`. Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas) ou inexistente → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, grava `USER_UPDATED` `{field: email, old_email, new_email}` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
@@ -1549,7 +1549,7 @@
         "tags": ["Governança"],
         "operationId": "restoreUser",
         "summary": "Restaurar usuário excluído",
-        "description": "Só `PLATFORM_ADMIN`, sem `act`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id, e-mail e vínculos; não cria nem restaura sessões. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}` e evento EV-07 `RESTORED`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
+        "description": "Só `PLATFORM_ADMIN`, sem `act`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id, e-mail e vínculos; não cria nem restaura sessões. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {

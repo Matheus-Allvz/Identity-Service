@@ -96,7 +96,6 @@ public class PasswordResetAvisoTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, $"Remetente Teste <nao-responda@{Guid.NewGuid():N}.example.test>");

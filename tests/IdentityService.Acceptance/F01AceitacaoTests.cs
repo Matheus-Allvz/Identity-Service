@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -271,12 +270,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         var rtStatus = (string)(await cmdRt.ExecuteScalarAsync())!;
         Assert.Equal("REVOKED", rtStatus);
 
-        // Valida Outbox: EV-03 usuario_bloqueado
-        await using var cmdOutbox = new NpgsqlCommand("SELECT COUNT(*) FROM outbox_message WHERE topic = 'usuario_bloqueado' AND partition_key = @pk", conn);
-        cmdOutbox.Parameters.AddWithValue("pk", userId.ToString("D"));
-        var ev03Count = (long)(await cmdOutbox.ExecuteScalarAsync())!;
-        Assert.True(ev03Count >= 1);
-
         // Valida Auditoria: USER_LOCKED
         await using var cmdAudit = new NpgsqlCommand("SELECT COUNT(*) FROM auth_audit_log WHERE event_type = 'USER_LOCKED' AND user_id = @id", conn);
         cmdAudit.Parameters.AddWithValue("id", userId);
@@ -531,7 +524,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
     [Trait("Critico", "sim")]
-    public async Task CA_04_3_ReusoDeTokenConsumidoRevogaFamiliaAcionaDenylistEEmiteEV04()
+    public async Task CA_04_3_ReusoDeTokenConsumidoRevogaFamiliaEAcionaDenylist()
     {
         var userId = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
         var familyId = Guid.Parse("0192e2c0-00f1-7000-8000-0000000000f1");
@@ -594,11 +587,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         cmdCount.Parameters.AddWithValue("fid", familyId);
         var notRevoked = (long)(await cmdCount.ExecuteScalarAsync())!;
         Assert.Equal(0, notRevoked);
-
-        // Valida que EV-04 foi inserido na outbox
-        await using var cmdOutbox = new NpgsqlCommand("SELECT COUNT(*) FROM outbox_message WHERE topic = 'sessao_comprometida'", conn);
-        var ev04Count = (long)(await cmdOutbox.ExecuteScalarAsync())!;
-        Assert.True(ev04Count >= 1);
 
         // Valida auditoria TOKEN_REUSE_DETECTED
         await using var cmdAudit = new NpgsqlCommand("SELECT COUNT(*) FROM auth_audit_log WHERE event_type = 'TOKEN_REUSE_DETECTED'", conn);

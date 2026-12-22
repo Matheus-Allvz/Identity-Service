@@ -12,7 +12,6 @@ using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -32,8 +31,6 @@ public static class RefreshEndpoint
         IAccessQueries accessQueries,
         IAuditLog auditLog,
         IDenylist denylist,
-        IEventOutbox eventOutbox,
-        IAuthContext authContext,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -58,7 +55,7 @@ public static class RefreshEndpoint
 
         if (token.Status == RefreshTokenStatus.CONSUMED)
         {
-            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
+            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, now, cancellationToken);
             throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
         }
 
@@ -161,7 +158,7 @@ public static class RefreshEndpoint
             if (rowsUpdated == 0)
             {
                 await transaction.RollbackAsync(cancellationToken);
-                await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
+                await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, now, cancellationToken);
                 throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
             }
 
@@ -179,7 +176,7 @@ public static class RefreshEndpoint
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
             await transaction.RollbackAsync(cancellationToken);
-            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
+            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, now, cancellationToken);
             throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
         }
 
@@ -220,8 +217,6 @@ public static class RefreshEndpoint
         ISessionStore sessionStore,
         IDenylist denylist,
         IAuditLog auditLog,
-        IEventOutbox eventOutbox,
-        IAuthContext authContext,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -236,25 +231,6 @@ public static class RefreshEndpoint
         var groupId = activeLine?.GroupId ?? token.GroupId;
 
         auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, tenantId, groupId, null, null);
-
-        var familyContext = new FamilyContext(
-            token.UserId,
-            activeLine?.ViewMode ?? token.ViewMode,
-            groupId,
-            tenantId,
-            activeLine?.AllowedTenants ?? token.AllowedTenants,
-            activeLine?.ActiveScope ?? token.ActiveScope
-        );
-
-        var compromisedPayload = new SessionCompromisedPayload(
-            token.UserId,
-            token.FamilyId,
-            token.Id,
-            authContext.IpAddress,
-            now
-        );
-
-        eventOutbox.EnqueueSessionCompromised(compromisedPayload, familyContext);
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

@@ -17,8 +17,8 @@ public class ArquiteturaStatusContaTests
     private const string M11 = "src/IdentityService/Modules/M11Esquema/Persistence/";
 
     /// <summary>
-    /// Lista fechada (TDD §4.6.1): C1, C2, gravador do PATCH global, criação de conta, mapeamento do esquema e texto
-    /// dos eventos. Além deles, os pontos do inventário da RFC-001 que já gravam a trava de senha (ACTIVE ↔ LOCKED)
+    /// Lista fechada (TDD §4.6.1): C1, C2, gravador do PATCH global, criação de conta e mapeamento do esquema.
+    /// Além deles, os pontos do inventário da RFC-001 que já gravam a trava de senha (ACTIVE ↔ LOCKED)
     /// e decidem antes pela C1 (T-006), cada um com teste de conta DELETED.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> AllowedFiles = new Dictionary<string, string>
@@ -37,8 +37,6 @@ public class ArquiteturaStatusContaTests
         [M11 + "IdentityDbContext.cs"] = "mapeamento do esquema",
         [M11 + "Entities/UserAccount.cs"] = "mapeamento do esquema",
         [M11 + "Enums/UserStatus.cs"] = "definição do enum",
-        // Texto dos eventos (status como texto no payload).
-        ["src/IdentityService/Modules/M14Eventos/EventOutbox.cs"] = "texto dos eventos",
         // Trava de senha (ACTIVE ↔ LOCKED): pontos 1 a 7 do inventário, decididos antes pela C1 (T-006).
         [M01 + "LoginEndpoint.cs"] = "destrava LOCKED vencido; DELETED barrado antes pela C1",
         [M01 + "ChangePasswordEndpoint.cs"] = "destrava LOCKED vencido; DELETED barrado antes pela C1",
@@ -62,9 +60,9 @@ public class ArquiteturaStatusContaTests
         @"\.Status\s*(==|!=|=(?![=>]))|\.Status\s+(is|switch)\b|switch\s*\(\s*[\w.]*\.Status\s*\)|=>\s*\w+\.Status\s*,",
         RegexOptions.Compiled);
 
-    // Status de outras entidades (tenant, grupo, vínculo, refresh, outbox, configurações) não entra na regra.
+    // Status de outras entidades (tenant, grupo, vínculo, refresh, configurações) não entra na regra.
     private static readonly Regex OtherStatusEnum = new(
-        @"\b(EntityStatus|RefreshTokenStatus|OutboxStatus|PersistenceStatus|\w+BootstrapStatus)\.",
+        @"\b(EntityStatus|RefreshTokenStatus|PersistenceStatus|\w+BootstrapStatus)\.",
         RegexOptions.Compiled);
 
     // SQL escrito à mão sobre o status de user_account.
@@ -128,7 +126,6 @@ public class ArquiteturaStatusContaTests
     [InlineData("if (!AccountStatusRule.CanUseSession(user.Status)) return;")]
     [InlineData("UserAccount a; if (tenant.Status == EntityStatus.SUSPENDED) { }")]
     [InlineData("UserAccount a; .Where(r => r.Status == RefreshTokenStatus.ACTIVE)")]
-    [InlineData("UserAccount a; message.Status = OutboxStatus.PUBLISHED;")]
     [InlineData("UserAccount a; if (settings.Status == PlatformAdminBootstrapStatus.Invalid) { }")]
     [InlineData("tenant.Status = status;")]
     [InlineData("// user.Status = UserStatus.ACTIVE; (comentário)")]

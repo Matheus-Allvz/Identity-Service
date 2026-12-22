@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -7,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using StackExchange.Redis;
-using Testcontainers.Kafka;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
 using Xunit;
@@ -32,7 +30,6 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
 
     public PostgreSqlContainer PostgreSql { get; private set; } = null!;
     public RedisContainer Redis { get; private set; } = null!;
-    public KafkaContainer Kafka { get; private set; } = null!;
     public IConnectionMultiplexer RedisMultiplexer { get; private set; } = null!;
 
     public RSA SessionRsa { get; private set; } = null!;
@@ -45,22 +42,19 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
 
     public string ConnectionString => PostgreSql.GetConnectionString();
     public string RedisConnectionString => Redis.GetConnectionString() + ",allowAdmin=true";
-    public string KafkaBootstrapServers => CleanKafkaBootstrap(Kafka.GetBootstrapAddress());
 
     public async Task InitializeAsync()
     {
         PostgreSql = new PostgreSqlBuilder("postgres:17.6").Build();
         Redis = new RedisBuilder("redis:7.4.6").Build();
-        Kafka = new KafkaBuilder("apache/kafka:3.9.1").Build();
 
-        await Task.WhenAll(PostgreSql.StartAsync(), Redis.StartAsync(), Kafka.StartAsync());
+        await Task.WhenAll(PostgreSql.StartAsync(), Redis.StartAsync());
 
         SessionRsa = RSA.Create(2048);
         JwtRsaPrivateKeyPem = SessionRsa.ExportPkcs8PrivateKeyPem();
 
         Environment.SetEnvironmentVariable("DB_CONNECTION_STRING", PostgreSql.GetConnectionString());
         Environment.SetEnvironmentVariable("REDIS_CONNECTION_STRING", RedisConnectionString);
-        Environment.SetEnvironmentVariable("KAFKA_BOOTSTRAP_SERVERS", KafkaBootstrapServers);
         Environment.SetEnvironmentVariable("JWT_RSA_PRIVATE_KEY_PEM", JwtRsaPrivateKeyPem);
 
         RedisMultiplexer = await ConnectionMultiplexer.ConnectAsync(RedisConnectionString);
@@ -93,8 +87,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
 
         await Task.WhenAll(
             PostgreSql.DisposeAsync().AsTask(),
-            Redis.DisposeAsync().AsTask(),
-            Kafka.DisposeAsync().AsTask()
+            Redis.DisposeAsync().AsTask()
         );
     }
 
@@ -138,51 +131,6 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
         });
     }
 
-    public IConsumer<string, string> CriarConsumidorKafka(string topico)
-    {
-        var conf = new ConsumerConfig
-        {
-            BootstrapServers = KafkaBootstrapServers,
-            GroupId = "test-group-" + Guid.NewGuid().ToString("D"),
-            AutoOffsetReset = AutoOffsetReset.Earliest,
-            EnableAutoCommit = false
-        };
-        var consumer = new ConsumerBuilder<string, string>(conf).Build();
-        consumer.Assign(new TopicPartitionOffset(topico, 0, Offset.Beginning));
-        return consumer;
-    }
-
-    public async Task<ConsumeResult<string, string>?> ConsumirMensagemKafkaAsync(string topico, string eventId, TimeSpan timeout)
-    {
-        using var consumer = CriarConsumidorKafka(topico);
-        var teto = DateTime.UtcNow + timeout;
-
-        while (DateTime.UtcNow < teto)
-        {
-            var res = consumer.Consume(TimeSpan.FromMilliseconds(200));
-            if (res != null)
-            {
-                // Verifica no cabeçalho ou payload
-                var evIdHeader = res.Message.Headers?.FirstOrDefault(h => h.Key == "event_id");
-                if (evIdHeader != null)
-                {
-                    var val = System.Text.Encoding.UTF8.GetString(evIdHeader.GetValueBytes());
-                    if (string.Equals(val, eventId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return res;
-                    }
-                }
-                else if (res.Message.Value != null && res.Message.Value.Contains(eventId, StringComparison.OrdinalIgnoreCase))
-                {
-                    return res;
-                }
-            }
-            await Task.Delay(50);
-        }
-
-        return null;
-    }
-
     public string CunharTokenSessao(
         string jti,
         string sub,
@@ -219,16 +167,6 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
             permissions,
             act
         );
-    }
-
-    public static string CleanKafkaBootstrap(string raw)
-    {
-        var clean = raw;
-        if (clean.StartsWith("plaintext://", StringComparison.OrdinalIgnoreCase))
-        {
-            clean = clean.Substring("plaintext://".Length);
-        }
-        return clean.TrimEnd('/');
     }
 }
 

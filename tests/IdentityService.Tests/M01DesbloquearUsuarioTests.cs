@@ -37,7 +37,6 @@ public class M01DesbloquearUsuarioTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(_signingKey));
         });
 

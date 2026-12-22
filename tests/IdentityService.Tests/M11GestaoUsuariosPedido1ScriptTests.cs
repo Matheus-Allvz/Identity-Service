@@ -20,6 +20,7 @@ namespace IdentityService.Tests;
 public class M11GestaoUsuariosPedido1ScriptTests
 {
     private const string PreviousMigration = "20261208101733_AddEmpresaAtualizadaTopic";
+    private const string ScriptMigration = "20261212212541_AddUserManagement";
     private const string ScriptPath = "Docs/DDL-AWS-GestaoUsuarios-Pedido1.sql";
     private const string RollbackPath = "Docs/DDL-AWS-GestaoUsuarios-Pedido1-Volta.sql";
     private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdGVzdGU$aGFzaHRlc3Rl";
@@ -60,7 +61,7 @@ public class M11GestaoUsuariosPedido1ScriptTests
         // Mesmo resultado da migração EF: colunas (inclusive status_before_delete), checks, FK, índices, grants,
         // função (definição, dono-definer, search_path e ACL) e permissões dos papéis.
         var viaEf = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(viaEf);
+        await MigrateToAsync(viaEf, ScriptMigration);
         Assert.Equal(await SchemaFingerprintAsync(viaEf), afterFirst);
         Assert.Contains("user_account.status_before_delete:character varying:16:YES", afterFirst);
 
@@ -79,7 +80,7 @@ public class M11GestaoUsuariosPedido1ScriptTests
         Assert.Contains("'SESSIONS_LISTED'", await ScalarAsync(viaScript,
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_auth_audit_log_event_type'"));
 
-        // Histórico: uma linha, com o ID real da migração EF, citado no script; depois dele nada fica pendente.
+        // Histórico: uma linha, com o ID real da migração EF, citado no script; depois dele nada até ela fica pendente.
         Assert.Equal("1", await ScalarAsync(viaScript, HistorySql));
         var realId = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>()
                 .UseNpgsql(viaScript).UseSnakeCaseNamingConvention().Options)
@@ -90,7 +91,7 @@ public class M11GestaoUsuariosPedido1ScriptTests
         await using (var db = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>()
                          .UseNpgsql(viaScript).UseSnakeCaseNamingConvention().Options))
         {
-            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            Assert.DoesNotContain(await db.Database.GetPendingMigrationsAsync(), m => string.CompareOrdinal(m, realId) <= 0);
         }
     }
 
@@ -123,7 +124,6 @@ public class M11GestaoUsuariosPedido1ScriptTests
     [Theory(Timeout = 120000)]
     [InlineData("deleted")]
     [InlineData("audit")]
-    [InlineData("outbox")]
     public async Task RT_5_VoltaPedido1_ComDadoNovo_EhRecusadaSemAlterarNada(string kind)
     {
         var script = await File.ReadAllTextAsync(FindRepoFile(ScriptPath));
@@ -138,15 +138,10 @@ public class M11GestaoUsuariosPedido1ScriptTests
             case "deleted":
                 await InsertUserAsync(cs, "DELETED");
                 break;
-            case "audit":
+            default:
                 await ExecAsync(cs,
                     "INSERT INTO auth_audit_log (id, event_type, ip_address, correlation_id, metadata, created_at) " +
                     $"VALUES ('{Guid.NewGuid()}', 'SESSIONS_LISTED', '127.0.0.1', '{Guid.NewGuid()}', '{{}}'::jsonb, now())");
-                break;
-            default:
-                await ExecAsync(cs,
-                    "INSERT INTO outbox_message (id, topic, partition_key, headers, payload, status, retry_count, created_at) " +
-                    $"VALUES ('{Guid.NewGuid()}', 'usuario_atualizado', '{Guid.NewGuid()}', '{{}}'::jsonb, '{{\"teste\":true}}'::jsonb, 'PENDING', 0, now())");
                 break;
         }
 

@@ -8,7 +8,6 @@ using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 
 namespace IdentityService.Modules.M01Login;
@@ -27,7 +26,6 @@ public static class RestoreUserEndpoint
         IdentityDbContext dbContext,
         IAuthContext authContext,
         IUserAccountLifecycleWriter lifecycleWriter,
-        IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -55,7 +53,7 @@ public static class RestoreUserEndpoint
             case AccountRestoreOutcome.Anonymized:
                 throw MemberProtection.Refuse("anonymized_account");
             case AccountRestoreOutcome.NotDeleted:
-                // Idempotente: estado atual, sem auditoria nem evento.
+                // Idempotente: estado atual, sem auditoria.
                 return Results.Ok(Response(result.User!, restoredAt: null));
         }
 
@@ -71,9 +69,6 @@ public static class RestoreUserEndpoint
             groupId: null,
             ticketId: null,
             metadata: new { restored_status = restoredStatus });
-
-        // C12 (EV-07): status = o restaurado, não DELETED; com o interruptor desligado nada é gravado.
-        eventOutbox.EnqueueUserUpdated(targetUserId, restoredStatus, "RESTORED");
 
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

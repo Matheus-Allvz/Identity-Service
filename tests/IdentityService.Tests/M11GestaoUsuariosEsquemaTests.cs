@@ -44,7 +44,7 @@ public class M11GestaoUsuariosEsquemaTests
     public async Task RT_5_Migracao_AplicaEDesfazNoBancoDeTeste()
     {
         var cs = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(cs);
+        await MigrateToAsync(cs, "20261212212541_AddUserManagement");
 
         Assert.Equal("1", await ScalarAsync(cs,
             "SELECT count(*)::text FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserManagement'"));
@@ -191,27 +191,6 @@ public class M11GestaoUsuariosEsquemaTests
         Assert.Equal("36", await ScalarAsync(cs, "SELECT count(DISTINCT event_type)::text FROM auth_audit_log"));
         await AssertCheckViolationAsync(cs, "ck_auth_audit_log_event_type",
             () => InsertAuditAsync(cs, "TIPO_INEXISTENTE", null, null, "{}"));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task RT_5_Outbox_AceitaUsuarioAtualizadoEMantemOsAnteriores()
-    {
-        var cs = await CreateDatabaseAsync();
-        await M11Module.MigrateDatabaseAsync(cs);
-
-        string[] topics = ["empresa_cadastrada", "tenant_bloqueado", "usuario_bloqueado", "sessao_comprometida",
-            "usuario_cadastrado", "empresa_atualizada", "usuario_atualizado"];
-        foreach (var topic in topics)
-        {
-            await ExecAsync(cs,
-                "INSERT INTO outbox_message (id, topic, partition_key, headers, payload, status, retry_count, created_at) " +
-                $"VALUES ('{Guid.NewGuid()}', '{topic}', '{Guid.NewGuid()}', '{{}}'::jsonb, '{{\"teste\":true}}'::jsonb, 'PENDING', 0, now())");
-        }
-
-        Assert.Equal("7", await ScalarAsync(cs, "SELECT count(*)::text FROM outbox_message"));
-        await AssertCheckViolationAsync(cs, "ck_outbox_message_topic", () => ExecAsync(cs,
-            "INSERT INTO outbox_message (id, topic, partition_key, headers, payload, status, retry_count, created_at) " +
-            $"VALUES ('{Guid.NewGuid()}', 'topico_inexistente', '{Guid.NewGuid()}', '{{}}'::jsonb, '{{}}'::jsonb, 'PENDING', 0, now())"));
     }
 
     [Fact(Timeout = 120000)]

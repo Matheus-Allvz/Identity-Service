@@ -10,7 +10,6 @@ public static class ModuleRegistration
     public static IServiceCollection AddM04Tenants(this IServiceCollection services)
     {
         services.AddScoped<ITenantStatusWriter, TenantStatusWriter>();
-        services.AddScoped<ITenantStateReader, TenantStateReader>();
         return services;
     }
 

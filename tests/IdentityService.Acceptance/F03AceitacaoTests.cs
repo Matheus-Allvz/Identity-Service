@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -15,7 +14,6 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using StackExchange.Redis;
-using Testcontainers.Kafka;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
 using Xunit;
@@ -86,9 +84,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
 
         var denylistVal = await _fixture.GetRedisStringAsync($"denylist:user:{targetUserId:D}");
         Assert.NotNull(denylistVal);
-
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(targetUserId.ToString("D"));
-        Assert.Equal("usuario_bloqueado", outboxTopic);
 
         var auditCount = await _fixture.GetAuditCountAsync("USER_STATUS_CHANGED", userId: targetUserId);
         Assert.True(auditCount >= 1);
@@ -192,9 +187,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         // T-009 (ADR-20): a suspensão por grupo grava o denylist limitado a tenants (denylist:user-scope) via C4; o refresh dos outros tenants segue
         var denylistVal = await _fixture.GetRedisStringAsync($"denylist:user-scope:{targetUserId:D}");
         Assert.NotNull(denylistVal);
-        var outboxCount = await _fixture.GetOutboxCountByTopicAsync("usuario_bloqueado", targetUserId.ToString("D"));
-        Assert.Equal(0, outboxCount);
-
         var auditCount = await _fixture.GetAuditCountAsync("USER_STATUS_CHANGED", userId: targetUserId, groupId: groupId);
         Assert.True(auditCount >= 1);
     }
@@ -465,9 +457,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         var denylistVal = await _fixture.GetRedisStringAsync($"denylist:user:{targetUserId:D}");
         Assert.NotNull(denylistVal);
 
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(targetUserId.ToString("D"));
-        Assert.Equal("usuario_bloqueado", outboxTopic);
-
         var auditCount = await _fixture.GetAuditCountAsync("USER_STATUS_CHANGED", userId: targetUserId);
         Assert.True(auditCount >= 1);
     }
@@ -548,9 +537,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         Assert.Equal("ACTIVE", user.Status);
         Assert.Equal(0, user.FailedLoginAttempts);
         Assert.Null(user.LockedUntil);
-
-        var outboxCount = await _fixture.GetOutboxCountByTopicAsync("usuario_bloqueado", targetUserId.ToString("D"));
-        Assert.Equal(0, outboxCount);
 
         var auditCount = await _fixture.GetAuditCountAsync("USER_STATUS_CHANGED", userId: targetUserId);
         Assert.True(auditCount >= 1);
@@ -788,9 +774,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         var activeRefreshCount = await _fixture.GetActiveRefreshTokensForTenantAsync(tenantId);
         Assert.Equal(0, activeRefreshCount);
 
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(tenantId.ToString("D"));
-        Assert.Equal("tenant_bloqueado", outboxTopic);
-
         var auditCount = await _fixture.GetAuditCountAsync("TENANT_STATUS_CHANGED", tenantId: tenantId);
         Assert.True(auditCount >= 1);
     }
@@ -869,9 +852,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
 
         var denylistVal = await _fixture.GetRedisStringAsync($"denylist:tenant:{tenantId:D}");
         Assert.Equal("1", denylistVal);
-
-        var outboxTopic = await _fixture.GetLatestOutboxTopicAsync(tenantId.ToString("D"));
-        Assert.Equal("tenant_bloqueado", outboxTopic);
 
         var auditCount = await _fixture.GetAuditCountAsync("TENANT_STATUS_CHANGED", tenantId: tenantId);
         Assert.True(auditCount >= 1);
@@ -1141,9 +1121,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         var denylistVal = await _fixture.GetRedisStringAsync($"denylist:tenant:{tenantId:D}");
         Assert.Null(denylistVal);
 
-        var outboxCount = await _fixture.GetOutboxCountByTopicAsync("tenant_bloqueado", tenantId.ToString("D"));
-        Assert.Equal(0, outboxCount);
-
         var auditCount = await _fixture.GetAuditCountAsync("TENANT_STATUS_CHANGED", tenantId: tenantId);
         Assert.True(auditCount >= 1);
     }
@@ -1184,7 +1161,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
     #region CA-12.2
 
     [Fact(Timeout = 60000)]
-    public async Task CA_12_2_ReativacaoRepetidaDeTenantJaAtivoNaoRemoveNoRedisNemOutbox()
+    public async Task CA_12_2_ReativacaoRepetidaDeTenantJaAtivoNaoRemoveNoRedis()
     {
         var groupId = Guid.NewGuid();
         var tenantId = Guid.Parse("01900000-0000-7000-8000-000000000100");
@@ -1208,15 +1185,12 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         var response = await client.PatchAsJsonAsync($"/api/v1/tenants/{tenantId:D}/status", payload);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        var outboxCount = await _fixture.GetOutboxCountByTopicAsync("tenant_bloqueado", tenantId.ToString("D"));
-        Assert.Equal(0, outboxCount);
-
         var auditCount = await _fixture.GetAuditCountAsync("TENANT_STATUS_CHANGED", tenantId: tenantId);
         Assert.True(auditCount >= 1);
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_12_2_Borda_ReativacaoRepetidaDeTenantJaAtivoNaoRemoveNoRedisNemOutbox()
+    public async Task CA_12_2_Borda_ReativacaoRepetidaDeTenantJaAtivoNaoRemoveNoRedis()
     {
         var groupId = Guid.NewGuid();
         var tenantId = Guid.Parse("01900000-0000-7000-8000-000000000100");
@@ -1321,7 +1295,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
     {
         private readonly PostgreSqlContainer _postgres;
         private readonly RedisContainer _redis;
-        private readonly KafkaContainer _kafka;
         private WebApplicationFactory<Program>? _factory;
         private RSA _rsa = null!;
         private TestClock _clock = null!;
@@ -1338,7 +1311,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
                 .Build();
 
             _redis = new RedisBuilder("redis:7.4.6").Build();
-            _kafka = new KafkaBuilder("apache/kafka:3.9.1").Build();
         }
 
         public async Task InitializeAsync()
@@ -1347,15 +1319,13 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             var pem = _rsa.ExportPkcs8PrivateKeyPem();
             _clock = new TestClock(DateTimeOffset.Parse("2026-10-19T18:00:00Z"));
 
-            await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync(), _kafka.StartAsync());
+            await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync());
 
             _connectionString = _postgres.GetConnectionString();
             _redisConn = _redis.GetConnectionString();
-            var kafkaBootstrap = _kafka.GetBootstrapAddress().Replace("plaintext://", "").TrimEnd('/');
 
             Environment.SetEnvironmentVariable("DB_CONNECTION_STRING", _connectionString);
             Environment.SetEnvironmentVariable("REDIS_CONNECTION_STRING", _redisConn);
-            Environment.SetEnvironmentVariable("KAFKA_BOOTSTRAP_SERVERS", kafkaBootstrap);
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Testing");
             Environment.SetEnvironmentVariable("JWT_RSA_PRIVATE_KEY_PEM", pem);
 
@@ -1379,7 +1349,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
         {
             _redisMultiplexer.Dispose();
             if (_factory != null) await _factory.DisposeAsync();
-            await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask(), _kafka.DisposeAsync().AsTask());
+            await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask());
             _rsa.Dispose();
         }
 
@@ -1410,7 +1380,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             await using var conn = new NpgsqlConnection(_connectionString);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log, outbox_message CASCADE;";
+            cmd.CommandText = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log CASCADE;";
             await cmd.ExecuteNonQueryAsync();
 
             var server = _redisMultiplexer.GetServer(_redisMultiplexer.GetEndPoints()[0]);
@@ -1681,27 +1651,6 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
                 return new TenantRecord(reader.GetString(0), reader.GetString(1), reader.GetString(2));
             }
             return null;
-        }
-
-        public async Task<string?> GetLatestOutboxTopicAsync(string partitionKey)
-        {
-            await using var conn = new NpgsqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT topic FROM outbox_message WHERE partition_key = @key ORDER BY created_at DESC LIMIT 1;";
-            cmd.Parameters.AddWithValue("key", partitionKey);
-            return (string?)await cmd.ExecuteScalarAsync();
-        }
-
-        public async Task<int> GetOutboxCountByTopicAsync(string topic, string partitionKey)
-        {
-            await using var conn = new NpgsqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM outbox_message WHERE topic = @topic AND partition_key = @key;";
-            cmd.Parameters.AddWithValue("topic", topic);
-            cmd.Parameters.AddWithValue("key", partitionKey);
-            return Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
         }
 
         public async Task<int> GetAuditCountAsync(string eventType, Guid? userId = null, Guid? tenantId = null, Guid? groupId = null)

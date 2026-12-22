@@ -229,7 +229,6 @@ public class AwsConfigAndHealthTests
                 builder.UseEnvironment("Testing");
                 builder.UseSetting("DB_CONNECTION_STRING", "");
                 builder.UseSetting("REDIS_HOST", "localhost");
-                builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
             });
 
         using var client = factory.CreateClient();

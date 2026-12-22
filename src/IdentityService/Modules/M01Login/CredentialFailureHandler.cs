@@ -5,7 +5,6 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -22,7 +21,6 @@ public static class CredentialFailureHandler
         IAuditLog auditLog,
         IDenylist denylist,
         ISessionStore sessionStore,
-        IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
         // C1: só ACTIVE/LOCKED contam falha. SUSPENDED e DELETED (defesa em profundidade) nunca viram LOCKED.
@@ -50,7 +48,6 @@ public static class CredentialFailureHandler
 
         await denylist.BlockUserAsync(user.Id, cancellationToken);
         await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
-        eventOutbox.EnqueueUserLocked(user.Id, user.LockedUntil.Value, now);
         auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null, null, null);
 
         await dbContext.SaveChangesAsync(cancellationToken);

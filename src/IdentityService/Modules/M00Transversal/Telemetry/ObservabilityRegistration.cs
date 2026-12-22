@@ -6,11 +6,7 @@ namespace IdentityService.Modules.M00Transversal.Telemetry;
 public static class ObservabilityRegistration
 {
     private static readonly object MeterLock = new();
-    private static readonly string[] NoisyCategories =
-    [
-        "Microsoft.EntityFrameworkCore.Database.Command",
-        "IdentityService.Modules.M14Eventos.OutboxPublisherWorker"
-    ];
+    private const string NoisyCategory = "Microsoft.EntityFrameworkCore.Database.Command";
 
     private static bool _meterAdapterStarted;
     private static PrometheusMeterBridge? _bridge;
@@ -28,14 +24,11 @@ public static class ObservabilityRegistration
         services.AddLogging(logging => logging.AddConsoleFormatter<JsonLogFormatter, ConsoleFormatterOptions>());
         services.AddOptions<LoggerFilterOptions>().Configure<IConfiguration>((options, runtimeConfiguration) =>
         {
-            // A6: sem estas categorias o EF registra cada comando do polling da outbox (a cada 500 ms) em INFO.
+            // A6: sem isto o EF registra cada comando SQL em INFO.
             // Padrão Warning (erros continuam aparecendo); a configuração Logging:LogLevel:<categoria> prevalece.
-            foreach (var category in NoisyCategories)
+            if (string.IsNullOrWhiteSpace(runtimeConfiguration[$"Logging:LogLevel:{NoisyCategory}"]))
             {
-                if (string.IsNullOrWhiteSpace(runtimeConfiguration[$"Logging:LogLevel:{category}"]))
-                {
-                    options.Rules.Insert(0, new LoggerFilterRule(null, category, LogLevel.Warning, null));
-                }
+                options.Rules.Insert(0, new LoggerFilterRule(null, NoisyCategory, LogLevel.Warning, null));
             }
         });
         services.AddOptions<ConsoleLoggerOptions>().Configure<IConfiguration>((options, runtimeConfiguration) =>

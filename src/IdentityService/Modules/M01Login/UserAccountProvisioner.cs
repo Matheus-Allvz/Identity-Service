@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
-/// <summary>IF-02.2 e IF-02.3. Escreve no contexto/transação do chamador; a senha nunca vai para log, auditoria, evento nem span.</summary>
+/// <summary>IF-02.2 e IF-02.3. Escreve no contexto/transação do chamador; a senha nunca vai para log, auditoria nem span.</summary>
 public class UserAccountProvisioner : IUserAccountProvisioner
 {
     private const string CredentialModeTemporaryPassword = "TEMPORARY_PASSWORD";

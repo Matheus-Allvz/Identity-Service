@@ -10,7 +10,6 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -38,7 +37,6 @@ public static partial class AnonymizeUserEndpoint
         IAccessRevoker accessRevoker,
         IPasswordHasher passwordHasher,
         IAuditLog auditLog,
-        IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
@@ -101,9 +99,6 @@ public static partial class AnonymizeUserEndpoint
             groupId: null,
             ticketId: ticketId,
             metadata: new { request_found = requestFound, previously_deleted = result.PreviouslyDeleted });
-
-        // Passo 7: EV-07 (só com o interruptor ligado).
-        eventOutbox.EnqueueUserUpdated(targetUserId, "ANONYMIZED", "ANONYMIZED");
 
         // Passo 8: códigos do Redis antes do commit; falha → 503 e a transação desfaz.
         await pendingCodes.DeleteAllAsync(targetUserId, cancellationToken);

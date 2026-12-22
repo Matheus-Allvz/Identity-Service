@@ -29,12 +29,6 @@ public static class IdentityTelemetry
     private static readonly Counter<long> JwksRequestsCounter =
         Meter.CreateCounter<long>("identity.jwks.requests", description: "Pedidos ao JWKS");
 
-    private static readonly Counter<long> OutboxPublishedCounter =
-        Meter.CreateCounter<long>("identity.outbox.published", description: "Eventos confirmados pelo broker");
-
-    private static readonly Counter<long> OutboxFailuresCounter =
-        Meter.CreateCounter<long>("identity.outbox.failures", description: "Falhas de publicação de eventos");
-
     // NEW-13 (ADR-18 §2.11): recuperação de senha. Etiquetas de valor fixo; nunca e-mail, user_id, IP nem código.
     private static readonly Counter<long> PasswordResetRequestsCounter =
         Meter.CreateCounter<long>("identity.password_reset.requests", description: "Pedidos de recuperação de senha por resultado");
@@ -105,13 +99,6 @@ public static class IdentityTelemetry
 
     public static void JwksRequested() => JwksRequestsCounter.Add(1);
 
-    public static void OutboxPublished(string topic) =>
-        OutboxPublishedCounter.Add(1, new KeyValuePair<string, object?>("topic", topic));
-
-    // final = true quando a mensagem esgotou as tentativas e ficou FAILED
-    public static void OutboxFailed(string topic, bool final) =>
-        OutboxFailuresCounter.Add(1, new KeyValuePair<string, object?>("topic", topic), new KeyValuePair<string, object?>("final", final));
-
     // result: enviado | inelegivel | limitado | desligado
     public static void PasswordResetRequest(string result) =>
         PasswordResetRequestsCounter.Add(1, new KeyValuePair<string, object?>("result", result));
@@ -127,8 +114,6 @@ public static class IdentityTelemetry
     public static IServiceCollection AddIdentityTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
         var otlpActive = !string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
-        services.AddSingleton(new TelemetryState(otlpActive));
-
         // RN-NEW07.3: sem endpoint OTLP não há SDK, exportador nem threads de exportação.
         if (!otlpActive)
         {

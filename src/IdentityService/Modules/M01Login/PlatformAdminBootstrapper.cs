@@ -28,7 +28,7 @@ public sealed record PlatformAdminBootstrapResult(PlatformAdminBootstrapOutcome 
 /// <summary>
 /// NEW-10: cria o primeiro PLATFORM_ADMIN na subida, depois das migrações e antes de aceitar tráfego, a partir das
 /// variáveis <c>PLATFORM_ADMIN_BOOTSTRAP_*</c>. Trava consultiva (<c>pg_advisory_xact_lock</c>) entre instâncias, sem
-/// DDL, sem evento na Outbox. Escreve com o usuário de aplicação via <c>SET ROLE identity_app</c> (sem BYPASSRLS).
+/// DDL. Escreve com o usuário de aplicação via <c>SET ROLE identity_app</c> (sem BYPASSRLS).
 /// Nada de e-mail, nome, hash ou senha vai para log ou auditoria.
 /// </summary>
 public static class PlatformAdminBootstrapper

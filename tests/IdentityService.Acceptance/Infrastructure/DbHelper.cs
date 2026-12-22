@@ -14,7 +14,7 @@ public static class DbHelper
         await using (var conn = new NpgsqlConnection(connectionString))
         {
             await conn.OpenAsync();
-            var sql = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log, outbox_message CASCADE;";
+            var sql = "TRUNCATE economic_group, tenant, tenant_scope, user_account, tenant_member, member_role, refresh_token, auth_audit_log CASCADE;";
             await using var cmd = new NpgsqlCommand(sql, conn);
             await cmd.ExecuteNonQueryAsync();
         }
@@ -217,36 +217,6 @@ public static class DbHelper
         cmd.Parameters.AddWithValue("consumedAt", (object?)consumedAt ?? DBNull.Value);
         cmd.Parameters.AddWithValue("revokedAt", (object?)revokedAt ?? DBNull.Value);
         cmd.Parameters.AddWithValue("createdAt", createdAt);
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    public static async Task InserirOutboxMessageAsync(
-        string cs,
-        Guid id,
-        string topic,
-        string partitionKey,
-        string headersJson,
-        string payloadJson,
-        string status = "PENDING",
-        int retryCount = 0,
-        DateTimeOffset? createdAt = null,
-        DateTimeOffset? processedAt = null)
-    {
-        var now = createdAt ?? DateTimeOffset.UtcNow;
-        await using var conn = new NpgsqlConnection(cs);
-        await conn.OpenAsync();
-        var sql = @"INSERT INTO outbox_message(id, topic, partition_key, headers, payload, status, retry_count, created_at, processed_at)
-                    VALUES (@id, @topic, @partitionKey, @headers::jsonb, @payload::jsonb, @status, @retryCount, @now, @processedAt);";
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        cmd.Parameters.AddWithValue("id", id);
-        cmd.Parameters.AddWithValue("topic", topic);
-        cmd.Parameters.AddWithValue("partitionKey", partitionKey);
-        cmd.Parameters.AddWithValue("headers", headersJson);
-        cmd.Parameters.AddWithValue("payload", payloadJson);
-        cmd.Parameters.AddWithValue("status", status);
-        cmd.Parameters.AddWithValue("retryCount", retryCount);
-        cmd.Parameters.AddWithValue("now", now);
-        cmd.Parameters.AddWithValue("processedAt", (object?)processedAt ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync();
     }
 

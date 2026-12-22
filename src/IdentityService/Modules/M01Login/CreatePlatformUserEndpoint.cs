@@ -15,7 +15,7 @@ namespace IdentityService.Modules.M01Login;
 /// <summary>
 /// EP-20 (NEW-10): POST /api/v1/platform/users. Um PLATFORM_ADMIN sem impersonation cria uma conta da equipe da
 /// plataforma (PLATFORM_ADMIN ou SUPPORT_AGENT), sem vínculo a tenant, com senha temporária e troca obrigatória.
-/// Nenhum evento (o EV-05 é de cadastro em tenant). A senha só existe na resposta 201.
+/// A senha só existe na resposta 201.
 /// </summary>
 public static class CreatePlatformUserEndpoint
 {

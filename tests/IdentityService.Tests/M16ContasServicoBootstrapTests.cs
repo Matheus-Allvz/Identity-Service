@@ -137,7 +137,6 @@ public class M16ContasServicoBootstrapTests
             builder.UseEnvironment(environment);
             builder.UseSetting("DB_CONNECTION_STRING", connectionString);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings)
             {
                 if (value is not null)
@@ -169,7 +168,6 @@ public class M16ContasServicoBootstrapTests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = connectionString;
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = rsa.ExportPkcs8PrivateKeyPem();
         foreach (var (key, value) in settings)
         {
@@ -382,7 +380,7 @@ public class M16ContasServicoBootstrapTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task T015_Criacao_AuditoriaComOrigemSemEventoESemHashNoLog()
+    public async Task T015_Criacao_AuditoriaComOrigemESemHashNoLog()
     {
         var adminCs = await NewDatabaseAsync();
         var (appCs, _) = await LoginRoleAsync(adminCs);
@@ -407,7 +405,6 @@ public class M16ContasServicoBootstrapTests
             Assert.Equal(3, metadata.RootElement.EnumerateObject().Count());
         }
 
-        Assert.Equal("0", await ScalarAsync(adminCs, "SELECT count(*) FROM outbox_message"));
         Assert.Contains(capture.Entries, e => e.Text == "Conta de serviço order-service: criada.");
         var all = capture.All + await ScalarAsync(adminCs, "SELECT row_to_json(a)::text FROM auth_audit_log a");
         Assert.DoesNotContain(hash, all);

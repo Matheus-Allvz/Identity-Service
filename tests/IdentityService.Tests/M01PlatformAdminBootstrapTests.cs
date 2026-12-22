@@ -292,7 +292,6 @@ public class M01PlatformAdminBootstrapE2ETests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", connectionString);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings)
             {
                 if (value is not null)
@@ -495,17 +494,6 @@ public class M01PlatformAdminBootstrapE2ETests
         Assert.Equal("null", await ScalarAsync(cs, "SELECT coalesce(actor_user_id::text,'null') FROM auth_audit_log WHERE event_type = 'USER_CREATED'"));
     }
 
-    [Fact(Timeout = 120000)]
-    public async Task AC_004_4_Criacao_NaoGravaEventoNaOutbox()
-    {
-        var cs = await NewDatabaseAsync();
-        await using var factory = CreateFactory(cs, (E, "sem.evento@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
-        _ = factory.CreateClient();
-
-        Assert.Equal("1", await AdminCount(cs));
-        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM outbox_message"));
-    }
-
     // Usuário de aplicação sem privilégio próprio nas tabelas (só membro de identity_app, sem herdar os privilégios, como o svc_usuarios na AWS),
     // sem CREATE no schema e sem BYPASSRLS: a criação só funciona se o serviço fizer SET ROLE identity_app e não tentar DDL.
     private async Task<string> ProbeConnectionStringAsync(string adminCs)
@@ -596,7 +584,6 @@ public class M01PlatformAdminBootstrapE2ETests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = connectionString;
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = rsa.ExportPkcs8PrivateKeyPem();
         foreach (var (key, value) in settings)
         {

@@ -12,7 +12,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interceptors;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -65,7 +64,7 @@ public class M11EsquemaTests
             // 2. Quando arranque invoca Database.MigrateAsync()
             await M11Module.MigrateDatabaseAsync(tempConnStr);
 
-            // 3. Então tabelas ENT-01 a ENT-10 são criadas
+            // 3. Então tabelas ENT-01 a ENT-09 são criadas
             var expectedTables = new[]
             {
                 "economic_group",
@@ -76,15 +75,14 @@ public class M11EsquemaTests
                 "role",
                 "member_role",
                 "refresh_token",
-                "auth_audit_log",
-                "outbox_message"
+                "auth_audit_log"
             };
 
             await using (var conn = new NpgsqlConnection(tempConnStr))
             {
                 await conn.OpenAsync();
 
-                // Verificar existência de cada uma das 10 tabelas
+                // Verificar existência de cada uma das 9 tabelas
                 foreach (var tableName in expectedTables)
                 {
                     await using var cmd = conn.CreateCommand();
@@ -153,14 +151,12 @@ public class M11EsquemaTests
             appBuilder.WebHost.UseTestServer();
             appBuilder.Configuration["DB_CONNECTION_STRING"] = tempConnStr;
             appBuilder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-            appBuilder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
             appBuilder.Services.AddM00Transversal(appBuilder.Configuration);
             appBuilder.Services.AddM07Chaves();
             appBuilder.Services.AddM08Acessos();
             appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
             appBuilder.Services.AddM13Isolamento();
-            appBuilder.Services.AddM14Eventos(appBuilder.Configuration);
 
             var app = appBuilder.Build();
             app.UseM00Transversal();
@@ -220,14 +216,12 @@ public class M11EsquemaTests
         appBuilder.WebHost.UseTestServer();
         appBuilder.Configuration["DB_CONNECTION_STRING"] = connStr;
         appBuilder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        appBuilder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         appBuilder.Services.AddM00Transversal(appBuilder.Configuration);
         appBuilder.Services.AddM07Chaves();
         appBuilder.Services.AddM08Acessos();
         appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
         appBuilder.Services.AddM13Isolamento();
-        appBuilder.Services.AddM14Eventos(appBuilder.Configuration);
 
         var app = appBuilder.Build();
         app.UseM00Transversal();
@@ -267,7 +261,6 @@ public class M11EsquemaTests
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         psi.Environment["DB_CONNECTION_STRING"] = configuracao;
         psi.Environment["REDIS_CONNECTION_STRING"] = "127.0.0.1:6379";
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = "127.0.0.1:9092";
 
         using var owned = OwnedProcess.Start(psi);
         var process = owned.Process;
@@ -407,7 +400,6 @@ public class M11EsquemaTests
         {
             ["DB_CONNECTION_STRING"] = _fixture.GetConnectionString(),
             ["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString(),
-            ["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers(),
             ["ASPNETCORE_ENVIRONMENT"] = "Testing"
         };
 
@@ -420,7 +412,6 @@ public class M11EsquemaTests
         services.AddM08Acessos();
         services.AddM11Esquema(config);
         services.AddM13Isolamento();
-        services.AddM14Eventos(config);
 
         var sp = services.BuildServiceProvider();
 

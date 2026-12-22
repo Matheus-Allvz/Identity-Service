@@ -24,7 +24,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -58,7 +57,6 @@ public class M12EstadoTenantTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -91,7 +89,6 @@ public class M12EstadoTenantTests
         builder.Services.AddM11Esquema(builder.Configuration);
         builder.Services.AddM12EstadoTenant();
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -209,8 +206,10 @@ public class M12EstadoTenantTests
         Assert.Equal(tenantId.ToString("D"), root.GetProperty("tenant_id").GetString());
         Assert.Equal("SUSPENDED", root.GetProperty("status").GetString());
         Assert.True(root.TryGetProperty("updated_at", out _));
+        Assert.Equal("application/json; charset=utf-8", response.Content.Headers.ContentType!.ToString());
+        Assert.Equal(["status", "tenant_id", "updated_at"], root.EnumerateObject().Select(o => o.Name).Order(StringComparer.Ordinal));
 
-        // Assert database state: tenant status, refresh tokens revoked, outbox EV-02, audit log
+        // Assert database state: tenant status, refresh tokens revoked, audit log
         await using (var db = _fixture.CreateDbContext())
         {
             var tenantInDb = await db.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId);
@@ -221,15 +220,6 @@ public class M12EstadoTenantTests
             Assert.NotNull(rtInDb);
             Assert.Equal(RefreshTokenStatus.REVOKED, rtInDb.Status);
             Assert.NotNull(rtInDb.RevokedAt);
-
-            var outboxMsg = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Topic == "tenant_bloqueado" && o.PartitionKey == tenantId.ToString("D"));
-            Assert.NotNull(outboxMsg);
-            Assert.Equal(OutboxStatus.PENDING, outboxMsg.Status);
-
-            using var payloadDoc = JsonDocument.Parse(outboxMsg.Payload);
-            Assert.Equal("SUSPENDED", payloadDoc.RootElement.GetProperty("status").GetString());
-            Assert.Equal("Fraude cadastral", payloadDoc.RootElement.GetProperty("reason").GetString());
-            Assert.Equal(adminId.ToString("D"), payloadDoc.RootElement.GetProperty("blocked_by_user_id").GetString());
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.TENANT_STATUS_CHANGED && a.TenantId == tenantId);
             Assert.NotNull(audit);
@@ -290,12 +280,9 @@ public class M12EstadoTenantTests
         var isBlocked = await redisDb.KeyExistsAsync($"denylist:tenant:{tenantId:D}");
         Assert.True(isBlocked);
 
-        // Assert outbox message and audit log recorded
+        // Assert audit log recorded
         await using (var db = _fixture.CreateDbContext())
         {
-            var outboxMsgs = await db.OutboxMessages.Where(o => o.Topic == "tenant_bloqueado" && o.PartitionKey == tenantId.ToString("D")).ToListAsync();
-            Assert.Single(outboxMsgs);
-
             var audits = await db.AuthAuditLogs.Where(a => a.EventType == AuditEventType.TENANT_STATUS_CHANGED && a.TenantId == tenantId).ToListAsync();
             Assert.Single(audits);
         }
@@ -433,9 +420,6 @@ public class M12EstadoTenantTests
 
             var audits = await db.AuthAuditLogs.Where(a => a.TenantId == tenantId).ToListAsync();
             Assert.Empty(audits);
-
-            var outbox = await db.OutboxMessages.Where(o => o.Topic == "tenant_bloqueado" && o.PartitionKey == tenantId.ToString("D")).ToListAsync();
-            Assert.Empty(outbox);
         }
     }
 
@@ -491,9 +475,6 @@ public class M12EstadoTenantTests
 
             var audits = await db.AuthAuditLogs.Where(a => a.EventType == AuditEventType.TENANT_STATUS_CHANGED && a.TenantId == tenantId).ToListAsync();
             Assert.Single(audits);
-
-            var outbox = await db.OutboxMessages.Where(o => o.Topic == "tenant_bloqueado" && o.PartitionKey == tenantId.ToString("D")).ToListAsync();
-            Assert.Empty(outbox);
         }
 
         // Assert Redis key removed
@@ -502,7 +483,7 @@ public class M12EstadoTenantTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_12_2_ReativacaoRepetidaTenantJaAtivoNaoRemoveRedisNemOutbox()
+    public async Task CA_12_2_ReativacaoRepetidaTenantJaAtivoNaoRemoveRedis()
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -545,9 +526,6 @@ public class M12EstadoTenantTests
             var tenantInDb = await db.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId);
             Assert.NotNull(tenantInDb);
             Assert.Equal(EntityStatus.ACTIVE, tenantInDb.Status);
-
-            var outbox = await db.OutboxMessages.Where(o => o.Topic == "tenant_bloqueado" && o.PartitionKey == tenantId.ToString("D")).ToListAsync();
-            Assert.Empty(outbox);
 
             var audits = await db.AuthAuditLogs.Where(a => a.EventType == AuditEventType.TENANT_STATUS_CHANGED && a.TenantId == tenantId).ToListAsync();
             Assert.Single(audits);

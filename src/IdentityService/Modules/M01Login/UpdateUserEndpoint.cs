@@ -4,7 +4,6 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,7 +23,6 @@ public static class UpdateUserEndpoint
         HttpContext httpContext,
         IdentityDbContext dbContext,
         IAuthContext authContext,
-        IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -56,7 +54,7 @@ public static class UpdateUserEndpoint
             user.Name = name;
             user.UpdatedAt = timeProvider.GetUtcNow();
 
-            // AC-007.10: valores anterior e novo; evento sem dado pessoal (ADR-24).
+            // AC-007.10: valores anterior e novo.
             auditLog.Append(
                 AuditEventType.USER_UPDATED,
                 userId: targetUserId,
@@ -65,8 +63,6 @@ public static class UpdateUserEndpoint
                 groupId: null,
                 ticketId: null,
                 metadata: new { field = "name", old_name = oldName, new_name = name });
-
-            eventOutbox.EnqueueUserUpdated(targetUserId, user.Status.ToString(), "PROFILE_UPDATED");
 
             await dbContext.SaveChangesAsync(cancellationToken);
         }

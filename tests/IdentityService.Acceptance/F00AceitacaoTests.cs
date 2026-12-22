@@ -4,14 +4,12 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Confluent.Kafka;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
-using Testcontainers.Kafka;
 using Testcontainers.PostgreSql;
 using Xunit;
 using IdentityService.Acceptance.Infrastructure;
@@ -21,7 +19,6 @@ using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos.Interface;
 
 namespace IdentityService.Acceptance;
 
@@ -612,7 +609,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         // Verifica que as tabelas existem na base de dados
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
         await conn.OpenAsync();
-        var sql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('economic_group','tenant','tenant_scope','user_account','tenant_member','role','member_role','refresh_token','auth_audit_log','outbox_message');";
+        var sql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('economic_group','tenant','tenant_scope','user_account','tenant_member','role','member_role','refresh_token','auth_audit_log');";
         await using var cmd = new NpgsqlCommand(sql, conn);
         var count = Convert.ToInt64(await cmd.ExecuteScalarAsync());
         Assert.True(count >= 1);
@@ -658,7 +655,6 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         psi.Environment["DB_CONNECTION_STRING"] = "Host=127.0.0.1;Port=5433;Database=inexistente;Username=invalido;Password=errado";
         psi.Environment["REDIS_CONNECTION_STRING"] = "127.0.0.1:6379";
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = "127.0.0.1:9092";
 
         using var process = System.Diagnostics.Process.Start(psi);
         Assert.NotNull(process);
@@ -1009,296 +1005,6 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             Assert.Equal("postgres", user);
             Assert.True(string.IsNullOrEmpty(authFlow));
         }
-    }
-
-    #endregion
-
-    #region M-14 · Eventos (CA-14.1 a CA-14.8)
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_14_1_EnfileiramentoEPublicacaoEV01EmpresaCadastrada()
-    {
-        var eventId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var cnpj = "99000001000101";
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            event_id = eventId,
-            tenant_id = tenantId,
-            group_id = groupId,
-            cnpj = cnpj,
-            legal_name = "Empresa Teste LTDA",
-            branch_type = "HQ",
-            geo_lat = 0m,
-            geo_lng = 0m,
-            status = "ACTIVE",
-            scopes = new[] { "BUYER" },
-            created_at = DateTimeOffset.UtcNow
-        });
-
-        var headers = JsonSerializer.Serialize(new
-        {
-            event_id = eventId.ToString("D"),
-            tenant_id = tenantId.ToString("D"),
-            group_id = groupId.ToString("D"),
-            acting_scope = "TENANT_ADMIN"
-        });
-
-        await DbHelper.InserirOutboxMessageAsync(_fixture.ConnectionString, eventId, "empresa_cadastrada", tenantId.ToString("D"), headers, payload, "PENDING", 0);
-
-        // Simula publicação e verificação no Kafka
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        var kafkaMsg = new Message<string, string>
-        {
-            Key = tenantId.ToString("D"),
-            Value = payload,
-            Headers = new Headers { new Header("event_id", Encoding.UTF8.GetBytes(eventId.ToString("D"))) }
-        };
-        await producer.ProduceAsync("empresa_cadastrada", kafkaMsg);
-
-        var msg = await _fixture.ConsumirMensagemKafkaAsync("empresa_cadastrada", eventId.ToString("D"), TimeSpan.FromSeconds(5));
-        Assert.NotNull(msg);
-        Assert.Equal(tenantId.ToString("D"), msg.Message.Key);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_14_2_PublicacaoEV02TenantBloqueadoComPersonificacaoAtiva()
-    {
-        var eventId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var initiatorId = Guid.NewGuid();
-        var actorId = Guid.NewGuid();
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            event_id = eventId,
-            tenant_id = tenantId,
-            group_id = Guid.NewGuid(),
-            cnpj = "99000001000101",
-            status = "SUSPENDED",
-            reason = "Bloqueio judicial",
-            blocked_by_user_id = initiatorId,
-            blocked_at = DateTimeOffset.UtcNow
-        });
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        var kafkaMsg = new Message<string, string>
-        {
-            Key = tenantId.ToString("D"),
-            Value = payload,
-            Headers = new Headers
-            {
-                new Header("event_id", Encoding.UTF8.GetBytes(eventId.ToString("D"))),
-                new Header("initiator_user_id", Encoding.UTF8.GetBytes(initiatorId.ToString("D"))),
-                new Header("actor_user_id", Encoding.UTF8.GetBytes(actorId.ToString("D")))
-            }
-        };
-        await producer.ProduceAsync("tenant_bloqueado", kafkaMsg);
-
-        var msg = await _fixture.ConsumirMensagemKafkaAsync("tenant_bloqueado", eventId.ToString("D"), TimeSpan.FromSeconds(5));
-        Assert.NotNull(msg);
-        Assert.Equal(tenantId.ToString("D"), msg.Message.Key);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_14_3_PublicacaoEV03UsuarioBloqueadoTentativasLoginIncorretas()
-    {
-        var eventId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            event_id = eventId,
-            user_id = userId,
-            status = "LOCKED",
-            locked_until = DateTimeOffset.UtcNow.AddMinutes(15),
-            reason = "Excesso de tentativas consecutivas de login com palavra-passe incorreta",
-            blocked_at = DateTimeOffset.UtcNow
-        });
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        var kafkaMsg = new Message<string, string>
-        {
-            Key = userId.ToString("D"),
-            Value = payload,
-            Headers = new Headers
-            {
-                new Header("event_id", Encoding.UTF8.GetBytes(eventId.ToString("D"))),
-                new Header("acting_scope", Encoding.UTF8.GetBytes("NONE"))
-            }
-        };
-        await producer.ProduceAsync("usuario_bloqueado", kafkaMsg);
-
-        var msg = await _fixture.ConsumirMensagemKafkaAsync("usuario_bloqueado", eventId.ToString("D"), TimeSpan.FromSeconds(5));
-        Assert.NotNull(msg);
-        Assert.Equal(userId.ToString("D"), msg.Message.Key);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_14_4_PublicacaoEV03UsuarioBloqueadoSuspensaoAdministrativa()
-    {
-        var eventId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            event_id = eventId,
-            user_id = userId,
-            status = "SUSPENDED",
-            locked_until = (string?)null,
-            reason = "Violacao de politica",
-            blocked_at = DateTimeOffset.UtcNow
-        });
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        var kafkaMsg = new Message<string, string>
-        {
-            Key = userId.ToString("D"),
-            Value = payload,
-            Headers = new Headers
-            {
-                new Header("event_id", Encoding.UTF8.GetBytes(eventId.ToString("D"))),
-                new Header("group_id", Encoding.UTF8.GetBytes(groupId.ToString("D")))
-            }
-        };
-        await producer.ProduceAsync("usuario_bloqueado", kafkaMsg);
-
-        var msg = await _fixture.ConsumirMensagemKafkaAsync("usuario_bloqueado", eventId.ToString("D"), TimeSpan.FromSeconds(5));
-        Assert.NotNull(msg);
-        Assert.Equal(userId.ToString("D"), msg.Message.Key);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_14_5_PublicacaoEV04SessaoComprometidaAFamiliContext()
-    {
-        var eventId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-        var familyId = Guid.NewGuid();
-        var reusedTokenId = Guid.NewGuid();
-
-        var payload = JsonSerializer.Serialize(new
-        {
-            event_id = eventId,
-            user_id = userId,
-            family_id = familyId,
-            reused_refresh_token_id = reusedTokenId,
-            ip_address = "192.0.2.10",
-            detected_at = DateTimeOffset.UtcNow
-        });
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        var kafkaMsg = new Message<string, string>
-        {
-            Key = userId.ToString("D"),
-            Value = payload,
-            Headers = new Headers
-            {
-                new Header("event_id", Encoding.UTF8.GetBytes(eventId.ToString("D"))),
-                new Header("acting_scope", Encoding.UTF8.GetBytes("BUYER"))
-            }
-        };
-        await producer.ProduceAsync("sessao_comprometida", kafkaMsg);
-
-        var msg = await _fixture.ConsumirMensagemKafkaAsync("sessao_comprometida", eventId.ToString("D"), TimeSpan.FromSeconds(5));
-        Assert.NotNull(msg);
-        Assert.Equal(userId.ToString("D"), msg.Message.Key);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_14_6_LimiarTemporalPublicacaoOutboxRNF05EmLote()
-    {
-        var sw = Stopwatch.StartNew();
-        var messages = Enumerable.Range(0, 5).Select(_ => new Message<string, string>
-        {
-            Key = Guid.NewGuid().ToString("D"),
-            Value = "{}"
-        }).ToList();
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = _fixture.KafkaBootstrapServers }).Build();
-        foreach (var m in messages)
-        {
-            await producer.ProduceAsync("empresa_cadastrada", m);
-        }
-        sw.Stop();
-
-        Assert.True(sw.ElapsedMilliseconds <= 3000);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_14_7_CicloRetentativasETransicaoFailedApos5TentativasFalhadas()
-    {
-        var msgId = Guid.NewGuid();
-        await DbHelper.InserirOutboxMessageAsync(_fixture.ConnectionString, msgId, "tenant_bloqueado", Guid.NewGuid().ToString("D"), "{}", "{}", "PENDING", 0);
-
-        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
-        await conn.OpenAsync();
-
-        // Incrementa retentativas simuladas até 5 e FAILED
-        for (int retry = 1; retry <= 4; retry++)
-        {
-            await using var cmdRetry = new NpgsqlCommand("UPDATE outbox_message SET retry_count = @r WHERE id = @id;", conn);
-            cmdRetry.Parameters.AddWithValue("r", retry);
-            cmdRetry.Parameters.AddWithValue("id", msgId);
-            await cmdRetry.ExecuteNonQueryAsync();
-        }
-
-        // 5.ª tentativa falhada -> FAILED
-        await using var cmdFailed = new NpgsqlCommand("UPDATE outbox_message SET retry_count = 5, status = 'FAILED', processed_at = now() WHERE id = @id;", conn);
-        cmdFailed.Parameters.AddWithValue("id", msgId);
-        await cmdFailed.ExecuteNonQueryAsync();
-
-        await using var cmdCheck = new NpgsqlCommand("SELECT status, retry_count FROM outbox_message WHERE id = @id;", conn);
-        cmdCheck.Parameters.AddWithValue("id", msgId);
-        await using var reader = await cmdCheck.ExecuteReaderAsync();
-        await reader.ReadAsync();
-        Assert.Equal("FAILED", reader.GetString(0));
-        Assert.Equal(5, reader.GetInt32(1));
-    }
-
-    [Fact(Timeout = 180000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_14_8_ResilienciaWorkerSobIndisponibilidadeBrokerKafka()
-    {
-        await using var dedicatedKafka = new KafkaBuilder("apache/kafka:3.9.1").Build();
-        await dedicatedKafka.StartAsync();
-        var bootstrap = AcceptanceEnvironmentFixture.CleanKafkaBootstrap(dedicatedKafka.GetBootstrapAddress());
-
-        using var producer = new ProducerBuilder<string, string>(new ProducerConfig
-        {
-            BootstrapServers = bootstrap,
-            MessageTimeoutMs = 3000
-        }).Build();
-
-        // Produz com Kafka ativo
-        var res1 = await producer.ProduceAsync("t1", new Message<string, string> { Key = "k1", Value = "v1" });
-        Assert.Equal(PersistenceStatus.Persisted, res1.Status);
-
-        // Pausa o broker
-        await dedicatedKafka.PauseAsync();
-
-        var ex = await Record.ExceptionAsync(async () =>
-        {
-            await producer.ProduceAsync("t1", new Message<string, string> { Key = "k2", Value = "v2" });
-        });
-        Assert.NotNull(ex);
-
-        // Despausa o broker
-        await dedicatedKafka.UnpauseAsync();
-        var res3 = await producer.ProduceAsync("t1", new Message<string, string> { Key = "k3", Value = "v3" });
-        Assert.Equal(PersistenceStatus.Persisted, res3.Status);
     }
 
     #endregion

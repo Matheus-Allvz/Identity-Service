@@ -10,7 +10,6 @@ using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +43,6 @@ public static class CreateUserEndpoint
         IAuthContext authContext,
         IAuditLog auditLog,
         IUserAccountProvisioner provisioner,
-        IEventOutbox eventOutbox,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -188,8 +186,6 @@ public static class CreateUserEndpoint
             // AC-014.7: só a chave permitida resend (falso na criação), sem e-mail, nome nem código.
             auditLog.Append(AuditEventType.INVITE_SENT, created.UserId, callerId, tenantId, tenant.GroupId, null, new { resend = false });
         }
-
-        eventOutbox.EnqueueUserCreated(created.UserId, tenantId, tenant.GroupId, callerId, now);
 
         await dbContext.SaveChangesAsync(cancellationToken);
 

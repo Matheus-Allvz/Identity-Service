@@ -1,7 +1,5 @@
-using Confluent.Kafka;
 using IdentityService.Modules.M00Transversal.Config;
 using IdentityService.Modules.M11Esquema;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -9,7 +7,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>Prontidão para a AWS: Kafka TLS/SASL, DB_SSLMODE e falha clara sem o schema.</summary>
+/// <summary>Prontidão para a AWS: DB_SSLMODE e falha clara sem o schema.</summary>
 [Trait("Fase", "F00")]
 [Collection("SharedContainers")]
 public class AwsProntidaoTests
@@ -23,91 +21,6 @@ public class AwsProntidaoTests
 
     private static IConfiguration Config(params (string Key, string? Value)[] values)
         => new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => v.Value)).Build();
-
-    // ---- Kafka ----
-
-    [Fact]
-    public void Kafka_SemVariaveis_NaoAlteraAConfiguracao()
-    {
-        var cfg = new ProducerConfig { BootstrapServers = "k:9092" };
-        KafkaClientSettings.Apply(cfg, Config());
-        Assert.Null(cfg.SecurityProtocol);
-        Assert.Null(cfg.SaslMechanism);
-        Assert.Null(cfg.SaslUsername);
-        Assert.Null(cfg.SaslPassword);
-        Assert.Null(cfg.SslCaLocation);
-    }
-
-    [Fact]
-    public void Kafka_SaslSsl_ScramSha256_MapeiaTudo()
-    {
-        var cfg = new ProducerConfig();
-        KafkaClientSettings.Apply(cfg, Config(
-            ("KAFKA_SECURITY_PROTOCOL", "sasl_ssl"),
-            ("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256"),
-            ("KAFKA_SASL_USERNAME", "svc"),
-            ("KAFKA_SASL_PASSWORD", "s3cr3t"),
-            ("KAFKA_SSL_CAFILE", "/etc/portal-certs/ca.crt")));
-        Assert.Equal(SecurityProtocol.SaslSsl, cfg.SecurityProtocol);
-        Assert.Equal(SaslMechanism.ScramSha256, cfg.SaslMechanism);
-        Assert.Equal("svc", cfg.SaslUsername);
-        Assert.Equal("s3cr3t", cfg.SaslPassword);
-        Assert.Equal("/etc/portal-certs/ca.crt", cfg.SslCaLocation);
-    }
-
-    [Fact]
-    public void Kafka_Ssl_ComCa_SemSasl()
-    {
-        var cfg = new ProducerConfig();
-        KafkaClientSettings.Apply(cfg, Config(("KAFKA_SECURITY_PROTOCOL", "SSL"), ("KAFKA_SSL_CAFILE", "/ca.crt")));
-        Assert.Equal(SecurityProtocol.Ssl, cfg.SecurityProtocol);
-        Assert.Equal("/ca.crt", cfg.SslCaLocation);
-        Assert.Null(cfg.SaslMechanism);
-    }
-
-    [Theory]
-    [InlineData("TLS")]
-    [InlineData("sasl")]
-    public void Kafka_ProtocoloInvalido_Falha(string value)
-    {
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            KafkaClientSettings.Apply(new ProducerConfig(), Config(("KAFKA_SECURITY_PROTOCOL", value))));
-        Assert.Contains("KAFKA_SECURITY_PROTOCOL", ex.Message);
-    }
-
-    [Fact]
-    public void Kafka_MecanismoInvalido_Falha()
-    {
-        var ex = Assert.Throws<InvalidOperationException>(() => KafkaClientSettings.Apply(new ProducerConfig(), Config(
-            ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"), ("KAFKA_SASL_MECHANISM", "GSSAPI"))));
-        Assert.Contains("KAFKA_SASL_MECHANISM", ex.Message);
-    }
-
-    [Fact]
-    public void Kafka_SaslIncompleto_FalhaSemVazarSenha()
-    {
-        var ex = Assert.Throws<InvalidOperationException>(() => KafkaClientSettings.Apply(new ProducerConfig(), Config(
-            ("KAFKA_SECURITY_PROTOCOL", "SASL_SSL"), ("KAFKA_SASL_MECHANISM", "PLAIN"), ("KAFKA_SASL_PASSWORD", "topsecret"))));
-        Assert.Contains("KAFKA_SASL_USERNAME", ex.Message);
-        Assert.DoesNotContain("topsecret", ex.Message);
-    }
-
-    [Fact]
-    public void Kafka_VariaveisSaslSemProtocoloSasl_Falha()
-    {
-        Assert.Throws<InvalidOperationException>(() => KafkaClientSettings.Apply(new ProducerConfig(), Config(
-            ("KAFKA_SECURITY_PROTOCOL", "SSL"), ("KAFKA_SASL_USERNAME", "svc"))));
-        Assert.Throws<InvalidOperationException>(() => KafkaClientSettings.Apply(new ProducerConfig(), Config(
-            ("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"), ("KAFKA_SSL_CAFILE", "/ca.crt"))));
-    }
-
-    [Fact]
-    public void Kafka_RegistroDoModulo_FalhaCedoComConfiguracaoInvalida()
-    {
-        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
-        Assert.Throws<InvalidOperationException>(() =>
-            services.AddM14Eventos(Config(("KAFKA_SECURITY_PROTOCOL", "NOPE"))));
-    }
 
     // ---- DB_SSLMODE ----
 

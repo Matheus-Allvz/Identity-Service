@@ -24,7 +24,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -87,7 +86,7 @@ public class M05CadastroUsuarioTests
         await ExecAsync(connStr,
             "UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() + interval '1 day' WHERE email='pessoa@example.test'");
 
-        // CHECKs de auditoria (16 valores) e de tópico (5 valores).
+        // CHECK de auditoria (16 valores).
         foreach (var type in new[] { "USER_CREATED", "PASSWORD_CHANGED", "TEMP_PASSWORD_REISSUED" })
         {
             Assert.Contains($"'{type}'", await ScalarAsync(connStr,
@@ -95,8 +94,6 @@ public class M05CadastroUsuarioTests
         }
         Assert.Equal("16", await ScalarAsync(connStr,
             "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='ck_auth_audit_log_event_type'), '''[A-Z_]+''', 'g')"));
-        Assert.Equal("5", await ScalarAsync(connStr,
-            "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='ck_outbox_message_topic'), '''[a-z_]+''', 'g')"));
 
         // GROUP_MANAGER com usuario:criar, em ordem alfabética.
         Assert.Equal("{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}",
@@ -159,7 +156,6 @@ public class M05CadastroUsuarioTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -186,7 +182,6 @@ public class M05CadastroUsuarioTests
             }
         });
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -368,8 +363,6 @@ public class M05CadastroUsuarioTests
 
         Assert.True(await db.AuthAuditLogs.AnyAsync(a => a.UserId == userId && a.EventType == AuditEventType.USER_CREATED && a.ActorUserId == seed.AdminUserId));
         Assert.True(await db.AuthAuditLogs.AnyAsync(a => a.UserId == userId && a.EventType == AuditEventType.MEMBER_ADDED && a.ActorUserId == seed.AdminUserId));
-        // EV-05 gravado na mesma transação (o conteúdo é verificado na T-008).
-        Assert.True(await db.OutboxMessages.AnyAsync(o => o.Topic == "usuario_cadastrado" && o.PartitionKey == userId.ToString("D")));
     }
 
     [Fact(Timeout = 120000)]
@@ -385,14 +378,13 @@ public class M05CadastroUsuarioTests
         Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(response));
         Assert.Equal(0, await CountUsersAsync());
 
-        // Falha ao vincular (simulada) também não deixa user_account nem evento.
+        // Falha ao vincular (simulada) também não deixa user_account.
         await using var failing = CreateTestApp(s => s.AddSingleton<IInterceptor>(new FailOnMemberRoleInterceptor()));
         await failing.StartAsync();
         var failed = await ClientWith(failing, TenantAdminToken(seed)).PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body());
         Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
         Assert.Equal(0, await CountUsersAsync());
         await using var db = _fixture.CreateDbContext();
-        Assert.False(await db.OutboxMessages.AnyAsync(o => o.Topic == "usuario_cadastrado"));
         Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.USER_CREATED));
     }
 
@@ -449,7 +441,6 @@ public class M05CadastroUsuarioTests
 
         Assert.Equal(1, await CountUsersAsync("repetido@example.test"));
         await using var db = _fixture.CreateDbContext();
-        Assert.Equal(1, await db.OutboxMessages.CountAsync(o => o.Topic == "usuario_cadastrado"));
         Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.USER_CREATED));
     }
 
@@ -470,7 +461,6 @@ public class M05CadastroUsuarioTests
         Assert.Equal(1, await CountUsersAsync("corrida@example.test"));
         await using var db = _fixture.CreateDbContext();
         Assert.Equal(1, await db.TenantMembers.CountAsync(m => m.TenantId == seed.TenantId && m.User.Email == "corrida@example.test"));
-        Assert.Equal(1, await db.OutboxMessages.CountAsync(o => o.Topic == "usuario_cadastrado"));
     }
 
     [Theory(Timeout = 120000)]
@@ -550,85 +540,6 @@ public class M05CadastroUsuarioTests
 
         await using var db = _fixture.CreateDbContext();
         Assert.Equal(2, await db.UserAccounts.CountAsync()); // nenhum cadastro inválido cria user_account
-        Assert.False(await db.OutboxMessages.AnyAsync());
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task CA_NEW08_13_Cadastro_GravaEv05ComContextJwsSemDadosPessoais()
-    {
-        var seed = await SeedAsync();
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var client = ClientWith(app, TenantAdminToken(seed));
-
-        const string email = "ev05.pessoa@example.test";
-        const string name = "Nome Sigiloso Silva";
-        var response = await client.PostAsync($"/api/v1/tenants/{seed.TenantId:D}/users", Body(email: email, name: name));
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        using var created = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var userId = created.RootElement.GetProperty("user_id").GetString()!;
-        var password = created.RootElement.GetProperty("temporary_password").GetString()!;
-
-        await using var db = _fixture.CreateDbContext();
-        var message = await db.OutboxMessages.AsNoTracking().SingleAsync(o => o.Topic == "usuario_cadastrado");
-        Assert.Equal(userId, message.PartitionKey);
-        Assert.Equal(OutboxStatus.PENDING, message.Status);
-
-        // Sem e-mail, nome, senha nem papéis em nenhum lugar da mensagem.
-        var everything = message.Payload + message.Headers;
-        Assert.DoesNotContain(email, everything);
-        Assert.DoesNotContain("Sigiloso", everything);
-        Assert.DoesNotContain(password, everything);
-        Assert.DoesNotContain("BUYER_OPERATOR", everything);
-        Assert.DoesNotContain("role", message.Payload, StringComparison.OrdinalIgnoreCase);
-
-        // Payload: seis chaves em snake_case e as mesmas em camelCase, tanto no envelope quanto na raiz.
-        using var payload = JsonDocument.Parse(message.Payload);
-        var inner = payload.RootElement.GetProperty("payload");
-        foreach (var obj in new[] { inner, payload.RootElement })
-        {
-            Assert.Equal(userId, obj.GetProperty("user_id").GetString());
-            Assert.Equal(userId, obj.GetProperty("userId").GetString());
-            Assert.Equal(seed.TenantId.ToString("D"), obj.GetProperty("tenant_id").GetString());
-            Assert.Equal(seed.TenantId.ToString("D"), obj.GetProperty("tenantId").GetString());
-            Assert.Equal(seed.GroupId.ToString("D"), obj.GetProperty("group_id").GetString());
-            Assert.Equal(seed.GroupId.ToString("D"), obj.GetProperty("groupId").GetString());
-            Assert.Equal(seed.AdminUserId.ToString("D"), obj.GetProperty("created_by_user_id").GetString());
-            Assert.Equal(seed.AdminUserId.ToString("D"), obj.GetProperty("createdByUserId").GetString());
-            Assert.Equal(message.Id.ToString("D"), obj.GetProperty("event_id").GetString());
-            var expectedAt = _timeProvider.GetUtcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            Assert.Equal(expectedAt, obj.GetProperty("created_at").GetString());
-            Assert.Equal(expectedAt, obj.GetProperty("createdAt").GetString());
-        }
-
-        Assert.Equal("usuario_cadastrado", payload.RootElement.GetProperty("eventType").GetString());
-        Assert.Equal(message.Id.ToString("D"), payload.RootElement.GetProperty("eventId").GetString());
-
-        // Headers comuns e context_jws válido (RS256) do chamador.
-        using var headers = JsonDocument.Parse(message.Headers);
-        var h = headers.RootElement;
-        Assert.Equal(message.Id.ToString("D"), h.GetProperty("event_id").GetString());
-        Assert.Equal(seed.TenantId.ToString("D"), h.GetProperty("tenant_id").GetString());
-        Assert.Equal(seed.GroupId.ToString("D"), h.GetProperty("group_id").GetString());
-        Assert.Equal(seed.AdminUserId.ToString("D"), h.GetProperty("initiator_user_id").GetString());
-        Assert.False(h.TryGetProperty("actor_user_id", out _));
-        Assert.Equal("TENANT_ADMIN", h.GetProperty("acting_scope").GetString());
-
-        var validation = await new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().ValidateTokenAsync(
-            h.GetProperty("context_jws").GetString()!, new Microsoft.IdentityModel.Tokens.TokenValidationParameters
-            {
-                ValidateIssuer = false,
-                ValidateAudience = false,
-                ValidateLifetime = false,
-                IssuerSigningKey = _signingKey.SigningKey
-            });
-        Assert.True(validation.IsValid);
-        var jws = (Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)validation.SecurityToken;
-        using var jwsPayload = JsonDocument.Parse(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(jws.EncodedPayload));
-        Assert.Equal(seed.TenantId.ToString("D"), jwsPayload.RootElement.GetProperty("tenant_id").GetString());
-        Assert.Equal(seed.AdminUserId.ToString("D"), jwsPayload.RootElement.GetProperty("initiator_user_id").GetString());
-        Assert.Equal(long.Parse(jws.GetClaim("iat").Value) + 300, long.Parse(jws.GetClaim("exp").Value));
-        Assert.DoesNotContain(email, jwsPayload.RootElement.GetRawText());
     }
 
     [Fact(Timeout = 120000)]
@@ -1001,8 +912,6 @@ public class M05CadastroUsuarioTests
         var all = log.Metadata + log.TicketId;
         Assert.DoesNotContain(password, all);
         Assert.DoesNotContain(email, all);
-        // Sem evento Kafka nesta operação: só o do cadastro está na outbox.
-        Assert.Equal(1, await db.OutboxMessages.CountAsync());
     }
 
     [Fact(Timeout = 120000)]
@@ -1272,7 +1181,6 @@ public class M05CadastroUsuarioTests
         Assert.Equal(0, await CountUsersAsync());
         await using var db = _fixture.CreateDbContext();
         Assert.False(await db.AuthAuditLogs.AnyAsync());
-        Assert.False(await db.OutboxMessages.AnyAsync());
         Assert.Empty(mailer.Messages);
 
         // A senha temporária segue funcionando com o envio desligado.

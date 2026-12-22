@@ -9,7 +9,6 @@ using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -39,19 +38,12 @@ public class M01ExcluirUsuarioTests
         _fixture = fixture;
     }
 
-    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null,
-        bool eventoLigado = false) =>
+    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
-            if (eventoLigado)
-            {
-                builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
-            }
-
             builder.UseSetting("DB_CONNECTION_STRING", connectionString ?? _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<ISigningKey>(_signingKey);
@@ -151,9 +143,6 @@ public class M01ExcluirUsuarioTests
 
     private Task<long> CountAuditAsync(Guid userId, string eventType) =>
         ScalarAsync($"SELECT count(*) FROM auth_audit_log WHERE user_id = @id AND event_type::text = '{eventType}'", userId);
-
-    private Task<long> CountOutboxAsync(Guid userId) =>
-        ScalarAsync("SELECT count(*) FROM outbox_message WHERE partition_key = @id::text OR payload::text LIKE '%' || @id::text || '%'", userId);
 
     private Task<long> CountActiveRefreshAsync(Guid userId) =>
         ScalarAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'ACTIVE'", userId);
@@ -401,23 +390,6 @@ public class M01ExcluirUsuarioTests
         return (Guid)(await cmd.ExecuteScalarAsync())!;
     }
 
-    // ---- AC-005.8: evento ----
-
-    /// <summary>
-    /// O evento EV-07 (<c>usuario_atualizado</c>) é da T-019, atrás de <c>USUARIO_EVENT_ENABLED</c>, desligado por padrão.
-    /// Aqui só se garante que, desligado, a exclusão não grava nada no outbox; o caso ligado entra com a T-019.
-    /// </summary>
-    [Fact(Timeout = 120000)]
-    public async Task AC_005_8_ComOEventoDesligado_ExclusaoNaoGravaNoOutbox()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync();
-        await using var factory = Criar();
-
-        await Is(await Delete(factory.CreateClient(), Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
-        Assert.Equal(0, await CountOutboxAsync(alvo.Id));
-    }
-
     // ---- AC-005.9: auditoria com o ator ----
 
     [Theory(Timeout = 120000)]
@@ -625,7 +597,7 @@ public class M01ExcluirUsuarioTests
     // ---- AC-005.18: repetição idempotente ----
 
     [Fact(Timeout = 120000)]
-    public async Task AC_005_18_DeleteRepetido_Responde204SemNovaAuditoriaNemOutbox()
+    public async Task AC_005_18_DeleteRepetido_Responde204SemNovaAuditoria()
     {
         var admin = await SeedAdminAsync();
         var alvo = await SeedAsync("SUSPENDED");
@@ -634,14 +606,12 @@ public class M01ExcluirUsuarioTests
 
         await Is(await Delete(client, Token(admin.Id), alvo.Id, new { reason = "primeira" }), HttpStatusCode.NoContent);
         var primeira = await EstadoAsync(alvo.Id);
-        var outbox = await CountOutboxAsync(alvo.Id);
 
         var outroAdmin = await SeedAdminAsync();
         await Is(await Delete(client, Token(outroAdmin.Id), alvo.Id, new { reason = "segunda" }), HttpStatusCode.NoContent);
 
         Assert.Equal(primeira, await EstadoAsync(alvo.Id)); // deleted_at, deleted_by e status_before_delete intactos
         Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_DELETED"));
-        Assert.Equal(outbox, await CountOutboxAsync(alvo.Id));
     }
 
     // ---- AC-005.19: histórico de auditoria preservado ----
@@ -741,7 +711,6 @@ public class M01ExcluirUsuarioTests
         Assert.Null(estado.DeletedBy);
         Assert.Equal(1, await ScalarAsync("SELECT count(*) FROM tenant_member WHERE user_id = @id", alvo.Id));
         Assert.Equal(esperado, await RestoredStatusAuditAsync(alvo.Id));
-        Assert.Equal(0, await CountOutboxAsync(alvo.Id));
 
         var login = await client.PostAsync("/api/v1/auth/login", Json(new { email = alvo.Email, password = alvo.Password }));
         if (esperado == "ACTIVE")
@@ -801,42 +770,5 @@ public class M01ExcluirUsuarioTests
         Assert.Equal("DELETED", estado.Status);
         Assert.Equal("ACTIVE", estado.StatusBeforeDelete);
         Assert.Equal(0, await CountAuditAsync(anonimizada.Id, "USER_RESTORED"));
-    }
-
-    /// <summary>Com o interruptor ligado, o EV-07 leva change RESTORED e o status restaurado (não DELETED).</summary>
-    [Fact(Timeout = 120000)]
-    public async Task AC_005_14_ComEventoLigado_RestauracaoGravaRestoredComOStatusRestaurado()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync("SUSPENDED");
-        await using var factory = Criar(eventoLigado: true);
-        var client = factory.CreateClient();
-        await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
-
-        await Is(await Restore(client, Token(admin.Id), alvo.Id), HttpStatusCode.OK);
-
-        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
-        await c.OpenAsync();
-        await using var cmd = new NpgsqlCommand(
-            "SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @k", c);
-        cmd.Parameters.AddWithValue("k", alvo.Id.ToString("D"));
-        var payloads = new List<string>();
-        await using (var reader = await cmd.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync())
-            {
-                payloads.Add(reader.GetString(0));
-            }
-        }
-
-        Assert.Equal(2, payloads.Count);
-        var mudancas = payloads.Select(p =>
-        {
-            using var doc = JsonDocument.Parse(p);
-            var payload = doc.RootElement.GetProperty("payload");
-            return (Change: payload.GetProperty("change").GetString(), Status: payload.GetProperty("status").GetString());
-        }).ToList();
-        Assert.Contains(("DELETED", "DELETED"), mudancas);
-        Assert.Contains(("RESTORED", "SUSPENDED"), mudancas);
     }
 }

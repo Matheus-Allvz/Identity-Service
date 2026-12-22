@@ -19,7 +19,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -61,7 +60,6 @@ public class M01ContasPlataformaTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -88,7 +86,6 @@ public class M01ContasPlataformaTests
             }
         });
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         var app = builder.Build();
         app.UseM00Transversal();
@@ -319,7 +316,7 @@ public class M01ContasPlataformaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_012_6_Criacao_AuditoriaSemDadosPessoaisESemEvento()
+    public async Task AC_012_6_Criacao_AuditoriaSemDadosPessoais()
     {
         var seed = await SeedAsync();
         await using var app = CreateTestApp();
@@ -347,9 +344,6 @@ public class M01ContasPlataformaTests
         Assert.DoesNotContain(email, everything);
         Assert.DoesNotContain("Sigiloso", everything);
         Assert.DoesNotContain(password, everything);
-
-        // Nenhum evento (o EV-05 é de cadastro em tenant).
-        Assert.False(await db.OutboxMessages.AnyAsync());
     }
 
     // ---- T-008: EP-21 reemissão da senha temporária de conta da plataforma ----
@@ -416,10 +410,6 @@ public class M01ContasPlataformaTests
             Assert.DoesNotContain(newPassword, audit.Metadata);
             Assert.DoesNotContain(email, audit.Metadata);
         }
-
-        // Nenhum evento.
-        await using var check = _fixture.CreateDbContext();
-        Assert.False(await check.OutboxMessages.AnyAsync());
     }
 
     [Fact(Timeout = 120000)]

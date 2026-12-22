@@ -8,7 +8,6 @@ using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -17,7 +16,7 @@ namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// EP-35 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change/confirm</c>. Só o titular; <c>act</c> → 403.
-/// Com o código certo troca o e-mail, revoga todas as sessões (C4), audita, publica EV-07 e avisa o endereço antigo.
+/// Com o código certo troca o e-mail, revoga todas as sessões (C4), audita e avisa o endereço antigo.
 /// </summary>
 public static class ConfirmEmailChangeEndpoint
 {
@@ -34,7 +33,6 @@ public static class ConfirmEmailChangeEndpoint
         IUserCodeStore codeStore,
         UserCodes.UserCodes userCodes,
         IAccessRevoker accessRevoker,
-        IEventOutbox eventOutbox,
         ITransactionalMail mail,
         IAuditLog auditLog,
         TimeProvider timeProvider,
@@ -125,9 +123,6 @@ public static class ConfirmEmailChangeEndpoint
             groupId: null,
             ticketId: null,
             metadata: new { field = "email", old_email = oldEmail, new_email = newEmail });
-
-        // C12 (EV-07): sem dado pessoal (ADR-24).
-        eventOutbox.EnqueueUserUpdated(targetUserId, user.Status.ToString(), "PROFILE_UPDATED");
 
         try
         {

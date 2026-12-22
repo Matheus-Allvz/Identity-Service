@@ -25,7 +25,6 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -59,7 +58,6 @@ public class M10EstadoUsuarioTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -92,7 +90,6 @@ public class M10EstadoUsuarioTests
         builder.Services.AddM11Esquema(builder.Configuration);
         builder.Services.AddM12EstadoTenant();
         builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -202,7 +199,7 @@ public class M10EstadoUsuarioTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("group_id").ValueKind);
         Assert.Equal("2026-04-19T12:00:00Z", root.GetProperty("updated_at").GetString());
 
-        // Assert DB state: target user SUSPENDED, family REVOKED, EV-03 outbox, audit log
+        // Assert DB state: target user SUSPENDED, family REVOKED, audit log
         await using (var db = _fixture.CreateDbContext())
         {
             var userInDb = await db.UserAccounts.FirstOrDefaultAsync(u => u.Id == targetUserId);
@@ -212,15 +209,6 @@ public class M10EstadoUsuarioTests
             var rtInDb = await db.RefreshTokens.FirstOrDefaultAsync(r => r.FamilyId == familyId);
             Assert.NotNull(rtInDb);
             Assert.Equal(RefreshTokenStatus.REVOKED, rtInDb.Status);
-
-            var outboxMsg = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Topic == "usuario_bloqueado" && o.PartitionKey == targetUserId.ToString("D"));
-            Assert.NotNull(outboxMsg);
-            Assert.Equal(OutboxStatus.PENDING, outboxMsg.Status);
-
-            using var payloadDoc = JsonDocument.Parse(outboxMsg.Payload);
-            Assert.Equal("SUSPENDED", payloadDoc.RootElement.GetProperty("status").GetString());
-            Assert.Equal("12345", payloadDoc.RootElement.GetProperty("reason").GetString());
-            Assert.Equal(JsonValueKind.Null, payloadDoc.RootElement.GetProperty("locked_until").ValueKind);
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetUserId);
             Assert.NotNull(audit);
@@ -315,7 +303,7 @@ public class M10EstadoUsuarioTests
         Assert.Equal("GROUP", root.GetProperty("scope").GetString());
         Assert.Equal(groupId.ToString("D"), root.GetProperty("group_id").GetString());
 
-        // Assert DB state: target membership SUSPENDED, user_account remains ACTIVE, family revoked, no EV-03
+        // Assert DB state: target membership SUSPENDED, user_account remains ACTIVE, family revoked
         await using (var db = _fixture.CreateDbContext())
         {
             var memberInDb = await db.TenantMembers.FirstOrDefaultAsync(m => m.TenantId == tenantId && m.UserId == targetUserId);
@@ -329,9 +317,6 @@ public class M10EstadoUsuarioTests
             var rtInDb = await db.RefreshTokens.FirstOrDefaultAsync(r => r.FamilyId == familyId);
             Assert.NotNull(rtInDb);
             Assert.Equal(RefreshTokenStatus.REVOKED, rtInDb.Status);
-
-            var outbox = await db.OutboxMessages.Where(o => o.Topic == "usuario_bloqueado" && o.PartitionKey == targetUserId.ToString("D")).ToListAsync();
-            Assert.Empty(outbox);
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetUserId);
             Assert.NotNull(audit);
@@ -708,9 +693,6 @@ public class M10EstadoUsuarioTests
 
         await using (var db = _fixture.CreateDbContext())
         {
-            var outboxMsgs = await db.OutboxMessages.Where(o => o.Topic == "usuario_bloqueado" && o.PartitionKey == targetUserId.ToString("D")).ToListAsync();
-            Assert.Single(outboxMsgs);
-
             var audits = await db.AuthAuditLogs.Where(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetUserId).ToListAsync();
             Assert.Single(audits);
         }
@@ -773,7 +755,7 @@ public class M10EstadoUsuarioTests
         Assert.Equal("GLOBAL", root.GetProperty("scope").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("group_id").ValueKind);
 
-        // Assert DB state: status ACTIVE, failed_login_attempts 0, locked_until null, no EV-03
+        // Assert DB state: status ACTIVE, failed_login_attempts 0, locked_until null
         await using (var db = _fixture.CreateDbContext())
         {
             var userInDb = await db.UserAccounts.FirstOrDefaultAsync(u => u.Id == targetUserId);
@@ -781,9 +763,6 @@ public class M10EstadoUsuarioTests
             Assert.Equal(UserStatus.ACTIVE, userInDb.Status);
             Assert.Equal(0, userInDb.FailedLoginAttempts);
             Assert.Null(userInDb.LockedUntil);
-
-            var outbox = await db.OutboxMessages.Where(o => o.Topic == "usuario_bloqueado" && o.PartitionKey == targetUserId.ToString("D")).ToListAsync();
-            Assert.Empty(outbox);
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetUserId);
             Assert.NotNull(audit);

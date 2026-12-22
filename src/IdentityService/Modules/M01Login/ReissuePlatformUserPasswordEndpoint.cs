@@ -14,7 +14,7 @@ namespace IdentityService.Modules.M01Login;
 /// <summary>
 /// EP-21 (NEW-10): POST /api/v1/platform/users/{user_id}/temporary-password. Reemite a senha temporária de uma conta da
 /// equipe da plataforma (sem tenant e com platform_role diferente de NONE), só para PLATFORM_ADMIN sem impersonation.
-/// Mesmo comportamento do EP-17 (compare-and-set da IF-02.3). Nenhum evento.
+/// Mesmo comportamento do EP-17 (compare-and-set da IF-02.3).
 /// </summary>
 public static class ReissuePlatformUserPasswordEndpoint
 {
