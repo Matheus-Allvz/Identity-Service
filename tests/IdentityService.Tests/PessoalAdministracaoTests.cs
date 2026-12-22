@@ -23,8 +23,10 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
 
     private static readonly string[] AdminRoutes =
     [
+        "DELETE /api/v1/projects/{id}/access/{user_id}",
         "DELETE /api/v1/users/{user_id}",
         "GET /api/v1/projects",
+        "GET /api/v1/projects/{id}/access",
         "GET /api/v1/users/{user_id}/audit-events",
         "PATCH /api/v1/projects/{id}",
         "PATCH /api/v1/users/{user_id}/status",
@@ -35,6 +37,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         "POST /api/v1/users/{user_id}/restore",
         "POST /api/v1/users/{user_id}/temporary-password",
         "POST /api/v1/users/{user_id}/unlock",
+        "PUT /api/v1/projects/{id}/access/{user_id}",
     ];
 
     private WebApplicationFactory<Program> CreateFactory() =>

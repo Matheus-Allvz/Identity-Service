@@ -10,6 +10,7 @@ public class IdentityDbContext : DbContext
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
     public DbSet<Project> Projects => Set<Project>();
+    public DbSet<ProjectAccess> ProjectAccesses => Set<ProjectAccess>();
 
     public IdentityDbContext(DbContextOptions<IdentityDbContext> options)
         : base(options)
@@ -141,6 +142,24 @@ public class IdentityDbContext : DbContext
             });
         });
 
+        // Quem entra em cada projeto (ADR-27 §2.3).
+        modelBuilder.Entity<ProjectAccess>(entity =>
+        {
+            entity.ToTable("project_access");
+            entity.HasKey(e => new { e.UserId, e.ProjectId }).HasName("pk_project_access");
+            entity.Property(e => e.Role).HasConversion<string>().HasMaxLength(16).IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
+
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_project_access_user_id").OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId)
+                .HasConstraintName("fk_project_access_project_id").OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(e => e.CreatedBy)
+                .HasConstraintName("fk_project_access_created_by").OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint("ck_project_access_role", "role IN ('USER','ADMIN')"));
+        });
+
         // ENT-09 auth_audit_log
         modelBuilder.Entity<AuthAuditLog>(entity =>
         {
@@ -174,7 +193,8 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED'," +
                     "'USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED'," +
                     "'SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED'," +
-                    "'PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED')");
+                    "'PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED'," +
+                    "'PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
             });

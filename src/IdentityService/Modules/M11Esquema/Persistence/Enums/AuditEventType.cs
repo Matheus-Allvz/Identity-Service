@@ -30,5 +30,10 @@ public enum AuditEventType
     // Projetos (feature 007, EP-52).
     PROJECT_CREATED,
     PROJECT_UPDATED,
-    PROJECT_STATUS_CHANGED
+    PROJECT_STATUS_CHANGED,
+
+    // Acessos (feature 007, EP-53).
+    PROJECT_ACCESS_GRANTED,
+    PROJECT_ACCESS_ROLE_CHANGED,
+    PROJECT_ACCESS_REMOVED
 }

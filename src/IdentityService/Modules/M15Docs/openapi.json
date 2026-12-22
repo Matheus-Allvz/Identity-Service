@@ -12,7 +12,7 @@
   "tags": [
     { "name": "Autenticação", "description": "Login e sessão" },
     { "name": "Governança", "description": "Contas, estado, sessões e auditoria" },
-    { "name": "Projetos", "description": "Cadastro dos projetos, só para PLATFORM_ADMIN" },
+    { "name": "Projetos", "description": "Cadastro dos projetos e quem entra em cada um, só para PLATFORM_ADMIN" },
     { "name": "Infraestrutura", "description": "Chaves públicas e probes de saúde" }
   ],
   "paths": {
@@ -52,6 +52,26 @@
           "200": { "description": "Claims do token", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MeResponse" } } } },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002` token ausente, inválido, expirado ou revogado" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso" }
+        }
+      }
+    },
+    "/api/v1/auth/me/projects": {
+      "get": {
+        "tags": ["Autenticação"],
+        "operationId": "getMyProjects",
+        "summary": "Projetos que a pessoa pode abrir",
+        "description": "Conta do token e projetos `ACTIVE`, por `sort_order` e nome. Conta comum: só os liberados, com o papel dela. `PLATFORM_ADMIN`: todos, com papel `ADMIN`. Lê o banco a cada chamada, inclusive o papel na plataforma, e confere se a sessão e a conta (`ACTIVE` ou `LOCKED`) seguem valendo: um corte aparece na resposta seguinte, com o mesmo token.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Conta e projetos",
+            "headers": {
+              "Cache-Control": { "schema": { "type": "string", "const": "no-store" } }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MyProjectsResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002` token ausente, inválido ou expirado, sessão revogada ou vencida, ou conta que não vale mais" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` todas as sessões da conta foram revogadas (suspensão, exclusão, troca de senha)" }
         }
       }
     },
@@ -387,6 +407,75 @@
         }
       }
     },
+    "/api/v1/projects/{id}/access": {
+      "get": {
+        "tags": ["Projetos"],
+        "operationId": "listProjectAccess",
+        "summary": "Listar quem entra no projeto",
+        "description": "Exige `PLATFORM_ADMIN`. A lista inteira, sem paginação, por nome e e-mail da conta.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "200": { "description": "Acessos", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectAccess" } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id` inválido" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente" }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/access/{user_id}": {
+      "put": {
+        "tags": ["Projetos"],
+        "operationId": "putProjectAccess",
+        "summary": "Liberar acesso ou mudar o papel",
+        "description": "Exige `PLATFORM_ADMIN`. Idempotente: 200 ao liberar, mudar o papel ou repetir. Vale também para projeto suspenso, que só aparece para a pessoa quando for reativado. Auditoria `PROJECT_ACCESS_GRANTED` ou `PROJECT_ACCESS_ROLE_CHANGED`, com `{role}`; repetir não audita.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } },
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role"],
+                "properties": { "role": { "$ref": "#/components/schemas/ProjectRole" } }
+              },
+              "example": { "role": "USER" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Acesso como ficou", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectAccess" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, `user_id` ou corpo inválido" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente, ou conta inexistente ou excluída" }
+        }
+      },
+      "delete": {
+        "tags": ["Projetos"],
+        "operationId": "deleteProjectAccess",
+        "summary": "Remover acesso",
+        "description": "Exige `PLATFORM_ADMIN`. Idempotente. Nenhuma sessão cai: o projeto some da resposta seguinte de `GET /api/v1/auth/me/projects`. Auditoria `PROJECT_ACCESS_REMOVED`, com `{role}`, só se havia acesso.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } },
+          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
+        ],
+        "responses": {
+          "204": { "description": "Sem acesso" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id` ou `user_id` inválido" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente, ou conta inexistente ou excluída" }
+        }
+      }
+    },
     "/api/v1/users": {
       "post": {
         "tags": ["Governança"],
@@ -503,7 +592,7 @@
         "tags": ["Governança"],
         "operationId": "deleteUser",
         "summary": "Excluir usuário (exclusão lógica global)",
-        "description": "Só `PLATFORM_ADMIN`. A conta fica `DELETED` (a linha não é apagada; o e-mail continua reservado), todas as sessões são revogadas e os códigos pendentes são apagados. Conta já excluída: 204 sem efeito.",
+        "description": "Só `PLATFORM_ADMIN`. A conta fica `DELETED` (a linha não é apagada; o e-mail continua reservado), todas as sessões são revogadas, os acessos a projetos são removidos (`PROJECT_ACCESS_REMOVED` por projeto) e os códigos pendentes são apagados. Conta já excluída: 204 sem efeito.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } } } } } },
@@ -690,7 +779,7 @@
         "tags": ["Governança"],
         "operationId": "anonymizeUser",
         "summary": "Executar anonimização",
-        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`.",
+        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, remove os acessos a projetos, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" } }, "additionalProperties": false } } } },
@@ -727,7 +816,7 @@
         "tags": ["Governança"],
         "operationId": "restoreUser",
         "summary": "Restaurar usuário excluído",
-        "description": "Só `PLATFORM_ADMIN`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id e e-mail; não cria nem restaura sessões. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
+        "description": "Só `PLATFORM_ADMIN`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id e e-mail; não cria nem restaura sessões nem acessos a projetos. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -823,6 +912,55 @@
           "status": { "enum": ["ACTIVE", "SUSPENDED"] },
           "created_at": { "type": "string", "format": "date-time" },
           "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ProjectRole": { "enum": ["USER", "ADMIN"] },
+      "ProjectAccess": {
+        "type": "object",
+        "required": ["user", "role", "created_at"],
+        "properties": {
+          "user": {
+            "type": "object",
+            "required": ["id", "email", "name", "status"],
+            "properties": {
+              "id": { "$ref": "#/components/schemas/Uuid" },
+              "email": { "type": "string" },
+              "name": { "type": "string" },
+              "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }
+            }
+          },
+          "role": { "$ref": "#/components/schemas/ProjectRole" },
+          "created_at": { "type": "string", "format": "date-time", "description": "Quando o acesso foi liberado; mudar o papel não altera" }
+        }
+      },
+      "MyProjectsResponse": {
+        "type": "object",
+        "required": ["user", "projects"],
+        "properties": {
+          "user": {
+            "type": "object",
+            "required": ["id", "email", "name", "platform_role"],
+            "properties": {
+              "id": { "$ref": "#/components/schemas/Uuid" },
+              "email": { "type": "string" },
+              "name": { "type": "string" },
+              "platform_role": { "$ref": "#/components/schemas/PlatformRole" }
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["slug", "name", "url", "icon", "role"],
+              "properties": {
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "url": { "type": "string", "format": "uri" },
+                "icon": { "type": "string" },
+                "role": { "$ref": "#/components/schemas/ProjectRole" }
+              }
+            }
+          }
         }
       },
       "UserStatus": { "enum": ["ACTIVE", "SUSPENDED"] },

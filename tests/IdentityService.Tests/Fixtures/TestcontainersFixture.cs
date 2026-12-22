@@ -46,7 +46,7 @@ public class TestcontainersFixture : IAsyncLifetime
         await using var conn = new NpgsqlConnection(GetConnectionString());
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "TRUNCATE user_account, refresh_token, auth_audit_log, project;";
+        cmd.CommandText = "TRUNCATE user_account, refresh_token, auth_audit_log, project, project_access;";
         await cmd.ExecuteNonQueryAsync();
     }
 

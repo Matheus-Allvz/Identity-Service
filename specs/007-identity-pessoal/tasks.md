@@ -158,7 +158,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: remover acesso, suspender projeto, suspender conta ou revogar a sessão muda a resposta seguinte do EP-51, com o mesmo access token ainda válido.
 - Tests: `M05AcessosTests.cs` — `AC_003_1_...`, `AC_005_3_...`, `[Theory] AC_004_1_ep51_reflete_corte` com os quatro casos.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-009 — Lista de contas (EP-54, parte 2) e último administrador
 - What: `GET /api/v1/users` paginada e com busca. Suspender passa a usar `PlatformAdminProtection`.
@@ -418,3 +418,4 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | Revisão da F1 | `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` não concede mais o `USAGE`; `CA_01_4_Borda_...` virou `[Theory]` com 4 e 5 falhas anteriores; `AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_...` espera `503 ERR-SYS-002` exatos | Acréscimo ou aperto, nada saiu |
 | Revisão da F1 | `M09LogoutTests.cs`, `PessoalRotasRemovidasTests.cs`, `F03AceitacaoTests.cs` e `TokenHelper.cs`: `aud` passa de `b2b-platform` a `identity` | Público padrão novo |
 | T-007 | Nenhum removido. `PessoalAdministracaoTests.cs`: a lista fechada ganha as 3 rotas de projeto, `{id}` é preenchido como `{user_id}` e `GET /api/v1/projects` espera `200` do administrador. `M11EsquemaTests.cs`, `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs` passam a listar a tabela `project`, as permissões dela e os 3 tipos `PROJECT_*` | Acréscimo, nada saiu |
+| T-008 | Nenhum removido. `PessoalAdministracaoTests.cs` e `ArquiteturaEscritaTests.cs`: as listas fechadas ganham as 3 rotas do EP-53 e o EP-51. `M11EsquemaTests.cs`: a tabela `project_access` e as permissões dela; `identity_app` passa a ter `DELETE` só nessa tabela e `UPDATE` só na coluna `role`. `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`: os 3 tipos `PROJECT_ACCESS_*`. `TestcontainersFixture.cs` limpa também `project_access` | Acréscimo, nada saiu |

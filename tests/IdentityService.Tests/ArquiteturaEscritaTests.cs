@@ -36,7 +36,7 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
     ];
 
     // Exigem token e agem só sobre ele ou sobre a sessão dele: não há alvo a autorizar.
-    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "POST /api/v1/auth/logout"];
+    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "GET /api/v1/auth/me/projects", "POST /api/v1/auth/logout"];
 
     private static readonly string[] OwnerRoutes =
     [
