@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
@@ -8,8 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M05Membros;
 
 /// <summary>
-/// Leitura estrita do JSON de vínculo (EP-07) e checagens de papéis (RN-72 a RN-74),
-/// compartilhadas com o cadastro de usuário (EP-15). Código movido do AddMemberEndpoint, sem mudar comportamento.
+/// Campos do JSON de vínculo (EP-07) e checagens de papéis (RN-72 a RN-74).
 /// </summary>
 public static class MemberLinkValidation
 {
@@ -24,7 +24,7 @@ public static class MemberLinkValidation
     public static async Task<(Guid UserId, bool IsOwner, bool CanViewGroup, List<Guid> RoleIds)>
         ReadAndValidateRequestAsync(HttpRequest request)
     {
-        var root = await ReadStrictObjectAsync(request, AllowedKeys);
+        var root = await StrictJson.ReadObjectAsync(request, AllowedKeys);
 
         // Layer 3 (b): Structural format checks
         var userIdProp = root.GetProperty("user_id");
@@ -38,71 +38,6 @@ public static class MemberLinkValidation
         var roleIds = ReadRoleIds(root);
 
         return (userId, isOwner, canViewGroup, roleIds);
-    }
-
-    /// <summary>
-    /// Lê o corpo como objeto JSON estrito: não vazio, objeto, sem chave duplicada, desconhecida ou nula,
-    /// sem NUL em textos, e com exatamente todas as chaves permitidas (todas obrigatórias).
-    /// </summary>
-    public static async Task<JsonElement> ReadStrictObjectAsync(HttpRequest request, HashSet<string> allowedKeys, bool requireAll = true)
-    {
-        request.EnableBuffering();
-        using var reader = new StreamReader(request.Body, leaveOpen: true);
-        var jsonText = await reader.ReadToEndAsync();
-        request.Body.Position = 0;
-
-        if (string.IsNullOrWhiteSpace(jsonText))
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(jsonText);
-        }
-        catch (JsonException)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var prop in root.EnumerateObject())
-        {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (!allowedKeys.Contains(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.Null)
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString()!.Contains('\0'))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-        }
-
-        // requireAll falso (PATCH): qualquer subconjunto das chaves permitidas, mas ao menos uma.
-        if (requireAll ? seenKeys.Count != allowedKeys.Count : seenKeys.Count == 0)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        return root;
     }
 
     public static bool ReadBoolean(JsonElement root, string name)

@@ -108,7 +108,7 @@ public sealed record PlatformAdminBootstrapSettings(
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
     }
 
-    // Mesma regra do EP-15 (trim, 5 a 320, endereço válido e igual ao interpretado) e minúsculas.
+    // Mesma regra do login (trim, 5 a 320, endereço válido e igual ao interpretado) e minúsculas.
     private static bool TryNormalizeEmail(string rawEmail, out string? email)
     {
         try

@@ -137,7 +137,7 @@ Identity-Service/
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `TEMP_PASSWORD_TTL_HOURS` | `72` | Validade, em horas, da senha temporária gerada no cadastro de usuário (`POST /api/v1/tenants/{tenant_id}/users`) e na reemissão. Inteiro de **1 a 168**. Valor presente e inválido (`0`, `169`, texto, vazio) **impede a aplicação de subir**. Já vem no `docker-compose.yml` com o padrão de 72 h. |
+| `TEMP_PASSWORD_TTL_HOURS` | `72` | Validade, em horas, da senha temporária gerada na senha temporária (`POST /api/v1/users/{user_id}/temporary-password`). Inteiro de **1 a 168**. Valor presente e inválido (`0`, `169`, texto, vazio) **impede a aplicação de subir**. Já vem no `docker-compose.yml` com o padrão de 72 h. |
 | `AUTO_MIGRATE` | `true` | Se o serviço aplica migrações do banco ao subir. `true` mantém o comportamento de dev, testes, `docker-compose` e VPS. `false` (ambiente AWS, onde os DBAs aplicam o DDL e o usuário da aplicação só tem DML): o serviço **nunca** aplica migração; sem migração pendente sobe normalmente, e com pendente (ou sem histórico) falha na subida listando as pendentes, sem tentar DDL. Em qualquer modo, se o histórico já cobre todas as migrações, nenhum DDL é executado na subida. Valores aceitos: `true`, `false`, `1`, `0`; outro valor impede a subida. |
 | `EMPRESA_EVENT_ENABLED` | _(ausente = `false`)_ | Liga a publicação do evento de estado completo da empresa, EV-06 `empresa_atualizada` (NEW-12), na criação, suspensão e reativação do tenant. Desligado, nenhum EV-06 é gravado e tudo funciona como antes. Aceita `true`, `false`, `1`, `0`; outro valor impede a subida (a mensagem cita só o nome). Ligar só depois de os DBAs aplicarem o `Docs/DDL-AWS-AddEmpresaAtualizadaTopic.sql` e de a infraestrutura criar o tópico compactado (ordem em `Docs/Alinhamento-Ecossistema-B2B.md` §3.17). |
 | `EMPRESA_EVENT_INITIAL_LOAD` | _(ausente = `false`)_ | `true` dispara, uma vez, a carga inicial: um EV-06 por tenant existente, em segundo plano, cerca de 5 s depois da subida, sem atrasar a prontidão; idempotente e segura com duas instâncias. Só roda com `EMPRESA_EVENT_ENABLED=true` (sem ele, só um aviso). Mesma validação de valores. Remova a variável depois de usar; rodar de novo é inofensivo. |
@@ -165,7 +165,7 @@ O script de banco da migração `AddUserProvisioning` para ambientes onde os DBA
 
 ## 🔑 Primeiro admin da plataforma e carga das contas de teste (NEW-10)
 
-Sem nenhuma conta `PLATFORM_ADMIN` não há quem chame `POST /api/v1/economic-groups` (EP-19), `POST /api/v1/platform/users` (EP-20) e as demais rotas administrativas. Por isso, **na subida**, se não existir nenhuma conta `PLATFORM_ADMIN` e as variáveis abaixo estiverem definidas, o serviço cria **uma** conta `PLATFORM_ADMIN`, ativa, sem tenant e sem troca obrigatória de senha. O resto da carga usa só a API (EP-19, EP-06, EP-15, EP-07 e EP-16), de modo que o evento `empresa_cadastrada` sai com `context_jws` válido.
+Sem nenhuma conta `PLATFORM_ADMIN` não há quem chame `POST /api/v1/economic-groups` (EP-19), `POST /api/v1/users` (EP-54) e as demais rotas administrativas. Por isso, **na subida**, se não existir nenhuma conta `PLATFORM_ADMIN` e as variáveis abaixo estiverem definidas, o serviço cria **uma** conta `PLATFORM_ADMIN`, ativa, sem tenant e sem troca obrigatória de senha. O resto da carga usa só a API (EP-19, EP-06, EP-54, EP-07 e EP-16), de modo que o evento `empresa_cadastrada` sai com `context_jws` válido.
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|

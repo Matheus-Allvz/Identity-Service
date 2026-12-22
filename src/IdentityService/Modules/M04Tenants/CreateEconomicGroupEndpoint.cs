@@ -1,8 +1,8 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M05Membros;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -32,7 +32,7 @@ public static class CreateEconomicGroupEndpoint
         CancellationToken cancellationToken)
     {
         // JSON estrito: objeto, só "name", texto de 2 a 160 caracteres depois do trim().
-        var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys);
+        var root = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys);
         var nameProp = root.GetProperty("name");
         if (nameProp.ValueKind != JsonValueKind.String)
         {

@@ -86,7 +86,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: `" Ana@X.com "` e `ana@x.com` são a mesma conta (`409 ERR-CTX-005` na segunda); convite de ponta a ponta termina em login; conta comum recebe `403 ERR-CTX-007` nas três rotas; auditoria com ator e alvo, sem e-mail, nome, senha nem código.
 - Tests: `M01ContasPessoalTests.cs` — `AC_005_2_convite_...`, `AC_005_2_reenvio_...`, `AC_005_2_senha_temporaria_...`; os testes das rotas antigas são adaptados, não descartados.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-004 — Tirar contexto, tenant, grupo, papéis e isolamento
 - What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto.
@@ -343,3 +343,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-003 | `M04GrupoEconomicoTests.cs`: chamadores `SUPPORT_AGENT` e `act` de `AC_011_3` | Papel `SUPPORT_AGENT` e claim `act` |
 | T-003 | `M12EstadoTenantTests.cs` e `F03AceitacaoTests.cs`: linha `SUPPORT_AGENT` de `CA_09_3` trocada por conta sem papel | Papel `SUPPORT_AGENT` |
 | T-003 | `M07ChavesTests.cs`: asserção de `FamilyId` nulo em `CA_11_5` (o tipo não permite mais) | M16ContasServico |
+| T-022 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_2_UsuarioCriado_EhMembroComPapeisPedidos`, `CA_NEW08_3b_EscopoInativo_422ENenhumUsuarioCriado`, `CA_NEW08_4_PlatformAdmin_CadastraEmQualquerTenant_E404TenantInexistente`; o caso `CA_NEW08_3` de papel inexistente e, nos demais, as asserções de `member_id`, vínculo, papéis, `is_owner`, `can_view_group`, `MEMBER_ADDED` e `tenant_id`/`group_id` na auditoria. A atomicidade de `CA_NEW08_3` passou para `AC_005_2_convite_FalhaNaGravacao_500ENadaFica` | Vínculo, papel e tenant na criação (EP-15) |
+| T-022 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_20_Reemissao_PessoaComVinculoEmOutroGrupo_403ParaAdmins_200PlatformAdmin`, `CA_NEW08_21_Reemissao_ContaLockedComVinculoEmOutroGrupo_403ContinuaLocked`; os 404 de tenant inexistente e de alvo sem vínculo em `CA_NEW08_16`, o 403 de `TENANT_ADMIN` sem vínculo do alvo, e os 200 de `TENANT_ADMIN` (agora 403) | Escopo de tenant e grupo na senha temporária (EP-17, C17) |
+| T-022 | `M01ContasPlataformaTests.cs`: em `AC_013_2`, o 404 para conta com vínculo a tenant e para conta `NONE`; em `AC_012_4`, o 400 para `platform_role = NONE`; a senha temporária na resposta da criação (`AC_012_1`), provada agora na rota de senha temporária | Rotas de conta da plataforma (EP-20, EP-21): a rota nova vale para qualquer conta e a criação não devolve senha |
+| T-022 | `M05CadastroUsuarioTests.cs`: em `AC_014_6`, o `503` na criação com o envio desligado e o `credential_mode`; em `CA_NEW08_9`, os casos de `credential_mode`, `role_ids`, `is_owner` e `can_view_group` | Modo de credencial e vínculo no corpo (EP-15). O envio desligado agora cria com `invite_sent: false` (`AC_005_2_convite_EnvioDesligado_...`) |

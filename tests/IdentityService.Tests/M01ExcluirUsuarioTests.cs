@@ -457,7 +457,7 @@ public class M01ExcluirUsuarioTests
 
         await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
 
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/users")
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/users")
         {
             Content = Json(new { email = alvo.Email.ToUpperInvariant(), name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" })
         };

@@ -6,8 +6,8 @@ namespace IdentityService.Tests;
 /// <summary>
 /// Gestão de usuários, T-021: teste de arquitetura (b) do TDD §7 (RT-3, RT-8). Toda rota de escrita (POST, PUT, PATCH,
 /// DELETE) registrada num <c>ModuleRegistration</c> tem de estar na lista das rotas novas da gestão de usuários, e então
-/// o handler precisa passar pelo C14 (<c>WriteGuard.Require*</c>, a autorização comum de EP-41/42 ou de EP-43, ou a do
-/// próprio EP-17), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
+/// o handler precisa passar pelo C14 (<c>WriteGuard.Require*</c>, a autorização comum de EP-41/42, ou a do próprio
+/// EP-37), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
 /// nova que não esteja em nenhuma das duas listas, ou que esteja na lista nova sem o guarda, quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
@@ -30,7 +30,9 @@ public class ArquiteturaEscritaTests
         "SetMemberStatusEndpoint",  // EP-38
         "AnonymizationRequestEndpoint", // EP-46
         "AnonymizeUserEndpoint",    // EP-47
-        "ResendInviteEndpoint",     // EP-43
+        "CreateUserEndpoint",       // EP-54
+        "ResendInviteEndpoint",     // EP-54
+        "ReissueTemporaryPasswordEndpoint", // EP-54
     };
 
     // Rotas de escrita que já existiam antes da gestão de usuários (fora do escopo do C14 desta fase) ou que são
@@ -39,19 +41,18 @@ public class ArquiteturaEscritaTests
     {
         "LoginEndpoint", "ChangePasswordEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
         "LogoutEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
-        "CreatePlatformUserEndpoint", "ReissuePlatformUserPasswordEndpoint",
         "CreateTenantEndpoint", "CreateEconomicGroupEndpoint", "TenantStatusEndpoint", "UserStatusEndpoint",
-        "AddMemberEndpoint", "CreateUserEndpoint", "ReissueTemporaryPasswordEndpoint",
+        "AddMemberEndpoint",
     };
 
     private static readonly Regex WriteRoute = new(
         @"\.Map(?:Post|Put|Patch|Delete)\(\s*[^,]+,\s*(\w+)\.HandleAsync", RegexOptions.Compiled);
 
     private static readonly Regex PassesGuard = new(
-        @"WriteGuard\.Require(?:TenantAdmin|PlatformAdmin|Self)\(|(?:RevokeSessionsAuth|ReissueTemporaryPasswordEndpoint)\.AuthorizeAsync\(",
+        @"WriteGuard\.Require(?:TenantAdmin|PlatformAdmin|Self)\(|RevokeSessionsAuth\.AuthorizeAsync\(",
         RegexOptions.Compiled);
 
-    // EP-17 autoriza no próprio handler (PLATFORM_ADMIN ou TENANT_ADMIN com usuario:suspender).
+    // EP-37 autoriza no próprio handler (PLATFORM_ADMIN ou TENANT_ADMIN com usuario:suspender).
     private static readonly Regex UnlockGuard = new(@"WriteGuard\.IsPlatformAdmin\(", RegexOptions.Compiled);
 
     [Fact]

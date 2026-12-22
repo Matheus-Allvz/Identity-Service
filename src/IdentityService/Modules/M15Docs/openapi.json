@@ -468,245 +468,6 @@
         }
       }
     },
-    "/api/v1/platform/users": {
-      "post": {
-        "tags": [
-          "Governança"
-        ],
-        "operationId": "createPlatformUser",
-        "summary": "Criar conta da equipe da plataforma",
-        "description": "Exige `PLATFORM_ADMIN`. Cria a conta sem vínculo a tenant, com senha temporária devolvida uma única vez (`Cache-Control: no-store`) e troca obrigatória no primeiro acesso.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "email",
-                  "name",
-                  "platform_role"
-                ],
-                "properties": {
-                  "email": {
-                    "type": "string",
-                    "minLength": 5,
-                    "maxLength": 320
-                  },
-                  "name": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 160
-                  },
-                  "platform_role": {
-                    "enum": [
-                      "PLATFORM_ADMIN"
-                    ]
-                  }
-                }
-              },
-              "example": {
-                "email": "suporte@exemplo.com.br",
-                "name": "Pessoa do Suporte",
-                "platform_role": "PLATFORM_ADMIN"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Conta criada",
-            "headers": {
-              "Location": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`/api/v1/platform/users/{user_id}`"
-              },
-              "Cache-Control": {
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "Pragma": {
-                "schema": {
-                  "const": "no-cache"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "user_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "email": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "platform_role": {
-                      "enum": [
-                        "PLATFORM_ADMIN"
-                      ]
-                    },
-                    "must_change_password": {
-                      "const": true
-                    },
-                    "temporary_password": {
-                      "type": "string",
-                      "description": "Só nesta resposta; nunca é guardada em claro."
-                    },
-                    "temporary_password_expires_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                },
-                "example": {
-                  "user_id": "01900000-0000-7000-8000-000000000601",
-                  "email": "suporte@exemplo.com.br",
-                  "name": "Pessoa do Suporte",
-                  "platform_role": "PLATFORM_ADMIN",
-                  "must_change_password": true,
-                  "temporary_password": "<senha-temporaria>",
-                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` corpo malformado, propriedade desconhecida, `name` fora de 2 a 160 caracteres ou `platform_role` diferente de `PLATFORM_ADMIN` (inclui `NONE`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-002`"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida"
-          },
-          "422": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` formato de e-mail inválido (5 a 320 caracteres, endereço válido)"
-          }
-        }
-      }
-    },
-    "/api/v1/platform/users/{user_id}/temporary-password": {
-      "post": {
-        "tags": [
-          "Governança"
-        ],
-        "operationId": "reissuePlatformUserTemporaryPassword",
-        "summary": "Reemitir a senha temporária de uma conta da plataforma",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. O alvo precisa ser conta da plataforma (`platform_role` diferente de `NONE`), sem vínculo a tenant e com troca de senha pendente. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. 403 `ERR-CTX-007`: sem permissão, conta sem troca pendente ou suspensa. 404 `ERR-CTX-008`: conta inexistente, com vínculo a tenant ou `platform_role = NONE`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-              },
-              "example": {}
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Senha reemitida",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "Pragma": {
-                "schema": {
-                  "const": "no-cache"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "user_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "must_change_password": {
-                      "const": true
-                    },
-                    "temporary_password": {
-                      "type": "string",
-                      "description": "Só nesta resposta."
-                    },
-                    "temporary_password_expires_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                },
-                "example": {
-                  "user_id": "01900000-0000-7000-8000-000000000401",
-                  "must_change_password": true,
-                  "temporary_password": "<senha-temporaria>",
-                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` `user_id` inválido no path ou corpo diferente de `{}`"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-002`"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, conta sem troca pendente ou conta suspensa"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-008` conta inexistente, com vínculo a tenant ou com `platform_role = NONE`"
-          }
-        }
-      }
-    },
     "/api/v1/roles": {
       "get": {
         "tags": ["Governança"],
@@ -888,335 +649,6 @@
         }
       }
     },
-    "/api/v1/tenants/{tenant_id}/users": {
-      "post": {
-        "tags": [
-          "Governança"
-        ],
-        "operationId": "createUser",
-        "summary": "Cadastrar utilizador e vincular a um tenant (senha temporária)",
-        "description": "Cria a conta (`status = ACTIVE`, `platform_role = NONE`) e o vínculo ao tenant na mesma transação; nada é criado se qualquer passo falhar. Exige `PLATFORM_ADMIN` ou a permissão `usuario:criar` com o tenant do path em `allowed_tenants`; `BUYER`, `view_mode = NONE` sem `PLATFORM_ADMIN` recebem 403. O e-mail é aparado e normalizado para minúsculas. A senha temporária (20 caracteres) vem **só** nesta resposta (`Cache-Control: no-store`) e vale 72 h (configurável por `TEMP_PASSWORD_TTL_HOURS`, 1 a 168); o primeiro login devolve 403 `ERR-AUTH-011` até a troca em `/api/v1/auth/change-password`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TenantId"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "email",
-                  "name",
-                  "credential_mode",
-                  "role_ids",
-                  "is_owner",
-                  "can_view_group"
-                ],
-                "properties": {
-                  "email": {
-                    "type": "string",
-                    "minLength": 5,
-                    "maxLength": 320,
-                    "description": "Aparado e normalizado para minúsculas; deve ser único."
-                  },
-                  "name": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 160,
-                    "description": "Aparado antes de gravar."
-                  },
-                  "credential_mode": {
-                    "const": "TEMPORARY_PASSWORD",
-                    "description": "Único modo suportado; `EMAIL_INVITE` e outros são recusados com 400."
-                  },
-                  "role_ids": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 10,
-                    "uniqueItems": true,
-                    "items": {
-                      "$ref": "#/components/schemas/Uuid"
-                    }
-                  },
-                  "is_owner": {
-                    "type": "boolean"
-                  },
-                  "can_view_group": {
-                    "type": "boolean"
-                  }
-                }
-              },
-              "example": {
-                "email": "novo.usuario@agrobrasil.com.br",
-                "name": "Novo Usuário AgroBrasil",
-                "credential_mode": "TEMPORARY_PASSWORD",
-                "role_ids": [
-                  "01900000-0000-7000-8000-000000000001"
-                ],
-                "is_owner": false,
-                "can_view_group": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Utilizador criado e vinculado",
-            "headers": {
-              "Location": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`/api/v1/tenants/{tenant_id}/members/{member_id}`"
-              },
-              "Cache-Control": {
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "Pragma": {
-                "schema": {
-                  "const": "no-cache"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "user_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "email": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "const": "ACTIVE"
-                    },
-                    "platform_role": {
-                      "const": "NONE"
-                    },
-                    "must_change_password": {
-                      "const": true
-                    },
-                    "temporary_password": {
-                      "type": "string",
-                      "description": "Só nesta resposta; nunca é guardada em claro."
-                    },
-                    "temporary_password_expires_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "member_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "tenant_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "is_owner": {
-                      "type": "boolean"
-                    },
-                    "can_view_group": {
-                      "type": "boolean"
-                    },
-                    "roles": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Nomes dos papéis em ordem ordinal."
-                    },
-                    "created_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                },
-                "example": {
-                  "user_id": "01900000-0000-7000-8000-000000000401",
-                  "email": "novo.usuario@agrobrasil.com.br",
-                  "name": "Novo Usuário AgroBrasil",
-                  "status": "ACTIVE",
-                  "platform_role": "NONE",
-                  "must_change_password": true,
-                  "temporary_password": "<senha-temporaria>",
-                  "temporary_password_expires_at": "2026-01-04T12:00:00Z",
-                  "member_id": "01900000-0000-7000-8000-000000000402",
-                  "tenant_id": "01900000-0000-7000-8000-000000000010",
-                  "is_owner": false,
-                  "can_view_group": false,
-                  "roles": [
-                    "BUYER_OPERATOR"
-                  ],
-                  "created_at": "2026-01-01T12:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `credential_mode` diferente de `TEMPORARY_PASSWORD`, `name` fora de 2 a 160, `role_ids` fora de 1 a 10 distintos"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-002`"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` sem `usuario:criar`, outro tenant, escopo `BUYER`"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-008` tenant ou papel inexistente"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-005` e-mail já cadastrado"
-          },
-          "422": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-003` e-mail inválido; `ERR-CTX-006` papel incompatível com os escopos ativos do tenant"
-          }
-        }
-      }
-    },
-    "/api/v1/tenants/{tenant_id}/users/{user_id}/invite": {
-      "post": {
-        "tags": ["Governança"],
-        "operationId": "resendInvite",
-        "summary": "Reenviar convite",
-        "description": "Corpo `{}`. Autorização da reemissão de senha temporária. Só conta com troca pendente e vínculo `ACTIVE` no tenant (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
-        "security": [{ "bearerAuth": [] }],
-        "parameters": [
-          { "$ref": "#/components/parameters/TenantId" },
-          { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
-        ],
-        "responses": {
-          "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
-          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
-          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002`" }
-        }
-      }
-    },
-    "/api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password": {
-      "post": {
-        "tags": [
-          "Governança"
-        ],
-        "operationId": "reissueTemporaryPassword",
-        "summary": "Reemitir a senha temporária de uma conta com troca pendente",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN` ou `usuario:criar` no tenant. Para `TENANT_ADMIN`, o alvo precisa ter vínculo `ACTIVE` no tenant do path, `platform_role = NONE` e **todos** os vínculos (em qualquer estado) em tenants do mesmo grupo do token. A senha anterior deixa de valer; a nova vale 72 h a partir da reemissão. Conta `LOCKED` que satisfaz as regras volta a `ACTIVE`. Os três 403 `ERR-CTX-007`: (1) sem permissão, outro tenant, `BUYER`; (2) alvo sem vínculo `ACTIVE` no tenant, ou com vínculo em outro grupo; (3) conta sem troca pendente ou suspensa. O `PLATFORM_ADMIN` recebe 404 `ERR-CTX-008` quando tenant ou vínculo não existem.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TenantId"
-          },
-          {
-            "name": "user_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {}
-              },
-              "example": {}
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Senha reemitida",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "Pragma": {
-                "schema": {
-                  "const": "no-cache"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "user_id": {
-                      "$ref": "#/components/schemas/Uuid"
-                    },
-                    "must_change_password": {
-                      "const": true
-                    },
-                    "temporary_password": {
-                      "type": "string",
-                      "description": "Só nesta resposta."
-                    },
-                    "temporary_password_expires_at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                },
-                "example": {
-                  "user_id": "01900000-0000-7000-8000-000000000401",
-                  "must_change_password": true,
-                  "temporary_password": "<senha-temporaria>",
-                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-VAL-001` UUID inválido no path ou corpo diferente de `{}`"
-          },
-          "401": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-002`"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-007` sem permissão, alvo fora do escopo (outro tenant ou grupo), conta sem troca pendente ou suspensa"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem",
-            "description": "`ERR-CTX-008` tenant ou vínculo inexistente (só `PLATFORM_ADMIN`)"
-          }
-        }
-      }
-    },
     "/api/v1/tenants/{tenant_id}/status": {
       "patch": {
         "tags": ["Governança"],
@@ -1232,6 +664,117 @@
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "createUser",
+        "summary": "Criar conta por convite",
+        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem vínculo a tenant, sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["email", "name", "platform_role"],
+                "properties": {
+                  "email": { "type": "string", "minLength": 5, "maxLength": 320 },
+                  "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+                  "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }
+                }
+              },
+              "example": { "email": "pessoa@example.com", "name": "Pessoa Convidada", "platform_role": "NONE" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Conta criada",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "`/api/v1/users/{user_id}`" },
+              "Cache-Control": { "schema": { "const": "no-store" } },
+              "Pragma": { "schema": { "const": "no-cache" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "invite_sent": { "type": "boolean" } } },
+                "example": { "id": "01900000-0000-7000-8000-000000000401", "invite_sent": true }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `name` fora de 2 a 160 ou `platform_role` fora de `NONE` e `PLATFORM_ADMIN`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato de e-mail inválido" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` fila de e-mail cheia; nada é criado" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/invite": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "resendInvite",
+        "summary": "Reenviar convite",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Só conta com troca pendente (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": {} }, "example": {} } } },
+        "responses": {
+          "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou conta suspensa" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente, excluída ou sem troca pendente" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` envio desligado ou fila cheia; nada muda" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/temporary-password": {
+      "post": {
+        "tags": ["Governança"],
+        "operationId": "reissueTemporaryPassword",
+        "summary": "Gerar senha temporária para uma conta com troca pendente",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Vale para qualquer conta com troca pendente. A senha anterior e o convite em aberto deixam de valer; a nova vale 72 h a partir da geração. Conta `LOCKED` volta a `ACTIVE`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": {} }, "example": {} } } },
+        "responses": {
+          "200": {
+            "description": "Senha gerada",
+            "headers": {
+              "Cache-Control": { "schema": { "const": "no-store" } },
+              "Pragma": { "schema": { "const": "no-cache" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user_id": { "$ref": "#/components/schemas/Uuid" },
+                    "must_change_password": { "const": true },
+                    "temporary_password": { "type": "string", "description": "Só nesta resposta." },
+                    "temporary_password_expires_at": { "type": "string", "format": "date-time" }
+                  }
+                },
+                "example": {
+                  "user_id": "01900000-0000-7000-8000-000000000401",
+                  "must_change_password": true,
+                  "temporary_password": "<senha-temporaria>",
+                  "temporary_password_expires_at": "2026-01-04T12:00:00Z"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `user_id` inválido no path ou corpo diferente de `{}`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, conta sem troca pendente ou suspensa" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente ou excluída" }
         }
       }
     },

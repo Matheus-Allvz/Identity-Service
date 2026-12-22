@@ -80,11 +80,12 @@ public class M15DocsTests
         Assert.NotEmpty(mapped);
         Assert.Equal(mapped, documented);
 
-        // NEW-08: as três rotas novas têm de estar no código e no documento, explicitamente.
+        // NEW-08 e EP-54: as rotas de conta têm de estar no código e no documento, explicitamente.
         string[] newRoutes =
         [
-            "POST /api/v1/tenants/{tenant_id}/users",
-            "POST /api/v1/tenants/{tenant_id}/users/{user_id}/temporary-password",
+            "POST /api/v1/users",
+            "POST /api/v1/users/{user_id}/invite",
+            "POST /api/v1/users/{user_id}/temporary-password",
             "POST /api/v1/auth/change-password"
         ];
         foreach (var route in newRoutes)
@@ -93,7 +94,7 @@ public class M15DocsTests
             Assert.Contains(route, documented);
         }
 
-        // NEW-10: as três rotas do primeiro admin e da carga pela API também, explicitamente. Se uma faltar no código
+        // NEW-10: a rota do primeiro admin e da carga pela API também, explicitamente. Se uma faltar no código
         // ou no documento, este teste falha (além da igualdade acima).
         foreach (var route in NewTenRoutes)
         {
@@ -104,13 +105,11 @@ public class M15DocsTests
 
     private static readonly string[] NewTenRoutes =
     [
-        "POST /api/v1/economic-groups",
-        "POST /api/v1/platform/users",
-        "POST /api/v1/platform/users/{user_id}/temporary-password"
+        "POST /api/v1/economic-groups"
     ];
 
     [Fact(Timeout = 60000)]
-    public async Task CA_QW04_2b_Contrato_RotasDaNew10_CorpoSucessoErrosECabecalhosDeSenha()
+    public async Task CA_QW04_2b_Contrato_RotasDeContaEGrupo_CorpoSucessoErrosECabecalhosDeSenha()
     {
         await using var factory = CreateFactory();
         var text = await factory.CreateClient().GetStringAsync("/openapi.json");
@@ -121,8 +120,9 @@ public class M15DocsTests
         var expected = new Dictionary<string, string[]>
         {
             ["/api/v1/economic-groups"] = ["201", "400", "401", "403", "409"],
-            ["/api/v1/platform/users"] = ["201", "400", "401", "403", "409", "422"],
-            ["/api/v1/platform/users/{user_id}/temporary-password"] = ["200", "400", "401", "403", "404"]
+            ["/api/v1/users"] = ["201", "400", "401", "403", "409", "422", "503"],
+            ["/api/v1/users/{user_id}/invite"] = ["202", "400", "401", "403", "404", "503"],
+            ["/api/v1/users/{user_id}/temporary-password"] = ["200", "400", "401", "403", "404"]
         };
 
         foreach (var (path, codes) in expected)
@@ -137,8 +137,7 @@ public class M15DocsTests
         // As respostas que devolvem senha documentam Cache-Control: no-store e Pragma: no-cache.
         foreach (var (path, code) in new[]
         {
-            ("/api/v1/platform/users", "201"),
-            ("/api/v1/platform/users/{user_id}/temporary-password", "200")
+            ("/api/v1/users/{user_id}/temporary-password", "200")
         })
         {
             var headers = paths.GetProperty(path).GetProperty("post").GetProperty("responses").GetProperty(code).GetProperty("headers");
@@ -146,8 +145,8 @@ public class M15DocsTests
             Assert.Equal("no-cache", headers.GetProperty("Pragma").GetProperty("schema").GetProperty("const").GetString());
         }
 
-        // A descrição dos erros não herda texto de tenant ou grupo nas rotas da plataforma (EP-20 e EP-21).
-        var reissue = paths.GetProperty("/api/v1/platform/users/{user_id}/temporary-password").GetProperty("post").GetProperty("responses");
+        // A descrição dos erros não herda texto de tenant ou grupo nas rotas de conta (EP-54).
+        var reissue = paths.GetProperty("/api/v1/users/{user_id}/temporary-password").GetProperty("post").GetProperty("responses");
         foreach (var code in new[] { "403", "404" })
         {
             var description = reissue.GetProperty(code).GetProperty("description").GetString()!;
@@ -155,13 +154,12 @@ public class M15DocsTests
             Assert.DoesNotContain("outro tenant", description);
         }
 
-        Assert.Contains("platform_role = NONE", reissue.GetProperty("404").GetProperty("description").GetString());
+        Assert.Contains("excluída", reissue.GetProperty("404").GetProperty("description").GetString());
 
         // temporary_password só aparece como placeholder, nunca como valor real.
         foreach (var (path, code) in new[]
         {
-            ("/api/v1/platform/users", "201"),
-            ("/api/v1/platform/users/{user_id}/temporary-password", "200")
+            ("/api/v1/users/{user_id}/temporary-password", "200")
         })
         {
             var example = paths.GetProperty(path).GetProperty("post").GetProperty("responses").GetProperty(code)

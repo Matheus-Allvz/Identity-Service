@@ -36,6 +36,8 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
     [InlineData("/api/v1/auth/impersonate")]
     [InlineData("/api/v1/auth/token")]
     [InlineData("/api/v1/auth/introspect")]
+    [InlineData("/api/v1/platform/users")]
+    [InlineData("/api/v1/platform/users/01900000-0000-7000-8000-000000000001/temporary-password")]
     public async Task T003_RotaRemovida_Responde404(string rota)
     {
         await using var factory = Criar();
@@ -63,7 +65,7 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
             {
                 "leitura" => new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me"),
                 "escrita" => new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/users/{admin:D}") { Content = Json(new { name = "Nome Novo" }) },
-                _ => new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/users")
+                _ => new HttpRequestMessage(HttpMethod.Post, "/api/v1/users")
                 {
                     Content = Json(new { email = $"novo.{Guid.NewGuid():N}@example.test", name = "Pessoa Nova", platform_role = "PLATFORM_ADMIN" })
                 }

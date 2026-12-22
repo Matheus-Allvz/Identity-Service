@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -33,7 +34,7 @@ public static class SetMemberRolesEndpoint
         }
 
         // Corpo estrito: só role_ids, 1 a 10 UUIDs distintos (lista vazia ou repetida → 400, AC-003.3).
-        var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys);
+        var root = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys);
         var roleIds = MemberLinkValidation.ReadRoleIds(root);
 
         // C14: admin no tenant com membro:editar (AC-003.9); tenant fora do alcance → 404 (AC-003.12).

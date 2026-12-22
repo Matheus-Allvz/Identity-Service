@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -32,7 +33,7 @@ public static class SetMemberStatusEndpoint
         }
 
         // Corpo: status ACTIVE|SUSPENDED obrigatório; reason opcional de 1 a 500 caracteres (AC-010.7).
-        var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys, requireAll: false);
+        var root = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requireAll: false);
         var statusText = root.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == System.Text.Json.JsonValueKind.String
             ? statusProp.GetString()
             : null;

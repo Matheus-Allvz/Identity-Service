@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -32,7 +33,7 @@ public static class UpdateMemberEndpoint
         }
 
         // Corpo estrito: ao menos uma de is_owner/can_view_group, booleanas; outra chave ou tipo errado → 400 (AC-006.4).
-        var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys, requireAll: false);
+        var root = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requireAll: false);
         bool? newOwner = root.TryGetProperty("is_owner", out _) ? MemberLinkValidation.ReadBoolean(root, "is_owner") : null;
         bool? newView = root.TryGetProperty("can_view_group", out _) ? MemberLinkValidation.ReadBoolean(root, "can_view_group") : null;
 

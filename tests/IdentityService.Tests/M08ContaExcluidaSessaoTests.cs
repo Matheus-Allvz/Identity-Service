@@ -362,7 +362,7 @@ public class M08ContaExcluidaSessaoTests
         var client = factory.CreateClient();
         var (adminAccess, _) = await LoginAsync(client, admin);
 
-        var response = await Send(client, HttpMethod.Post, "/api/v1/platform/users", adminAccess,
+        var response = await Send(client, HttpMethod.Post, "/api/v1/users", adminAccess,
             new { email = excluida.Email, name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);

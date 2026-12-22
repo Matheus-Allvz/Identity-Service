@@ -23,7 +23,7 @@ public interface IUserAccountProvisioner
     /// IF-02.2: adiciona um user_account ao contexto da transação do chamador, sem gravar nem fazer commit.
     /// E-mail já normalizado e nome já aparado. <paramref name="credentialMode"/> desconhecido lança <see cref="ArgumentException"/>.
     /// </summary>
-    /// <param name="platformRole">Papel de plataforma da conta (NEW-10, EP-20). O cadastro em tenant (EP-15) segue com <see cref="PlatformRole.NONE"/>.</param>
+    /// <param name="platformRole">Papel de plataforma da conta (EP-54).</param>
     CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode, PlatformRole platformRole = PlatformRole.NONE);
 
     /// <summary>

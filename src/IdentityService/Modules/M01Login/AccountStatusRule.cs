@@ -26,7 +26,7 @@ public enum ReactivationPath
     /// <summary>PATCH de status global com <c>ACTIVE</c>.</summary>
     StatusPatch,
 
-    /// <summary>Reemissão de senha temporária (EP-17/EP-21).</summary>
+    /// <summary>Reemissão de senha temporária (EP-54).</summary>
     TemporaryPasswordReissue,
 
     /// <summary>Confirmação do esqueci-senha (EP-25).</summary>

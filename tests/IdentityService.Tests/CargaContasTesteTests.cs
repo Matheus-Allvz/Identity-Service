@@ -18,7 +18,7 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// NEW-10 (T-010): a carga das personas do seed só por HTTP (EP-19, EP-06, EP-15, EP-07 e EP-16), a partir do admin criado
+/// NEW-10 (T-010): a carga das personas do seed só por HTTP (EP-19, EP-06, EP-54, EP-07 e EP-16), a partir do admin criado
 /// pela subida, com retomada por um arquivo de estado local. Senhas, e-mails e CNPJ são gerados dentro do teste; nenhum
 /// UUID do seed é usado (os ids dos papéis, que vêm das migrações, são lidos do banco por nome).
 /// </summary>
@@ -87,51 +87,36 @@ public class CargaContasTesteTests
                     }), r => r.GetProperty("id").GetString()!);
             }
 
-            // 3) usuários e vínculos (EP-15); o comprador também na filial (EP-07); 4) troca de senha (EP-16)
+            // 3) contas (EP-54) e vínculos (EP-07); o comprador também na filial; 4) senha temporária e troca (EP-16)
             foreach (var p in plano.Personas)
             {
-                var tenantId = _estado.Ids[$"tenant:{p.TenantKey}"];
-                string? temporary = null;
                 var userId = await PassoAsync($"user:{p.Key}", $"o usuário '{p.Key}'",
-                    () => Post($"/api/v1/tenants/{tenantId}/users", new
-                    {
-                        email = p.Email,
-                        name = p.Name,
-                        credential_mode = "TEMPORARY_PASSWORD",
-                        role_ids = new[] { plano.RoleIds[p.Role] },
-                        is_owner = p.IsOwner,
-                        can_view_group = p.CanViewGroup
-                    }),
-                    r =>
-                    {
-                        temporary = r.GetProperty("temporary_password").GetString();
-                        return r.GetProperty("user_id").GetString()!;
-                    });
+                    () => Post("/api/v1/users", new { email = p.Email, name = p.Name, platform_role = "NONE" }),
+                    r => r.GetProperty("id").GetString()!);
 
-                if (p.Key == "comprador")
-                {
-                    var filialId = _estado.Ids["tenant:filial"];
-                    await PassoAsync("link:comprador-filial", "o vínculo do comprador na filial",
-                        () => Post($"/api/v1/tenants/{filialId}/members", new
+                async Task VincularAsync(string tenantKey, bool isOwner, bool canViewGroup, string role) =>
+                    await PassoAsync($"link:{p.Key}-{tenantKey}", $"o vínculo de '{p.Key}' em '{tenantKey}'",
+                        () => Post($"/api/v1/tenants/{_estado.Ids[$"tenant:{tenantKey}"]}/members", new
                         {
                             user_id = userId,
-                            is_owner = false,
-                            can_view_group = true,
-                            role_ids = new[] { plano.RoleIds["BUYER_OPERATOR"] }
+                            is_owner = isOwner,
+                            can_view_group = canViewGroup,
+                            role_ids = new[] { plano.RoleIds[role] }
                         }),
                         r => r.GetProperty("member_id").GetString()!);
+
+                await VincularAsync(p.TenantKey, p.IsOwner, p.CanViewGroup, p.Role);
+                if (p.Key == "comprador")
+                {
+                    await VincularAsync("filial", false, true, "BUYER_OPERATOR");
                 }
 
                 if (!_estado.Ids.ContainsKey($"senha:{p.Key}"))
                 {
-                    // O usuário já existia no estado mas a troca não foi feita: reemite a temporária (EP-17) para continuar.
-                    if (temporary is null)
-                    {
-                        var reissued = await Post($"/api/v1/tenants/{tenantId}/users/{userId}/temporary-password", new { });
-                        temporary = (await ReadAsync(reissued)).GetProperty("temporary_password").GetString();
-                    }
+                    var reissued = await Post($"/api/v1/users/{userId}/temporary-password", new { });
+                    var temporary = (await ReadAsync(reissued)).GetProperty("temporary_password").GetString()!;
 
-                    var change = await anonymousChange(p.Email, temporary!, p.Password);
+                    var change = await anonymousChange(p.Email, temporary, p.Password);
                     Assert.True(change.IsSuccessStatusCode, $"troca de senha de {p.Key}: {(int)change.StatusCode}");
                     _estado.Ids[$"senha:{p.Key}"] = "trocada";
                     _estado.Gravar(statePath);
