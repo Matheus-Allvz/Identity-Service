@@ -15,13 +15,6 @@ public static class MeEndpoint
         {
             sub = authContext.UserId!.Value.ToString("D"),
             platform_role = authContext.PlatformRole!.Value.ToString(),
-            view_mode = authContext.ViewMode!.Value.ToString(),
-            group_id = authContext.GroupId?.ToString("D"),
-            tenant_id = authContext.ActiveTenantId?.ToString("D"),
-            allowed_tenants = authContext.AllowedTenants.Select(t => t.ToString("D")).ToArray(),
-            active_scope = authContext.ActiveScope?.ToString(),
-            roles = authContext.Roles,
-            permissions = authContext.Permissions,
             jti = authContext.Jti,
             iat = authContext.Iat,
             exp = authContext.Exp

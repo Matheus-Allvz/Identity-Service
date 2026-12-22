@@ -8,7 +8,6 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
-using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -16,7 +15,6 @@ using IdentityService.Modules.M09Logout;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -58,12 +56,10 @@ public class M09LogoutTests
         builder.Services.AddM00Transversal(builder.Configuration);
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
-        builder.Services.AddM03Contexto();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
 
         configureServices?.Invoke(builder.Services);
 
@@ -71,7 +67,6 @@ public class M09LogoutTests
         app.UseM00Transversal();
         app.MapM01Login();
         app.MapM02Refresh();
-        app.MapM03Contexto();
         app.MapM07Chaves();
         app.MapM09Logout();
 
@@ -85,13 +80,6 @@ public class M09LogoutTests
         long iat,
         long exp,
         PlatformRole platformRole = PlatformRole.NONE,
-        ViewMode viewMode = ViewMode.NONE,
-        Guid? groupId = null,
-        Guid? tenantId = null,
-        IReadOnlyList<Guid>? allowedTenants = null,
-        OperationalScope? activeScope = null,
-        IReadOnlyList<string>? roles = null,
-        IReadOnlyList<string>? permissions = null,
         SecurityKey? signingKeyOverride = null)
     {
         var key = signingKeyOverride ?? _signingKey.SigningKey;
@@ -103,14 +91,7 @@ public class M09LogoutTests
             ["exp"] = exp,
             ["iss"] = "identity-service",
             ["aud"] = "b2b-platform",
-            ["platform_role"] = platformRole.ToString(),
-            ["view_mode"] = viewMode.ToString(),
-            ["group_id"] = groupId?.ToString("D"),
-            ["tenant_id"] = tenantId?.ToString("D"),
-            ["allowed_tenants"] = (allowedTenants ?? []).Select(g => g.ToString("D")).ToArray(),
-            ["active_scope"] = activeScope?.ToString(),
-            ["roles"] = (roles ?? []).ToArray(),
-            ["permissions"] = (permissions ?? []).ToArray()
+            ["platform_role"] = platformRole.ToString()
         };
 
         payloadDict["fid"] = familyId.ToString("D");
@@ -128,16 +109,11 @@ public class M09LogoutTests
         var now = _timeProvider.GetUtcNow();
 
         var userId = Guid.Parse("018f0003-0000-7000-8000-000000000001");
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
 
         await using (var db = _fixture.CreateDbContext())
         {
             var user = new UserAccount { Id = userId, Email = "teste01@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 01", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
-            var group = new EconomicGroup { Id = groupId, Name = "GRP1", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var tenant = new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "TEN1", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var member = new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
 
             var rtActive = new RefreshToken
             {
@@ -163,9 +139,6 @@ public class M09LogoutTests
             };
 
             db.UserAccounts.Add(user);
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.TenantMembers.Add(member);
             db.RefreshTokens.AddRange(rtActive, rtConsumed);
             await db.SaveChangesAsync();
         }
@@ -553,7 +526,6 @@ public class M09LogoutTests
     [InlineData("body_grande", 413, "ERR-REQ-003")]
     [InlineData("tipo_invalido", 415, "ERR-REQ-004")]
     [InlineData("user_denylist", 403, "ERR-AUTH-004")]
-    [InlineData("tenant_denylist", 403, "ERR-CTX-002")]
     public async Task CA_05_8_Borda_RejeicaoDeTransporteOuPresencaEmDenylistAdministrativa(
         string cenario, int statusEsperado, string codigoEsperado)
     {
@@ -562,20 +534,12 @@ public class M09LogoutTests
 
         var userId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
 
         await using (var db = _fixture.CreateDbContext())
         {
             var user = new UserAccount { Id = userId, Email = "user@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
-            var group = new EconomicGroup { Id = groupId, Name = "GRP1", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var tenant = new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "TEN1", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var member = new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
 
             db.UserAccounts.Add(user);
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.TenantMembers.Add(member);
             await db.SaveChangesAsync();
         }
 
@@ -588,14 +552,7 @@ public class M09LogoutTests
             userId,
             familyId,
             iat,
-            exp,
-            viewMode: ViewMode.SINGLE,
-            groupId: groupId,
-            tenantId: tenantId,
-            allowedTenants: [tenantId],
-            activeScope: OperationalScope.BUYER,
-            roles: ["BUYER_ADMIN"],
-            permissions: ["orders:read"]);
+            exp);
 
         if (cenario == "user_denylist")
         {
@@ -603,12 +560,6 @@ public class M09LogoutTests
             var redisDb = redisMux.GetDatabase();
             // denylist:user:{sub} with timestamp = iat
             await redisDb.StringSetAsync($"denylist:user:{userId:D}", iat.ToString(), TimeSpan.FromMinutes(15));
-        }
-        else if (cenario == "tenant_denylist")
-        {
-            var redisMux = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
-            var redisDb = redisMux.GetDatabase();
-            await redisDb.StringSetAsync($"denylist:tenant:{tenantId:D}", "1", TimeSpan.FromMinutes(15));
         }
 
         await using var app = CreateTestApp();
@@ -676,16 +627,7 @@ public class M09LogoutTests
         public Task<long> BlockUserAsync(Guid userId, CancellationToken cancellationToken = default)
             => _inner.BlockUserAsync(userId, cancellationToken);
 
-        public Task BlockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default)
-            => _inner.BlockTenantAsync(tenantId, cancellationToken);
-
-        public Task UnblockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default)
-            => _inner.UnblockTenantAsync(tenantId, cancellationToken);
-
         public Task<long?> GetUserRevokedAtAsync(Guid userId, CancellationToken cancellationToken = default)
             => _inner.GetUserRevokedAtAsync(userId, cancellationToken);
-
-        public Task<IReadOnlySet<Guid>> GetBlockedTenantsAsync(IReadOnlyList<Guid> tenantIds, CancellationToken cancellationToken = default)
-            => _inner.GetBlockedTenantsAsync(tenantIds, cancellationToken);
     }
 }

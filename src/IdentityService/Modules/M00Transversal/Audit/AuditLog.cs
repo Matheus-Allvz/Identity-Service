@@ -76,11 +76,7 @@ public class AuditLog : IAuditLog
             return;
         }
 
-        if (family == "member")
-        {
-            IdentityTelemetry.MemberChange(op);
-        }
-        else if (family == "lifecycle")
+        if (family == "lifecycle")
         {
             IdentityTelemetry.UserLifecycle(op);
         }
@@ -90,14 +86,9 @@ public class AuditLog : IAuditLog
             eventType, _authContext.CorrelationId, actorUserId, userId, tenantId);
     }
 
-    /// <summary>Classifica o evento: "member" e "lifecycle" também viram métrica; "other" só gera o log; leituras e login ficam fora.</summary>
+    /// <summary>Classifica o evento: "lifecycle" também vira métrica; "other" só gera o log; leituras e login ficam fora.</summary>
     internal static (string? Family, string Op) MutationOp(AuditEventType eventType) => eventType switch
     {
-        AuditEventType.MEMBER_ADDED => ("member", "add"),
-        AuditEventType.MEMBER_ROLES_CHANGED => ("member", "roles"),
-        AuditEventType.MEMBER_UPDATED => ("member", "update"),
-        AuditEventType.MEMBER_STATUS_CHANGED => ("member", "status"),
-        AuditEventType.MEMBER_REMOVED => ("member", "remove"),
         AuditEventType.USER_DELETED => ("lifecycle", "delete"),
         AuditEventType.USER_RESTORED => ("lifecycle", "restore"),
         AuditEventType.USER_ANONYMIZED => ("lifecycle", "anonymize"),
@@ -106,7 +97,7 @@ public class AuditLog : IAuditLog
         AuditEventType.USER_CREATED => ("lifecycle", "create"),
         AuditEventType.INVITE_ACCEPTED => ("lifecycle", "invite_accept"),
         AuditEventType.USER_UPDATED or AuditEventType.EMAIL_CHANGE_REQUESTED or AuditEventType.SESSION_REVOKED
-            or AuditEventType.MEMBER_SESSIONS_REVOKED or AuditEventType.INVITE_SENT or AuditEventType.USER_STATUS_CHANGED
+            or AuditEventType.INVITE_SENT or AuditEventType.USER_STATUS_CHANGED
             or AuditEventType.TEMP_PASSWORD_REISSUED or AuditEventType.PASSWORD_CHANGED => ("other", eventType.ToString()),
         _ => (null, "")
     };

@@ -82,20 +82,6 @@ public class M01ExcluirUsuarioTests
     private Task<Conta> SeedAdminAsync(string? connectionString = null) =>
         SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: connectionString);
 
-    private async Task<Guid> SeedTenantComMembroAsync(Guid userId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await ExecAsync(_fixture.GetConnectionString(),
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            $"INSERT INTO tenant_scope (id, tenant_id, scope, is_active, created_at) VALUES ('{Guid.NewGuid()}', '{tenantId}', 'BUYER', true, now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{userId}', true, true, 'ACTIVE', now(), now());");
-        return tenantId;
-    }
-
     private static async Task ExecAsync(string cs, string sql)
     {
         await using var c = new NpgsqlConnection(cs);
@@ -149,23 +135,10 @@ public class M01ExcluirUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,
-        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        // Invariante do emissor (RN-95): escopo só com contexto SINGLE.
-        var tenantId = scope == null ? (Guid?)null : Guid.NewGuid();
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: scope == null ? ViewMode.NONE : ViewMode.SINGLE,
-            GroupId: scope == null ? null : Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: tenantId == null ? [] : [tenantId.Value],
-            ActiveScope: scope,
-            Roles: [],
-            Permissions: permissions ?? [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -243,22 +216,14 @@ public class M01ExcluirUsuarioTests
 
     // ---- AC-005.2: autorização ----
 
-    [Theory(Timeout = 120000)]
-    [InlineData("NONE")]
-    [InlineData("TENANT_ADMIN")]
-    public async Task AC_005_2_AtorQueNaoEPlatformAdmin_Recebe403(string ator)
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_AtorQueNaoEPlatformAdmin_Recebe403()
     {
         var caller = await SeedAsync();
         var alvo = await SeedAsync();
-        var token = ator switch
-        {
-            "TENANT_ADMIN" => Token(caller.Id, PlatformRole.NONE, scope: OperationalScope.TENANT_ADMIN,
-                permissions: ["membro:listar", "membro:editar", "membro:remover", "usuario:suspender"]),
-            _ => Token(caller.Id, PlatformRole.NONE)
-        };
         await using var factory = Criar();
 
-        await Is(await Delete(factory.CreateClient(), token, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Delete(factory.CreateClient(), Token(caller.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
     }
 
@@ -279,7 +244,7 @@ public class M01ExcluirUsuarioTests
         Assert.Equal(0, (await EstadoAsync(alvo.Id)).FailedAttempts);
     }
 
-    // ---- AC-005.5: refresh revogado em todos os tenants ----
+    // ---- AC-005.5: todas as famílias de refresh revogadas ----
 
     [Fact(Timeout = 120000)]
     public async Task AC_005_5_Exclusao_RevogaTodasAsFamiliasDeRefresh()
@@ -328,52 +293,6 @@ public class M01ExcluirUsuarioTests
         await Is(await client.SendAsync(after), HttpStatusCode.Forbidden, "ERR-AUTH-004");
     }
 
-    // ---- AC-005.7: some da listagem e do detalhe ----
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_005_7_ContaExcluida_SomeDaListagemEDoDetalhe()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync();
-        var tenantId = await SeedTenantComMembroAsync(alvo.Id);
-        var memberId = await ScalarGuidAsync("SELECT id FROM tenant_member WHERE user_id = @id", alvo.Id);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var token = Token(admin.Id);
-
-        async Task<HttpResponseMessage> Get(string url)
-        {
-            var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            return await client.SendAsync(req);
-        }
-
-        var before = await Get($"/api/v1/tenants/{tenantId:D}/members");
-        await Is(before, HttpStatusCode.OK);
-        Assert.Contains(alvo.Id.ToString("D"), await before.Content.ReadAsStringAsync());
-        await Is(await Get($"/api/v1/tenants/{tenantId:D}/members/{memberId:D}"), HttpStatusCode.OK);
-
-        await Is(await Delete(client, token, alvo.Id), HttpStatusCode.NoContent);
-
-        var list = await Get($"/api/v1/tenants/{tenantId:D}/members");
-        await Is(list, HttpStatusCode.OK);
-        using var doc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
-        Assert.Equal(0, doc.RootElement.GetProperty("total_items").GetInt32());
-        await Is(await Get($"/api/v1/tenants/{tenantId:D}/members/{memberId:D}"), HttpStatusCode.NotFound, "ERR-CTX-008");
-
-        // O vínculo continua no banco (só a conta é excluída; a restauração devolve os vínculos).
-        Assert.Equal(1, await ScalarAsync("SELECT count(*) FROM tenant_member WHERE user_id = @id", alvo.Id));
-    }
-
-    private async Task<Guid> ScalarGuidAsync(string sql, Guid id)
-    {
-        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
-        await c.OpenAsync();
-        await using var cmd = new NpgsqlCommand(sql, c);
-        cmd.Parameters.AddWithValue("id", id);
-        return (Guid)(await cmd.ExecuteScalarAsync())!;
-    }
-
     // ---- AC-005.9: auditoria com o ator ----
 
     [Theory(Timeout = 120000)]
@@ -393,13 +312,12 @@ public class M01ExcluirUsuarioTests
         await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
         await c.OpenAsync();
         await using var cmd = new NpgsqlCommand(
-            "SELECT actor_user_id, tenant_id, metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_DELETED'", c);
+            "SELECT actor_user_id, metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_DELETED'", c);
         cmd.Parameters.AddWithValue("id", alvo.Id);
         await using var r = await cmd.ExecuteReaderAsync();
         Assert.True(await r.ReadAsync());
         Assert.Equal(admin.Id, r.GetGuid(0));
-        Assert.True(r.IsDBNull(1));
-        using var metadata = JsonDocument.Parse(r.GetString(2));
+        using var metadata = JsonDocument.Parse(r.GetString(1));
         Assert.Equal(status, metadata.RootElement.GetProperty("previous_status").GetString()); // o real, inclusive LOCKED
         if (reason == null)
         {
@@ -657,19 +575,18 @@ public class M01ExcluirUsuarioTests
 
     /// <summary>
     /// Volta ao status de antes da exclusão (ADR-26): ACTIVE entra com a senha de antes, SUSPENDED continua recusado
-    /// como suspenso, LOCKED de antes volta ACTIVE. Mesmo id, e-mail e vínculo; as três colunas de exclusão ficam nulas;
+    /// como suspenso, LOCKED de antes volta ACTIVE. Mesmo id e e-mail; as três colunas de exclusão ficam nulas;
     /// auditoria USER_RESTORED com restored_status. Uma segunda chamada responde 200 sem nova auditoria.
     /// </summary>
     [Theory(Timeout = 120000)]
     [InlineData("ACTIVE", false, 0, "ACTIVE")]
     [InlineData("LOCKED", true, 5, "ACTIVE")]
     [InlineData("SUSPENDED", false, 0, "SUSPENDED")]
-    public async Task AC_005_12_AC_005_14_Restauracao_VoltaAoStatusDeAntesComVinculoEAuditoria(
+    public async Task AC_005_12_AC_005_14_Restauracao_VoltaAoStatusDeAntesComAuditoria(
         string status, bool locked, int failed, string esperado)
     {
         var admin = await SeedAdminAsync();
         var alvo = await SeedAsync(status, failedAttempts: failed, locked: locked);
-        await SeedTenantComMembroAsync(alvo.Id);
         await using var factory = Criar();
         var client = factory.CreateClient();
         await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
@@ -693,7 +610,6 @@ public class M01ExcluirUsuarioTests
         Assert.Null(estado.StatusBeforeDelete);
         Assert.Null(estado.DeletedAt);
         Assert.Null(estado.DeletedBy);
-        Assert.Equal(1, await ScalarAsync("SELECT count(*) FROM tenant_member WHERE user_id = @id", alvo.Id));
         Assert.Equal(esperado, await RestoredStatusAuditAsync(alvo.Id));
 
         var login = await client.PostAsync("/api/v1/auth/login", Json(new { email = alvo.Email, password = alvo.Password }));

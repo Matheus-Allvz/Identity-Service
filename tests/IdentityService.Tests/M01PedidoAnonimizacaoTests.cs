@@ -10,13 +10,10 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M13Isolamento.Interface;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -45,17 +42,7 @@ public class M01PedidoAnonimizacaoTests
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
         builder.Services.AddM00Transversal(builder.Configuration);
-        builder.Services.AddDbContext<IdentityDbContext>((sp, options) =>
-        {
-            var isolation = sp.GetRequiredService<ITenantIsolation>();
-            options.UseNpgsql(builder.Configuration["DB_CONNECTION_STRING"])
-                .UseSnakeCaseNamingConvention()
-                .AddInterceptors(isolation.CreateInterceptors(sp));
-            foreach (var interceptor in sp.GetServices<IInterceptor>())
-                options.AddInterceptors(interceptor);
-        });
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
 
         var app = builder.Build();
         app.UseM00Transversal();
@@ -64,15 +51,10 @@ public class M01PedidoAnonimizacaoTests
         return app;
     }
 
-    private string CreateToken(Guid userId, PlatformRole platformRole = PlatformRole.NONE, OperationalScope? scope = null,
-        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
+    private string CreateToken(Guid userId, PlatformRole platformRole = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole,
-            ViewMode: tenantId.HasValue ? ViewMode.SINGLE : ViewMode.NONE, GroupId: tenantId.HasValue ? Guid.NewGuid() : null, TenantId: tenantId,
-            AllowedTenants: tenantId.HasValue ? [tenantId.Value] : [],
-            ActiveScope: scope, Roles: [], Permissions: permissions ?? [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole)).AccessToken;
     }
 
     private sealed record Scenario(Guid PlatformAdmin, Guid Target, Guid Other);

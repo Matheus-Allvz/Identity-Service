@@ -10,8 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M02Refresh;
 
 /// <summary>
-/// EP-40 (REQ-012, TDD §4.4): <c>GET /api/v1/users/{user_id}/sessions</c>. Titular, PLATFORM_ADMIN ou TENANT_ADMIN com
-/// <c>membro:editar</c> e alvo no alcance (só as sessões que tocam o alcance, sem <c>origin_ip</c>).
+/// EP-40 (REQ-012, TDD §4.4): <c>GET /api/v1/users/{user_id}/sessions</c>. Titular ou PLATFORM_ADMIN.
 /// Nunca devolve o valor do token. Quem lista e não é o titular grava <c>SESSIONS_LISTED</c>.
 /// </summary>
 public static class ListSessionsEndpoint
@@ -32,28 +31,7 @@ public static class ListSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var isSelf = authContext.UserId == targetUserId;
-        var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
-        var tenantScoped = !isSelf && !isPlatformAdmin;
-        List<Guid>? allowed = null;
-
-        if (tenantScoped)
-        {
-            if (authContext.ActiveScope != OperationalScope.TENANT_ADMIN
-                || !authContext.Permissions.Contains(PermissionCatalog.MembroEditar, StringComparer.Ordinal))
-            {
-                throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
-            }
-
-            // Alvo sem vínculo em tenant do alcance → 404.
-            allowed = authContext.AllowedTenants.ToList();
-            var inScope = await dbContext.TenantMembers.AsNoTracking()
-                .AnyAsync(m => m.UserId == targetUserId && allowed.Contains(m.TenantId), cancellationToken);
-            if (!inScope)
-            {
-                throw NotFound();
-            }
-        }
+        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)
@@ -64,15 +42,10 @@ public static class ListSessionsEndpoint
             throw NotFound();
         }
 
-        // Famílias com token ativo e não vencido; o TENANT_ADMIN vê só as que tocam o alcance (regra do C4).
+        // Famílias com token ativo e não vencido.
         var now = timeProvider.GetUtcNow();
         var active = dbContext.RefreshTokens.AsNoTracking()
             .Where(r => r.UserId == targetUserId && r.Status == RefreshTokenStatus.ACTIVE && r.ExpiresAt > now);
-        if (allowed is not null)
-        {
-            active = active.Where(r => (r.ActiveTenantId.HasValue && allowed.Contains(r.ActiveTenantId.Value)) ||
-                                       r.AllowedTenants.Any(t => allowed.Contains(t)));
-        }
 
         var rows = await active
             .Select(r => new
@@ -80,9 +53,6 @@ public static class ListSessionsEndpoint
                 r.FamilyId,
                 r.CreatedAt,
                 r.ExpiresAt,
-                r.ViewMode,
-                r.ActiveTenantId,
-                r.ActiveScope,
                 r.OriginIp,
                 FamilyCreatedAt = dbContext.RefreshTokens.Where(f => f.FamilyId == r.FamilyId).Min(f => f.CreatedAt)
             })
@@ -95,26 +65,14 @@ public static class ListSessionsEndpoint
             .ThenBy(r => r.FamilyId)
             .ToList();
 
-        var items = sessions.Select(s =>
+        var items = sessions.Select(s => new
         {
-            var item = new Dictionary<string, object?>
-            {
-                ["session_id"] = s.FamilyId.ToString("D"),
-                ["created_at"] = Utc(s.FamilyCreatedAt),
-                ["last_used_at"] = Utc(s.CreatedAt),
-                ["expires_at"] = Utc(s.ExpiresAt),
-                ["view_mode"] = s.ViewMode.ToString(),
-                ["active_tenant_id"] = s.ActiveTenantId?.ToString("D"),
-                ["active_scope"] = s.ActiveScope?.ToString(),
-            };
-            // Decisão da pessoa: o TENANT_ADMIN não vê o IP.
-            if (!tenantScoped)
-            {
-                item["origin_ip"] = s.OriginIp;
-            }
-
-            item["current"] = authContext.FamilyId == s.FamilyId;
-            return item;
+            session_id = s.FamilyId.ToString("D"),
+            created_at = Utc(s.FamilyCreatedAt),
+            last_used_at = Utc(s.CreatedAt),
+            expires_at = Utc(s.ExpiresAt),
+            origin_ip = s.OriginIp,
+            current = authContext.FamilyId == s.FamilyId
         }).ToList();
 
         // AC-012.4: só quem não é o titular gera linha; sem token nem IP na metadata.
@@ -127,7 +85,7 @@ public static class ListSessionsEndpoint
                 tenantId: null,
                 groupId: null,
                 ticketId: null,
-                metadata: new { sessions_count = items.Count, scope = tenantScoped ? "TENANT" : "ALL" });
+                metadata: new { sessions_count = items.Count });
             await dbContext.SaveChangesAsync(cancellationToken);
         }
 

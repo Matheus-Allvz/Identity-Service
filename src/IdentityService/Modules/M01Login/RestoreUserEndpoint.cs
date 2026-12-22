@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -35,9 +34,6 @@ public static class RestoreUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: só PLATFORM_ADMIN → senão 403 (AC-005.13).
-        WriteGuard.RequirePlatformAdmin(authContext);
-
         await EnsureEmptyBodyAsync(httpContext.Request, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
@@ -51,7 +47,7 @@ public static class RestoreUserEndpoint
             case AccountRestoreOutcome.NotFound:
                 throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
             case AccountRestoreOutcome.Anonymized:
-                throw MemberProtection.Refuse("anonymized_account");
+                throw ProtectionRules.Refuse("anonymized_account");
             case AccountRestoreOutcome.NotDeleted:
                 // Idempotente: estado atual, sem auditoria.
                 return Results.Ok(Response(result.User!, restoredAt: null));

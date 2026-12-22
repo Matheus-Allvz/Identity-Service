@@ -87,17 +87,7 @@ public class M01PedirTrocaEmailTests
     private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: ViewMode.NONE,
-            GroupId: null,
-            TenantId: null,
-            AllowedTenants: [],
-            ActiveScope: null,
-            Roles: [],
-            Permissions: [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Pedir(HttpClient client, string bearer, Guid target, string json)

@@ -80,11 +80,6 @@ public class GlobalExceptionHandlerMiddleware
 
             if (current is PostgresException pgEx)
             {
-                if (pgEx.SqlState == "42501")
-                {
-                    return "ERR-CTX-007";
-                }
-
                 if (pgEx.SqlState == "23505")
                 {
                     return "ERR-CTX-005";

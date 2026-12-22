@@ -9,9 +9,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M13Isolamento.Interceptors;
-using IdentityService.Modules.M13Isolamento.Interface;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -156,7 +153,6 @@ public class M11EsquemaTests
             appBuilder.Services.AddM07Chaves();
             appBuilder.Services.AddM08Acessos();
             appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
-            appBuilder.Services.AddM13Isolamento();
 
             var app = appBuilder.Build();
             app.UseM00Transversal();
@@ -221,7 +217,6 @@ public class M11EsquemaTests
         appBuilder.Services.AddM07Chaves();
         appBuilder.Services.AddM08Acessos();
         appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
-        appBuilder.Services.AddM13Isolamento();
 
         var app = appBuilder.Build();
         app.UseM00Transversal();
@@ -283,8 +278,7 @@ public class M11EsquemaTests
         var memberId = Guid.Parse("01900000-0000-7000-8000-000000000030");
         var now = DateTimeOffset.UtcNow;
 
-        var authContext = new AuthContext { BypassTenantFilter = true };
-        await using (var db = _fixture.CreateDbContext(authContext))
+        await using (var db = _fixture.CreateDbContext())
         {
             var group = new EconomicGroup
             {
@@ -411,7 +405,6 @@ public class M11EsquemaTests
         services.AddM07Chaves();
         services.AddM08Acessos();
         services.AddM11Esquema(config);
-        services.AddM13Isolamento();
 
         var sp = services.BuildServiceProvider();
 
@@ -424,7 +417,7 @@ public class M11EsquemaTests
             db1 = scope1.ServiceProvider.GetRequiredService<IdentityDbContext>();
             Assert.NotNull(db1);
 
-            // Verificar interceptores de IF-11.2 associados
+            // Verificar interceptores associados
             var interceptorAggregator = ((IInfrastructure<IServiceProvider>)db1).Instance.GetService<IInterceptors>();
             Assert.NotNull(interceptorAggregator);
 

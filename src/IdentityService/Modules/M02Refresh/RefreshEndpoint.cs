@@ -64,59 +64,13 @@ public static class RefreshEndpoint
             throw new ApiErrorException("ERR-AUTH-005", "Refresh token inválido, revogado ou expirado");
         }
 
-        // RN-41, D-19, PRS-84: Revalidate context
-        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken, forRefresh: true);
+        // RN-41, D-19, PRS-84: Revalidate account
+        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken);
         if (!userCheck.Ok)
         {
             await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             throw new ApiErrorException(userCheck.ErrorCode ?? "ERR-AUTH-004");
-        }
-
-        IReadOnlyList<string> roles = [];
-        IReadOnlyList<string> permissions = [];
-
-        if (token.ViewMode == ViewMode.SINGLE)
-        {
-            var tenantCheck = await accessQueries.CheckTenantAsync(token.ActiveTenantId!.Value, cancellationToken);
-            if (!tenantCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(tenantCheck.ErrorCode ?? "ERR-CTX-002");
-            }
-
-            var memberCheck = await accessQueries.CheckMembershipAsync(token.UserId, token.ActiveTenantId!.Value, cancellationToken);
-            if (!memberCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(memberCheck.ErrorCode ?? "ERR-CTX-001");
-            }
-
-            var rolesCheck = await accessQueries.ResolveRolesAsync(token.UserId, token.ActiveTenantId!.Value, token.ActiveScope!.Value, cancellationToken);
-            if (!rolesCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(rolesCheck.ErrorCode ?? "ERR-CTX-003");
-            }
-
-            roles = rolesCheck.Value!.Roles;
-            permissions = rolesCheck.Value!.Permissions;
-        }
-        else if (token.ViewMode == ViewMode.MACRO_GROUP)
-        {
-            var macroCheck = await accessQueries.ResolveMacroGroupAsync(token.UserId, token.GroupId!.Value, token.AllowedTenants, token.ActiveScope!.Value, cancellationToken);
-            if (!macroCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(macroCheck.ErrorCode ?? "ERR-CTX-004");
-            }
-
-            roles = macroCheck.Value!.Roles;
-            permissions = macroCheck.Value!.Permissions;
         }
 
         // RN-43, RN-45: Atomic rotation
@@ -133,11 +87,6 @@ public static class RefreshEndpoint
             TokenHash = newHash,
             Status = RefreshTokenStatus.ACTIVE,
             ReplacedById = null,
-            ViewMode = token.ViewMode,
-            GroupId = token.GroupId,
-            ActiveTenantId = token.ActiveTenantId,
-            AllowedTenants = token.AllowedTenants,
-            ActiveScope = token.ActiveScope,
             OriginIp = token.OriginIp,
             CreatedAt = now,
             ExpiresAt = now.AddSeconds(604800),
@@ -163,7 +112,7 @@ public static class RefreshEndpoint
             }
 
             dbContext.RefreshTokens.Add(childEntity);
-            auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, token.ActiveTenantId, token.GroupId, null, null);
+            auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, null, null, null, null);
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
@@ -183,15 +132,7 @@ public static class RefreshEndpoint
         var claims = new AccessTokenClaims(
             Sub: token.UserId,
             FamilyId: token.FamilyId,
-            PlatformRole: token.User?.PlatformRole ?? PlatformRole.NONE,
-            ViewMode: token.ViewMode,
-            GroupId: token.GroupId,
-            TenantId: token.ActiveTenantId,
-            AllowedTenants: token.AllowedTenants,
-            ActiveScope: token.ActiveScope,
-            Roles: roles,
-            Permissions: permissions
-        );
+            PlatformRole: token.User?.PlatformRole ?? PlatformRole.NONE);
 
         var issuedToken = tokenIssuer.Issue(claims);
 
@@ -222,14 +163,7 @@ public static class RefreshEndpoint
         await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
         await denylist.BlockUserAsync(token.UserId, cancellationToken);
 
-        var activeLine = await dbContext.RefreshTokens
-            .AsNoTracking()
-            .FirstOrDefaultAsync(r => r.FamilyId == token.FamilyId && r.Status == RefreshTokenStatus.ACTIVE, cancellationToken);
-
-        var tenantId = activeLine?.ActiveTenantId ?? token.ActiveTenantId;
-        var groupId = activeLine?.GroupId ?? token.GroupId;
-
-        auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, tenantId, groupId, null, null);
+        auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, null, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

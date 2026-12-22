@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -38,8 +37,6 @@ public static class DeleteUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: só PLATFORM_ADMIN → senão 403 (AC-005.2).
-        WriteGuard.RequirePlatformAdmin(authContext);
         var actorUserId = authContext.UserId!.Value;
 
         var reason = await ReadReasonAsync(httpContext.Request, cancellationToken);
@@ -52,7 +49,7 @@ public static class DeleteUserEndpoint
         // AC-005.15: excluir a si mesmo.
         if (targetUserId == actorUserId)
         {
-            throw MemberProtection.Refuse("self_target");
+            throw ProtectionRules.Refuse("self_target");
         }
 
         // AC-005.17: último PLATFORM_ADMIN ativo. Conta inexistente ou já excluída não conta e passa direto.

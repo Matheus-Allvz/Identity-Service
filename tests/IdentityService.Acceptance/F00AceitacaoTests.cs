@@ -18,7 +18,6 @@ using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento.Interface;
 
 namespace IdentityService.Acceptance;
 
@@ -56,20 +55,13 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: Guid.NewGuid().ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
+            exp: agoraUnix + 900);
 
         // Grava denylist no Redis com valor maior ou igual ao iat
         var db = _fixture.RedisMultiplexer.GetDatabase();
         await db.StringSetAsync($"denylist:user:{userId:D}", agoraUnix.ToString());
 
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(
-                "{\"view_mode\":\"SINGLE\",\"target_scope\":\"BUYER\",\"target_tenant_id\":\"01900000-0000-7000-8000-000000000100\"}",
-                Encoding.UTF8,
-                "application/json")
-        };
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var res = await _fixture.Client.SendAsync(req);
@@ -142,7 +134,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         using var customFactory = _fixture.CriarFabricaComFalhaChave();
         using var client = customFactory.CreateClient();
 
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout")
         {
             Content = new StringContent("{}", Encoding.UTF8, "application/json")
         };
@@ -163,28 +155,14 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
     [Trait("Fase", "F00")]
     public async Task CA_17_2_ClassificacaoViolacaoConcorrenciaEUnicidadeViaInnerException()
     {
-        var groupId = Guid.NewGuid();
-        var cnpj = "99000001000101";
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Teste");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, Guid.NewGuid(), groupId, cnpj, "Tenant Teste 1");
+        const string email = "duplicado@example.test";
+        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, Guid.NewGuid(), email, "hash", "Conta 1");
 
         // Tentativa de inserir registro duplicado diretamente na conexão da aplicação
-        var ex = await Record.ExceptionAsync(async () =>
-        {
-            await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
-            await conn.OpenAsync();
-            var sql = "INSERT INTO tenant(id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-                      "VALUES (@id, @groupId, @cnpj, 'Tenant Dup', 'HQ', 0, 0, 'ACTIVE', now(), now());";
-            await using var cmd = new NpgsqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("id", Guid.NewGuid());
-            cmd.Parameters.AddWithValue("groupId", groupId);
-            cmd.Parameters.AddWithValue("cnpj", cnpj);
-            await cmd.ExecuteNonQueryAsync();
-        });
+        var ex = await Record.ExceptionAsync(() =>
+            DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, Guid.NewGuid(), email, "hash", "Conta 2"));
 
-        Assert.NotNull(ex);
-        var pgEx = ex as PostgresException ?? ex.InnerException as PostgresException;
-        Assert.NotNull(pgEx);
+        var pgEx = Assert.IsType<PostgresException>(ex);
         Assert.Equal("23505", pgEx.SqlState);
     }
 
@@ -245,7 +223,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
-    public async Task CA_11_3_EmissaoTokenViewModeNoneViaIF06()
+    public async Task CA_11_3_EmissaoTokenViaIF06()
     {
         using var scope = _fixture.Factory.Services.CreateScope();
         var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
@@ -253,17 +231,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         var sub = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
         var fid = Guid.Parse("0192e2c0-0002-7000-8000-000000000002");
 
-        var claims = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: fid,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.NONE,
-            GroupId: null,
-            TenantId: null,
-            AllowedTenants: Array.Empty<Guid>(),
-            ActiveScope: null,
-            Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>());
+        var claims = new AccessTokenClaims(Sub: sub, FamilyId: fid, PlatformRole: PlatformRole.NONE);
 
         var issued = issuer.Issue(claims);
         Assert.NotNull(issued.AccessToken);
@@ -279,105 +247,6 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         Assert.Null(jwt.Claims.FirstOrDefault(c => c.Type == "act"));
     }
 
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_11_4_EmissaoTokenViewModeSingleEOrdenacaoColecoesViaIF06()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
-
-        var sub = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
-        var fid = Guid.Parse("0192e2c0-0002-7000-8000-000000000002");
-        var groupId = Guid.Parse("0192e2c0-0010-7000-8000-000000000010");
-        var tenantId = Guid.Parse("0192e2c0-0020-7000-8000-000000000020");
-
-        var claims = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: fid,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: groupId,
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "role_z", "role_a" },
-            Permissions: new[] { "perm:b", "perm:a" });
-
-        var issued = issuer.Issue(claims);
-        Assert.Equal(new[] { "role_a", "role_z" }, issued.Claims.Roles);
-        Assert.Equal(new[] { "perm:a", "perm:b" }, issued.Claims.Permissions);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_11_5_EmissaoTokenViewModeMacroGroupFronteirasTenantsViaIF06()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
-
-        var sub = Guid.NewGuid();
-        var fid = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-
-        // Limite inferior: 1 tenant
-        var singleList = new[] { Guid.NewGuid() };
-        var claims1 = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: fid,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.MACRO_GROUP,
-            GroupId: groupId,
-            TenantId: null,
-            AllowedTenants: singleList,
-            ActiveScope: OperationalScope.SUPPLIER,
-            Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>());
-
-        var issued1 = issuer.Issue(claims1);
-        Assert.Single(issued1.Claims.AllowedTenants);
-
-        // Limite superior: 50 tenants
-        var fiftyList = Enumerable.Range(0, 50).Select(_ => Guid.NewGuid()).OrderBy(g => g).ToList();
-        var claims50 = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: fid,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.MACRO_GROUP,
-            GroupId: groupId,
-            TenantId: null,
-            AllowedTenants: fiftyList,
-            ActiveScope: OperationalScope.SUPPLIER,
-            Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>());
-
-        var issued50 = issuer.Issue(claims50);
-        Assert.Equal(50, issued50.Claims.AllowedTenants.Count);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_11_7_RejeicaoCombinacoesInconsistentesClaimsITokenIssuer()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
-
-        var sub = Guid.NewGuid();
-        var fid = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-
-        // 1. NONE com TenantId preenchido -> ArgumentException
-        Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.NONE, null, tenantId, Array.Empty<Guid>(), null, Array.Empty<string>(), Array.Empty<string>())));
-
-        // 2. SINGLE com TenantId nulo -> ArgumentException
-        Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.SINGLE, Guid.NewGuid(), null, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>())));
-
-        // 3. MACRO_GROUP com TenantId preenchido -> ArgumentException
-        Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.MACRO_GROUP, Guid.NewGuid(), tenantId, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>())));
-    }
-
     [Fact(Timeout = 180000)]
     [Trait("Fase", "F00")]
     [Trait("Critico", "sim")]
@@ -387,129 +256,14 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         using var scope = customFactory.Services.CreateScope();
         var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
 
-        var claims = new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.NONE,
-            GroupId: null,
-            TenantId: null,
-            AllowedTenants: Array.Empty<Guid>(),
-            ActiveScope: null,
-            Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>());
+        var claims = new AccessTokenClaims(Sub: Guid.NewGuid(), FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE);
 
         Assert.Throws<CryptographicException>(() => issuer.Issue(claims));
     }
 
     #endregion
 
-    #region M-08 · Acessos (CA-18.1 a CA-18.5)
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_18_1_ResolucaoPapeisEPermissoesProprietarioTenantSingle()
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.Parse("01900000-0000-7000-8000-000000000100");
-        var userId = Guid.Parse("01900000-0000-7000-8000-000000000001");
-
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Teste");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000001000101", "Tenant Teste");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", isActive: true);
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "utilizador01@example.test", "hash", "Utilizador Teste 01");
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, userId, isOwner: true, canViewGroup: true, status: "ACTIVE");
-
-        using var scope = _fixture.Factory.Services.CreateScope();
-        if (scope.ServiceProvider.GetRequiredService<IAuthContext>() is AuthContext authCtx)
-        {
-            authCtx.BypassTenantFilter = true;
-        }
-        var accessQueries = ServiceReflectionHelper.ObterServicoObrigatorio<IAccessQueries>(scope.ServiceProvider);
-
-        var result = await accessQueries.ResolveRolesAsync(userId, tenantId, OperationalScope.BUYER);
-        Assert.True(result.Ok);
-        Assert.NotNull(result.Value);
-        Assert.Contains("BUYER_OPERATOR", result.Value.Roles);
-        Assert.True(result.Value.Permissions.Count >= 4);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_18_2_ResolucaoContextoMacroGroupIntersecaoPermissoesEBordaVazio()
-    {
-        var groupId = Guid.NewGuid();
-        var tenant1 = Guid.NewGuid();
-        var tenant2 = Guid.NewGuid();
-        var tenant3 = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Macro");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenant1, groupId, "99000001000101", "Tenant 1");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenant2, groupId, "99000002000148", "Tenant 2");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenant3, groupId, "99000003000194", "Tenant 3");
-
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant1, "BUYER");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant2, "BUYER");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant3, "BUYER");
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "user@example.test", "hash", "Utilizador Teste 02");
-
-        // Tenant 1: is_owner = true
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant1, userId, isOwner: true, canViewGroup: true);
-
-        // Tenant 2: BUYER_OPERATOR
-        var memberId2 = Guid.NewGuid();
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId2, tenant2, userId, isOwner: false, canViewGroup: true);
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant2, memberId2, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-
-        // Tenant 3: sem papéis
-        var memberId3 = Guid.NewGuid();
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId3, tenant3, userId, isOwner: false, canViewGroup: true);
-
-        using var scope = _fixture.Factory.Services.CreateScope();
-        if (scope.ServiceProvider.GetRequiredService<IAuthContext>() is AuthContext authCtx)
-        {
-            authCtx.BypassTenantFilter = true;
-        }
-        var accessQueries = ServiceReflectionHelper.ObterServicoObrigatorio<IAccessQueries>(scope.ServiceProvider);
-
-        // Caso de sucesso: T1 e T2 têm interseção
-        var resSucesso = await accessQueries.ResolveMacroGroupAsync(userId, groupId, new[] { tenant1, tenant2 }, OperationalScope.BUYER);
-        Assert.True(resSucesso.Ok);
-        Assert.NotNull(resSucesso.Value);
-        Assert.NotEmpty(resSucesso.Value.Permissions);
-
-        // Caso de falha: T1 e T3 têm interseção vazia -> ERR-CTX-003
-        var resFalha = await accessQueries.ResolveMacroGroupAsync(userId, groupId, new[] { tenant1, tenant3 }, OperationalScope.BUYER);
-        Assert.False(resFalha.Ok);
-        Assert.Equal("ERR-CTX-003", resFalha.ErrorCode);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_18_3_ValidacaoBordasListaTenantsMacroGroup()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        if (scope.ServiceProvider.GetRequiredService<IAuthContext>() is AuthContext authCtx)
-        {
-            authCtx.BypassTenantFilter = true;
-        }
-        var accessQueries = ServiceReflectionHelper.ObterServicoObrigatorio<IAccessQueries>(scope.ServiceProvider);
-
-        // 0 tenants -> ERR-CTX-004
-        var res0 = await accessQueries.ResolveMacroGroupAsync(Guid.NewGuid(), Guid.NewGuid(), Array.Empty<Guid>(), OperationalScope.BUYER);
-        Assert.False(res0.Ok);
-        Assert.Equal("ERR-CTX-004", res0.ErrorCode);
-
-        // 51 tenants -> ERR-CTX-004
-        var list51 = Enumerable.Range(0, 51).Select(_ => Guid.NewGuid()).ToList();
-        var res51 = await accessQueries.ResolveMacroGroupAsync(Guid.NewGuid(), Guid.NewGuid(), list51, OperationalScope.BUYER);
-        Assert.False(res51.Ok);
-        Assert.Equal("ERR-CTX-004", res51.ErrorCode);
-    }
+    #region M-08 · Acessos (CA-18.4)
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
@@ -520,10 +274,6 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "suspenso@example.test", "hash", "Utilizador Teste 03", status: "SUSPENDED");
 
         using var scope = _fixture.Factory.Services.CreateScope();
-        if (scope.ServiceProvider.GetRequiredService<IAuthContext>() is AuthContext authCtx)
-        {
-            authCtx.BypassTenantFilter = true;
-        }
         var accessQueries = ServiceReflectionHelper.ObterServicoObrigatorio<IAccessQueries>(scope.ServiceProvider);
 
         var res = await accessQueries.CheckUserAsync(userId, null);
@@ -531,46 +281,22 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         Assert.Equal("ERR-AUTH-004", res.ErrorCode);
     }
 
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_18_5_ConsultaFiliacaoGrupoGetGroupMembershipAsyncComBypass()
-    {
-        var groupId = Guid.Parse("01900000-0000-7000-8000-000000000010");
-        var tenantId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Membership");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000001000101", "Tenant Membro");
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "membro@example.test", "hash", "Utilizador Teste 04");
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-
-        using var scope = _fixture.Factory.Services.CreateScope();
-        if (scope.ServiceProvider.GetRequiredService<IAuthContext>() is AuthContext authCtx)
-        {
-            authCtx.BypassTenantFilter = true;
-        }
-        var accessQueries = ServiceReflectionHelper.ObterServicoObrigatorio<IAccessQueries>(scope.ServiceProvider);
-
-        var kind = await accessQueries.GetGroupMembershipAsync(userId, groupId);
-        Assert.Equal(GroupMembershipKind.MEMBER, kind);
-    }
-
     #endregion
 
-    #region M-11 · Esquema, migração e seed (CA-19.1 a CA-19.6)
+    #region M-11 · Esquema e migração (CA-19.1 a CA-19.6)
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
     [Trait("Critico", "sim")]
-    public async Task CA_19_1_MigracaoESeedBaseDadosVazia()
+    public async Task CA_19_1_MigracaoBaseDadosVazia()
     {
         // Verifica que as tabelas existem na base de dados
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
         await conn.OpenAsync();
-        var sql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('economic_group','tenant','tenant_scope','user_account','tenant_member','role','member_role','refresh_token','auth_audit_log');";
+        var sql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('user_account','refresh_token','auth_audit_log');";
         await using var cmd = new NpgsqlCommand(sql, conn);
         var count = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-        Assert.True(count >= 1);
+        Assert.Equal(3, count);
 
         // Verifica o endpoint JWKS
         var res = await _fixture.Client.GetAsync("/.well-known/jwks.json");
@@ -579,16 +305,22 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
-    public async Task CA_19_2_IdempotenciaMigracaoESeedReinicio()
+    public async Task CA_19_2_IdempotenciaMigracaoReinicio()
     {
-        await _fixture.GarantirSeedRolesAsync();
+        async Task<long> MigracoesAsync()
+        {
+            await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("SELECT count(*) FROM \"__EFMigrationsHistory\";", conn);
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        }
 
-        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
-        await conn.OpenAsync();
-        var sql = "SELECT count(*) FROM role;";
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        var count = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-        Assert.Equal(4, count);
+        var antes = await MigracoesAsync();
+        Assert.True(antes >= 1);
+
+        await IdentityService.Modules.M11Esquema.ModuleRegistration.MigrateDatabaseAsync(_fixture.ConnectionString);
+
+        Assert.Equal(antes, await MigracoesAsync());
     }
 
     [Fact(Timeout = 180000)]
@@ -625,33 +357,30 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
     [Trait("Fase", "F00")]
     public async Task CA_19_4_IntegridadeReferencialOnDeleteRestrict()
     {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
+        var agora = DateTimeOffset.UtcNow;
 
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Restrict");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000001000101", "Tenant Restrict");
         await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "user@example.test", "hash", "Utilizador Teste 05");
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, userId, isOwner: false, canViewGroup: true);
+        await DbHelper.InserirRefreshTokenAsync(
+            _fixture.ConnectionString, Guid.NewGuid(), Guid.NewGuid(), userId,
+            TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()), "ACTIVE", agora.AddDays(7), agora);
 
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
         await conn.OpenAsync();
         var ex = await Record.ExceptionAsync(async () =>
         {
-            await using var cmd = new NpgsqlCommand("DELETE FROM tenant WHERE id = @id;", conn);
-            cmd.Parameters.AddWithValue("id", tenantId);
+            await using var cmd = new NpgsqlCommand("DELETE FROM user_account WHERE id = @id;", conn);
+            cmd.Parameters.AddWithValue("id", userId);
             await cmd.ExecuteNonQueryAsync();
         });
 
-        Assert.NotNull(ex);
-        var pgEx = ex as PostgresException ?? ex.InnerException as PostgresException;
-        Assert.NotNull(pgEx);
+        var pgEx = Assert.IsType<PostgresException>(ex);
         Assert.Equal("23503", pgEx.SqlState); // foreign_key_violation
     }
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
-    public async Task CA_19_5_RlsForcadoEPrivilegiosRestritosIdentityApp()
+    public async Task CA_19_5_PrivilegiosRestritosIdentityApp()
     {
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
         await conn.OpenAsync();
@@ -664,7 +393,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
         // Testa que identity_app não possui privilégio de DROP TABLE
         var ex = await Record.ExceptionAsync(async () =>
         {
-            await using var cmdDrop = new NpgsqlCommand("SET ROLE identity_app; DROP TABLE role;", conn);
+            await using var cmdDrop = new NpgsqlCommand("SET ROLE identity_app; DROP TABLE user_account;", conn);
             await cmdDrop.ExecuteNonQueryAsync();
         });
 
@@ -697,271 +426,28 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
 
     #endregion
 
-    #region M-13 · Isolamento (CA-16.1 a CA-16.8)
+    #region M-11 · Papel de banco da aplicação (CA-16.8)
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_16_1_Camada2_FiltragemLeituraLinqOmiteRegistosForaAllowedTenants()
-    {
-        var groupId = Guid.NewGuid();
-        var ten1 = Guid.NewGuid();
-        var ten2 = Guid.NewGuid();
-        var u1 = Guid.NewGuid();
-        var u2 = Guid.NewGuid();
-
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Linq");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten1, groupId, "99000001000101", "Tenant 1");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten2, groupId, "99000002000148", "Tenant 2");
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, u1, "u1@example.test", "hash", "Utilizador Teste 01");
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, u2, "u2@example.test", "hash", "Utilizador Teste 02");
-
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), ten1, u1);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), ten2, u2);
-
-        // Verifica na camada 4 de isolamento via SQL RLS
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, ten1.ToString("D"), ten1.ToString("D"), false, async conn =>
-        {
-            await using var cmd = new NpgsqlCommand("SELECT count(*) FROM tenant_member;", conn);
-            var cnt = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.Equal(1, cnt);
-        });
-
-        // Com allowed_tenants vazio -> 0 registros
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, "", "", false, async conn =>
-        {
-            await using var cmd = new NpgsqlCommand("SELECT count(*) FROM tenant_member;", conn);
-            var cnt = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.Equal(0, cnt);
-        });
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_16_2_Camada2_LeituraMultiplosTenantsVisaoMacroEModoBypass()
-    {
-        var groupId = Guid.NewGuid();
-        var tenIds = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToList();
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Multi");
-
-        for (int i = 0; i < tenIds.Count; i++)
-        {
-            var tid = tenIds[i];
-            var cnpj = $"990000{i + 1:D2}0001{i:D2}";
-            await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tid, groupId, cnpj, $"Tenant {i}");
-            var uid = Guid.NewGuid();
-            await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, uid, $"user{i}@example.test", "hash", $"Utilizador Teste {i}");
-            await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, Guid.NewGuid(), tid, uid);
-        }
-
-        var allowedStr = string.Join(",", tenIds.Select(t => t.ToString("D")));
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, allowedStr, allowedStr, false, async conn =>
-        {
-            await using var cmd = new NpgsqlCommand("SELECT count(*) FROM tenant_member;", conn);
-            var cnt = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.Equal(5, cnt);
-        });
-
-        // Com bypass ativo (auth_flow = true) -> vê todos
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, "", "", true, async conn =>
-        {
-            await using var cmd = new NpgsqlCommand("SELECT count(*) FROM tenant_member;", conn);
-            var cnt = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.True(cnt >= 5);
-        });
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_16_3_Camada3_InterceptorBloqueiaEscritaForaWriteTenantsOuGuidVazio()
-    {
-        var groupId = Guid.NewGuid();
-        var ten1 = Guid.NewGuid();
-        var ten2 = Guid.NewGuid();
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Interceptor");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten1, groupId, "99000001000101", "Tenant 1");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten2, groupId, "99000002000148", "Tenant 2");
-
-        // Escrita fora de write_tenants na camada RLS / Interceptor
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, ten1.ToString("D"), ten1.ToString("D"), false, async conn =>
-        {
-            var ex = await Record.ExceptionAsync(async () =>
-            {
-                var sql = "INSERT INTO tenant_scope(id, tenant_id, scope, is_active, created_at) VALUES (gen_random_uuid(), @tid, 'BUYER', true, now());";
-                await using var cmd = new NpgsqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("tid", ten2);
-                await cmd.ExecuteNonQueryAsync();
-            });
-
-            Assert.NotNull(ex);
-            var pgEx = ex as PostgresException ?? ex.InnerException as PostgresException;
-            Assert.NotNull(pgEx);
-            Assert.Equal("42501", pgEx.SqlState);
-        });
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_16_4_Camada4_PoliticaRlsPostgresRejeitaEscritaForaWriteTenants()
-    {
-        var groupId = Guid.NewGuid();
-        var ten1 = Guid.NewGuid();
-        var ten2 = Guid.NewGuid();
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo RLS");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten1, groupId, "99000001000101", "Tenant 1");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten2, groupId, "99000002000148", "Tenant 2");
-
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, ten1.ToString("D"), ten1.ToString("D"), false, async conn =>
-        {
-            // Inserção para TEN2 deve falhar com 42501
-            var ex = await Record.ExceptionAsync(async () =>
-            {
-                var sql = "INSERT INTO tenant_scope(id, tenant_id, scope, is_active, created_at) VALUES (gen_random_uuid(), @tid, 'BUYER', true, now());";
-                await using var cmd = new NpgsqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("tid", ten2);
-                await cmd.ExecuteNonQueryAsync();
-            });
-            Assert.NotNull(ex);
-
-            // Inserção para TEN1 deve ter sucesso
-            var sqlSucesso = "INSERT INTO tenant_scope(id, tenant_id, scope, is_active, created_at) VALUES (gen_random_uuid(), @tid, 'BUYER', true, now()) RETURNING id;";
-            await using var cmdSucesso = new NpgsqlCommand(sqlSucesso, conn);
-            cmdSucesso.Parameters.AddWithValue("tid", ten1);
-            var insertedId = await cmdSucesso.ExecuteScalarAsync();
-            Assert.NotNull(insertedId);
-        });
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_16_5_Camada4_AtualizacaoCruzadaAfetaZeroLinhasOuFalhaPorRls()
-    {
-        var groupId = Guid.NewGuid();
-        var ten1 = Guid.NewGuid();
-        var ten2 = Guid.NewGuid();
-        var u2 = Guid.NewGuid();
-        var memberId2 = Guid.NewGuid();
-
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Cruzado");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten1, groupId, "99000001000101", "Tenant 1");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, ten2, groupId, "99000002000148", "Tenant 2");
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, u2, "u2@example.test", "hash", "Utilizador Teste 02");
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId2, ten2, u2, isOwner: false, canViewGroup: true);
-
-        await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, ten1.ToString("D"), ten1.ToString("D"), false, async conn =>
-        {
-            // Tentativa de update no membro de TEN2 -> afeta 0 linhas
-            var sql = "UPDATE tenant_member SET can_view_group = false WHERE id = @id;";
-            await using var cmd = new NpgsqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("id", memberId2);
-            var linhasAfetadas = await cmd.ExecuteNonQueryAsync();
-            Assert.Equal(0, linhasAfetadas);
-        });
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_16_6_IF11_3_ExecucaoComBypassEReposicaoVariaveisEncerramento()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        var isolation = ServiceReflectionHelper.ObterServicoPorNome(scope.ServiceProvider, "ITenantIsolation") as ITenantIsolation;
-
-        if (isolation != null)
-        {
-            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-            var resultado = await isolation.ExecuteWithBypassAsync(db, async context =>
-            {
-                Assert.True(context.TenantIsolationBypass);
-                return await Task.FromResult(123);
-            });
-
-            Assert.Equal(123, resultado);
-            Assert.False(db.TenantIsolationBypass);
-        }
-        else
-        {
-            // Verificação direta das variáveis RLS no PostgreSQL
-            await DbHelper.ExecutarComoIdentityAppAsync(_fixture.ConnectionString, "", "", false, async conn =>
-            {
-                await using var cmdBypass = new NpgsqlCommand("SELECT set_config('app.auth_flow', 'true', false);", conn);
-                await cmdBypass.ExecuteNonQueryAsync();
-
-                await using var cmdCheck1 = new NpgsqlCommand("SELECT current_setting('app.auth_flow', true);", conn);
-                Assert.Equal("true", await cmdCheck1.ExecuteScalarAsync());
-
-                // Reposição
-                await using var cmdReset = new NpgsqlCommand("SELECT set_config('app.auth_flow', 'false', false);", conn);
-                await cmdReset.ExecuteNonQueryAsync();
-
-                await using var cmdCheck2 = new NpgsqlCommand("SELECT current_setting('app.auth_flow', true);", conn);
-                Assert.Equal("false", await cmdCheck2.ExecuteScalarAsync());
-            });
-        }
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_16_7_IF11_3_ReposicaoSobExcecaoTransacaoAbortadaSuprime25P02()
-    {
-        // Demonstra que um rollback de transação abortada suprime 25P02
-        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
-        await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-
-        var exOriginal = await Record.ExceptionAsync(async () =>
-        {
-            // Força erro de sintaxe para abortar transação no Postgres
-            await using var cmdErr = new NpgsqlCommand("SELECT * FROM tabela_que_nao_existe_12345;", conn, tx);
-            await cmdErr.ExecuteNonQueryAsync();
-        });
-
-        Assert.NotNull(exOriginal);
-
-        // Em transação abortada, comandos SQL normais geram 25P02 (current transaction is aborted)
-        var ex25P02 = await Record.ExceptionAsync(async () =>
-        {
-            await using var cmdSet = new NpgsqlCommand("SELECT set_config('app.auth_flow', 'false', false);", conn, tx);
-            await cmdSet.ExecuteNonQueryAsync();
-        });
-
-        Assert.NotNull(ex25P02);
-        var pgEx = ex25P02 as PostgresException ?? ex25P02.InnerException as PostgresException;
-        Assert.NotNull(pgEx);
-        Assert.Equal("25P02", pgEx.SqlState);
-
-        // Rollback limpa a conexão
-        await tx.RollbackAsync();
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    public async Task CA_16_8_ReutilizacaoConexaoPoolOperaComIsolamentoLimpo()
+    public async Task CA_16_8_ReutilizacaoConexaoPool_NaoHerdaOPapelDaAplicacao()
     {
         var cs = _fixture.ConnectionString;
 
-        // Conexão 1: define valores no pool
+        // Conexão 1: assume o papel da aplicação e volta ao pool
         await using (var conn1 = new NpgsqlConnection(cs))
         {
             await conn1.OpenAsync();
-            await using var cmd = new NpgsqlCommand("SET ROLE identity_app; SELECT set_config('app.auth_flow','true',false);", conn1);
+            await using var cmd = new NpgsqlCommand("SET ROLE identity_app;", conn1);
             await cmd.ExecuteNonQueryAsync();
         }
 
-        // Conexão 2 (pool reset): reaberta com papel dono padrão e configurações limpas
+        // Conexão 2 (pool reset): reaberta com o papel dono
         await using (var conn2 = new NpgsqlConnection(cs))
         {
             await conn2.OpenAsync();
-            await using var cmdUser = new NpgsqlCommand("SELECT current_user, coalesce(current_setting('app.auth_flow', true), '');", conn2);
-            await using var reader = await cmdUser.ExecuteReaderAsync();
-            await reader.ReadAsync();
-            var user = reader.GetString(0);
-            var authFlow = reader.GetString(1);
-            Assert.Equal("postgres", user);
-            Assert.True(string.IsNullOrEmpty(authFlow));
+            await using var cmdUser = new NpgsqlCommand("SELECT current_user;", conn2);
+            Assert.Equal("postgres", await cmdUser.ExecuteScalarAsync());
         }
     }
 

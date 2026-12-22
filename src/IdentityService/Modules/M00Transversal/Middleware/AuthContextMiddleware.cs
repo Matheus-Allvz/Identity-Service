@@ -34,11 +34,10 @@ public partial class AuthContextMiddleware
         IDenylist denylist,
         TimeProvider timeProvider)
     {
-        var method = context.Request.Method;
         var path = context.Request.Path.Value ?? string.Empty;
 
         var isAnonymous = IsAnonymousEndpoint(path);
-        var isTokenRequired = !isAnonymous && IsTokenRequiredEndpoint(method, path);
+        var isTokenRequired = !isAnonymous && IsTokenRequiredEndpoint(path);
         var hasAuthHeader = context.Request.Headers.TryGetValue("Authorization", out var authHeaders) &&
                             !string.IsNullOrWhiteSpace(authHeaders);
         var authHeaderStr = hasAuthHeader ? authHeaders.ToString() : string.Empty;
@@ -120,17 +119,6 @@ public partial class AuthContextMiddleware
                 throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
             }
 
-            // RG-08 denylist:tenant check
-            if (parsedClaims.AllowedTenants.Count > 0)
-            {
-                var blocked = await denylist.GetBlockedTenantsAsync(parsedClaims.AllowedTenants);
-                if (blocked.Count > 0)
-                {
-                    IdentityTelemetry.DenylistHit("tenant");
-                    throw new ApiErrorException("ERR-CTX-002", "Tenant ou Grupo Económico suspenso");
-                }
-            }
-
             // Hydrate AuthContext
             if (authContext is AuthContext mutable)
             {
@@ -139,27 +127,8 @@ public partial class AuthContextMiddleware
                 mutable.UserId = parsedClaims.UserId;
                 mutable.FamilyId = parsedClaims.FamilyId;
                 mutable.PlatformRole = parsedClaims.PlatformRole;
-                mutable.ViewMode = parsedClaims.ViewMode;
-                mutable.GroupId = parsedClaims.GroupId;
-                mutable.ActiveTenantId = parsedClaims.TenantId;
-                mutable.AllowedTenants = parsedClaims.AllowedTenants;
-                mutable.ActiveScope = parsedClaims.ActiveScope;
-                mutable.Roles = parsedClaims.Roles;
-                mutable.Permissions = parsedClaims.Permissions;
                 mutable.Iat = parsedClaims.Iat;
                 mutable.Exp = parsedClaims.Exp;
-
-                mutable.InitializeWriteTenants(parsedClaims.AllowedTenants);
-
-                mutable.BypassTenantFilter = IsBypassRoute(path) || parsedClaims.PlatformRole == PlatformRole.PLATFORM_ADMIN;
-            }
-        }
-        else
-        {
-            if (authContext is AuthContext mutable)
-            {
-                mutable.IsAuthenticated = false;
-                mutable.BypassTenantFilter = IsBypassRoute(path);
             }
         }
 
@@ -183,45 +152,11 @@ public partial class AuthContextMiddleware
                path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsTokenRequiredEndpoint(string method, string path)
+    private static bool IsTokenRequiredEndpoint(string path)
     {
-        if (IsAnonymousEndpoint(path))
-        {
-            return false;
-        }
-
-        if (path.Equals("/api/v1/auth/switch-context", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.Equals("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.Equals("/api/v1/tenants", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.Equals("/api/v1/economic-groups", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.StartsWith("/api/v1/tenants/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/members", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.StartsWith("/api/v1/tenants/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/status", StringComparison.OrdinalIgnoreCase) && method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (path.StartsWith("/api/v1/users/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/status", StringComparison.OrdinalIgnoreCase) && method.Equals("PATCH", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        // Also if route is protected prefix
-        if (path.Equals("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/auth/switch-context", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/tenants", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/roles", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsBypassRoute(string path)
-    {
-        return path.StartsWith("/api/v1/auth/", StringComparison.OrdinalIgnoreCase);
+        return path.Equals("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase);
     }
 
     private static ParsedClaims ParseAndValidateClaims(JsonWebToken jwt)
@@ -243,64 +178,6 @@ public partial class AuthContextMiddleware
                 throw new ApiErrorException("ERR-AUTH-002");
             }
 
-            var viewModeStr = root.GetProperty("view_mode").GetString()!;
-            if (!Enum.TryParse<ViewMode>(viewModeStr, false, out var viewMode))
-            {
-                throw new ApiErrorException("ERR-AUTH-002");
-            }
-
-            Guid? groupId = null;
-            if (root.TryGetProperty("group_id", out var gElem) && gElem.ValueKind == JsonValueKind.String)
-            {
-                groupId = Guid.Parse(gElem.GetString()!);
-            }
-
-            Guid? tenantId = null;
-            if (root.TryGetProperty("tenant_id", out var tElem) && tElem.ValueKind == JsonValueKind.String)
-            {
-                tenantId = Guid.Parse(tElem.GetString()!);
-            }
-
-            var allowedTenants = new List<Guid>();
-            if (root.TryGetProperty("allowed_tenants", out var aElem) && aElem.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var elem in aElem.EnumerateArray())
-                {
-                    allowedTenants.Add(Guid.Parse(elem.GetString()!));
-                }
-            }
-
-            OperationalScope? activeScope = null;
-            if (root.TryGetProperty("active_scope", out var sElem) && sElem.ValueKind == JsonValueKind.String)
-            {
-                if (Enum.TryParse<OperationalScope>(sElem.GetString(), false, out var parsedScope))
-                {
-                    activeScope = parsedScope;
-                }
-                else
-                {
-                    throw new ApiErrorException("ERR-AUTH-002");
-                }
-            }
-
-            var roles = new List<string>();
-            if (root.TryGetProperty("roles", out var rElem) && rElem.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var elem in rElem.EnumerateArray())
-                {
-                    roles.Add(elem.GetString()!);
-                }
-            }
-
-            var permissions = new List<string>();
-            if (root.TryGetProperty("permissions", out var pElem) && pElem.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var elem in pElem.EnumerateArray())
-                {
-                    permissions.Add(elem.GetString()!);
-                }
-            }
-
             // A sessão é obrigatória, e token com delegação (act) não é aceito.
             if (root.TryGetProperty("act", out _))
             {
@@ -309,42 +186,7 @@ public partial class AuthContextMiddleware
 
             var familyId = Guid.Parse(root.GetProperty("fid").GetString()!);
 
-            if (viewMode == ViewMode.NONE)
-            {
-                if (groupId != null || tenantId != null || allowedTenants.Count > 0 || activeScope != null || roles.Count > 0 || permissions.Count > 0)
-                {
-                    throw new ApiErrorException("ERR-AUTH-002");
-                }
-            }
-            else if (viewMode == ViewMode.SINGLE)
-            {
-                if (groupId == null || tenantId == null || activeScope == null || allowedTenants.Count != 1 || allowedTenants[0] != tenantId)
-                {
-                    throw new ApiErrorException("ERR-AUTH-002");
-                }
-            }
-            else if (viewMode == ViewMode.MACRO_GROUP)
-            {
-                if (groupId == null || tenantId != null || activeScope == null || allowedTenants.Count is < 1 or > 50)
-                {
-                    throw new ApiErrorException("ERR-AUTH-002");
-                }
-            }
-
-            return new ParsedClaims(
-                jti,
-                sub,
-                iat,
-                exp,
-                platformRole,
-                viewMode,
-                groupId,
-                tenantId,
-                allowedTenants,
-                activeScope,
-                roles,
-                permissions,
-                familyId);
+            return new ParsedClaims(jti, sub, iat, exp, platformRole, familyId);
         }
         catch (Exception ex) when (ex is not ApiErrorException)
         {
@@ -358,12 +200,5 @@ public partial class AuthContextMiddleware
         long Iat,
         long Exp,
         PlatformRole PlatformRole,
-        ViewMode ViewMode,
-        Guid? GroupId,
-        Guid? TenantId,
-        IReadOnlyList<Guid> AllowedTenants,
-        OperationalScope? ActiveScope,
-        IReadOnlyList<string> Roles,
-        IReadOnlyList<string> Permissions,
         Guid FamilyId);
 }

@@ -37,8 +37,6 @@ public static class ReissueTemporaryPasswordEndpoint
 
         await StrictJson.ReadObjectAsync(httpContext.Request, NoKeys);
 
-        WriteGuard.RequirePlatformAdmin(authContext);
-
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
         var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, cancellationToken);
@@ -46,7 +44,7 @@ public static class ReissueTemporaryPasswordEndpoint
         {
             case ReissueOutcome.NotPending:
             case ReissueOutcome.Suspended:
-                throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
+                throw new ApiErrorException("ERR-CTX-007", "Permissão insuficiente");
             case ReissueOutcome.NotFound:
                 throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
         }

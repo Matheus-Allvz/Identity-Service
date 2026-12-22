@@ -1,9 +1,8 @@
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento.Interface;
 
 namespace IdentityService.Modules.M11Esquema.Persistence.Entities;
 
-public class TenantMember : ITenantScoped
+public class TenantMember
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }

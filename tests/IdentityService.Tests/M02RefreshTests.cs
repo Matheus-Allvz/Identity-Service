@@ -7,7 +7,6 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M02Refresh.Interface;
-using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
@@ -15,12 +14,12 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
 using Xunit;
@@ -55,18 +54,15 @@ public class M02RefreshTests
         builder.Services.AddM00Transversal(builder.Configuration);
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
-        builder.Services.AddM03Contexto();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
 
         var app = builder.Build();
         app.UseM00Transversal();
         app.MapM01Login();
         app.MapM02Refresh();
-        app.MapM03Contexto();
         app.MapM07Chaves();
         app.MapM09Logout();
 
@@ -82,24 +78,18 @@ public class M02RefreshTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_04_1_Borda_RotacaoComSucessoERecalculoDePermissoes()
+    public async Task CA_04_1_Borda_RotacaoComSucesso_MantemAFamiliaNoToken()
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
 
         var (rawToken, tokenHash) = GenerateTestToken();
         var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
 
         await using (var db = _fixture.CreateDbContext())
         {
-            var group = new EconomicGroup { Id = groupId, Name = "Grupo Teste 01", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var tenant = new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "Tenant Teste 01", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var scope = new TenantScope { Id = Guid.NewGuid(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now };
             var user = new UserAccount { Id = userId, Email = "u1@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 01", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
-            var member = new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
 
             var rt = new RefreshToken
             {
@@ -108,20 +98,11 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = tokenHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.SINGLE,
-                GroupId = groupId,
-                ActiveTenantId = tenantId,
-                AllowedTenants = [tenantId],
-                ActiveScope = OperationalScope.BUYER,
                 CreatedAt = now,
                 ExpiresAt = now.AddSeconds(604800)
             };
 
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.TenantScopes.Add(scope);
             db.UserAccounts.Add(user);
-            db.TenantMembers.Add(member);
             db.RefreshTokens.Add(rt);
             await db.SaveChangesAsync();
         }
@@ -147,6 +128,9 @@ public class M02RefreshTests
         var newRefreshToken = root.GetProperty("refresh_token").GetString();
         Assert.NotNull(newRefreshToken);
         Assert.NotEqual(rawToken, newRefreshToken);
+        var accessToken = new JsonWebToken(root.GetProperty("access_token").GetString());
+        Assert.Equal((userId.ToString("D"), familyId.ToString("D"), "NONE"),
+            (accessToken.Subject, accessToken.GetClaim("fid").Value, accessToken.GetClaim("platform_role").Value));
 
         await using (var db = _fixture.CreateDbContext())
         {
@@ -210,7 +194,6 @@ public class M02RefreshTests
                 TokenHash = consumedHash,
                 Status = RefreshTokenStatus.CONSUMED,
                 ReplacedById = rtActiveId,
-                ViewMode = ViewMode.NONE,
                 CreatedAt = now.AddMinutes(-5),
                 ExpiresAt = now.AddSeconds(604800),
                 ConsumedAt = now.AddMinutes(-2)
@@ -223,7 +206,6 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = activeHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.NONE,
                 CreatedAt = now.AddMinutes(-2),
                 ExpiresAt = now.AddSeconds(604800)
             };
@@ -265,31 +247,20 @@ public class M02RefreshTests
         Assert.True(denylistVal.HasValue);
     }
 
-    [Theory(Timeout = 60000)]
+    [Fact(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    [InlineData("USER_SUSPENDED", "ERR-AUTH-004")]
-    [InlineData("TENANT_SUSP", "ERR-CTX-002")]
-    public async Task CA_04_4_Borda_RevalidacaoDeContextoReprovadaRevogaFamiliaERetorna403(string motivo, string codigo)
+    public async Task CA_04_4_Borda_ContaSuspensaRevogaFamiliaERetorna403()
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
 
         var (rawToken, tokenHash) = GenerateTestToken();
         var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
 
         await using (var db = _fixture.CreateDbContext())
         {
-            var group = new EconomicGroup { Id = groupId, Name = "Grupo Teste 01", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var tenantStatus = motivo == "TENANT_SUSP" ? EntityStatus.SUSPENDED : EntityStatus.ACTIVE;
-            var userStatus = motivo == "USER_SUSPENDED" ? UserStatus.SUSPENDED : UserStatus.ACTIVE;
-
-            var tenant = new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "Tenant Teste 01", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = tenantStatus, CreatedAt = now, UpdatedAt = now };
-            var scope = new TenantScope { Id = Guid.NewGuid(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now };
-            var user = new UserAccount { Id = userId, Email = "u1@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 01", Status = userStatus, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
-            var member = new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
+            var user = new UserAccount { Id = userId, Email = "u1@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Teste 01", Status = UserStatus.SUSPENDED, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
 
             var rt = new RefreshToken
             {
@@ -298,20 +269,11 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = tokenHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.SINGLE,
-                GroupId = groupId,
-                ActiveTenantId = tenantId,
-                AllowedTenants = [tenantId],
-                ActiveScope = OperationalScope.BUYER,
                 CreatedAt = now,
                 ExpiresAt = now.AddSeconds(604800)
             };
 
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.TenantScopes.Add(scope);
             db.UserAccounts.Add(user);
-            db.TenantMembers.Add(member);
             db.RefreshTokens.Add(rt);
             await db.SaveChangesAsync();
         }
@@ -328,7 +290,7 @@ public class M02RefreshTests
 
         var json = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(json);
-        Assert.Equal(codigo, doc.RootElement.GetProperty("code").GetString());
+        Assert.Equal("ERR-AUTH-004", doc.RootElement.GetProperty("code").GetString());
 
         await using (var db = _fixture.CreateDbContext())
         {
@@ -357,7 +319,6 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = tokenHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.NONE,
                 CreatedAt = now.AddSeconds(-604800),
                 ExpiresAt = now // Fronteira exata
             };
@@ -410,7 +371,6 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = tokenHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.NONE,
                 CreatedAt = now,
                 ExpiresAt = now.AddSeconds(604800)
             };
@@ -509,7 +469,6 @@ public class M02RefreshTests
                 UserId = userId,
                 TokenHash = tokenHash,
                 Status = RefreshTokenStatus.ACTIVE,
-                ViewMode = ViewMode.NONE,
                 CreatedAt = now,
                 ExpiresAt = now.AddSeconds(604800)
             };

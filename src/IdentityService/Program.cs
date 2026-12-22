@@ -5,16 +5,11 @@ using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
-using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M04Tenants;
-using IdentityService.Modules.M05Membros;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema;
-using IdentityService.Modules.M12EstadoTenant;
-using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M15Docs;
 
 // Subcomando da imagem (T-002): imprime o hash Argon2id da senha lida da entrada padrão e sai, sem subir o servidor.
@@ -56,16 +51,11 @@ if (!isTesting)
 builder.Services.AddM00Transversal(builder.Configuration);
 builder.Services.AddM01Login(builder.Configuration);
 builder.Services.AddM02Refresh();
-builder.Services.AddM03Contexto();
-builder.Services.AddM04Tenants();
-builder.Services.AddM05Membros();
 builder.Services.AddM07Chaves();
 builder.Services.AddM08Acessos();
 builder.Services.AddM09Logout();
 builder.Services.AddM10EstadoUsuario();
 builder.Services.AddM11Esquema(builder.Configuration);
-builder.Services.AddM12EstadoTenant();
-builder.Services.AddM13Isolamento();
 
 // NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
 // (nunca o valor; a chave do Resend nunca vai para log). Em Testing a exceção sobe para o host de teste.
@@ -178,13 +168,9 @@ app.UseM00Transversal();
 // Endpoints dos módulos
 app.MapM01Login();
 app.MapM02Refresh();
-app.MapM03Contexto();
-app.MapM04Tenants();
-app.MapM05Membros();
 app.MapM07Chaves();
 app.MapM09Logout();
 app.MapM10EstadoUsuario();
-app.MapM12EstadoTenant();
 app.MapM15Docs(app.Configuration);
 app.MapM00Auditoria();
 app.MapM00Metrics();

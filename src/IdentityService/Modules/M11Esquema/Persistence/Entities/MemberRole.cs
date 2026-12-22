@@ -1,8 +1,7 @@
-using IdentityService.Modules.M13Isolamento.Interface;
 
 namespace IdentityService.Modules.M11Esquema.Persistence.Entities;
 
-public class MemberRole : ITenantScoped
+public class MemberRole
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }

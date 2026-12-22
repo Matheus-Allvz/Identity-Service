@@ -241,22 +241,10 @@ public class M00TransversalTests
         await app.StartAsync();
 
         var issuer = new TokenIssuer(_signingKey, _timeProvider, builder.Configuration);
-        var tenantId = Guid.NewGuid();
         var sub = Guid.NewGuid();
         var familyId = Guid.NewGuid();
 
-        var claims = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: familyId,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "BUYER_OPERATOR" },
-            Permissions: new[] { "orders:read" }
-        );
+        var claims = new AccessTokenClaims(Sub: sub, FamilyId: familyId, PlatformRole: PlatformRole.NONE);
 
         var token = issuer.Issue(claims);
         var client = app.GetTestClient();
@@ -303,12 +291,11 @@ public class M00TransversalTests
         var authContext = new AuthContext
         {
             UserId = null,
-            ActiveTenantId = null,
             IpAddress = "198.51.100.42",
             CorrelationId = Guid.CreateVersion7()
         };
 
-        await using var dbContext = _fixture.CreateDbContext(authContext);
+        await using var dbContext = _fixture.CreateDbContext();
         var auditLog = new AuditLog(dbContext, authContext, _timeProvider);
 
         var details = new Dictionary<string, object?>
@@ -321,9 +308,9 @@ public class M00TransversalTests
             AuditEventType.LOGIN_SUCCESS,
             authContext.UserId,
             null,
-            authContext.ActiveTenantId,
-            authContext.GroupId,
-            "TICKET-9999",
+            null,
+            null,
+            null,
             details);
 
         await dbContext.SaveChangesAsync();
@@ -355,19 +342,7 @@ public class M00TransversalTests
         await app.StartAsync();
 
         var issuer = new TokenIssuer(_signingKey, _timeProvider, builder.Configuration);
-        var tenantId = Guid.NewGuid();
-        var claims = new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "BUYER_OPERATOR" },
-            Permissions: new[] { "orders:read" }
-        );
+        var claims = new AccessTokenClaims(Sub: Guid.NewGuid(), FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE);
 
         var token = issuer.Issue(claims);
         var parts = token.AccessToken.Split('.');

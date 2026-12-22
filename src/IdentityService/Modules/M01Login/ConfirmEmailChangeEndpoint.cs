@@ -133,7 +133,7 @@ public static class ConfirmEmailChangeEndpoint
             throw Conflict();
         }
 
-        // C4 em todos os tenants (AC-007.8), depois da gravação do e-mail e antes do commit: Redis fora → 503 e desfaz.
+        // C4 em todas as sessões (AC-007.8), depois da gravação do e-mail e antes do commit: Redis fora → 503 e desfaz.
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
 
         await tx.CommitAsync(cancellationToken);

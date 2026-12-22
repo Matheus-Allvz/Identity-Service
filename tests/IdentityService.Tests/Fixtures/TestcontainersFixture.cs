@@ -1,9 +1,5 @@
-using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M11Esquema.Persistence;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M13Isolamento.Interface;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
@@ -54,24 +50,11 @@ public class TestcontainersFixture : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public IdentityDbContext CreateDbContext(IAuthContext? authContext = null)
-    {
-        var optionsBuilder = new DbContextOptionsBuilder<IdentityDbContext>();
-        optionsBuilder.UseNpgsql(GetConnectionString())
-            .UseSnakeCaseNamingConvention();
-
-        var isolation = new TenantIsolation();
-        if (authContext != null)
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(authContext);
-            services.AddSingleton<ITenantIsolation>(isolation);
-            var sp = services.BuildServiceProvider();
-            optionsBuilder.AddInterceptors(isolation.CreateInterceptors(sp));
-        }
-
-        return new IdentityDbContext(optionsBuilder.Options, authContext, isolation);
-    }
+    public IdentityDbContext CreateDbContext() =>
+        new(new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseNpgsql(GetConnectionString())
+            .UseSnakeCaseNamingConvention()
+            .Options);
 }
 
 [CollectionDefinition("SharedContainers")]

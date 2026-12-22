@@ -93,23 +93,10 @@ public class M15DocsTests
             Assert.Contains(route, mapped);
             Assert.Contains(route, documented);
         }
-
-        // NEW-10: a rota do primeiro admin e da carga pela API também, explicitamente. Se uma faltar no código
-        // ou no documento, este teste falha (além da igualdade acima).
-        foreach (var route in NewTenRoutes)
-        {
-            Assert.Contains(route, mapped);
-            Assert.Contains(route, documented);
-        }
     }
 
-    private static readonly string[] NewTenRoutes =
-    [
-        "POST /api/v1/economic-groups"
-    ];
-
     [Fact(Timeout = 60000)]
-    public async Task CA_QW04_2b_Contrato_RotasDeContaEGrupo_CorpoSucessoErrosECabecalhosDeSenha()
+    public async Task CA_QW04_2b_Contrato_RotasDeConta_CorpoSucessoErrosECabecalhosDeSenha()
     {
         await using var factory = CreateFactory();
         var text = await factory.CreateClient().GetStringAsync("/openapi.json");
@@ -119,7 +106,6 @@ public class M15DocsTests
         // código de resposta -> faz parte do contrato real de cada rota
         var expected = new Dictionary<string, string[]>
         {
-            ["/api/v1/economic-groups"] = ["201", "400", "401", "403", "409"],
             ["/api/v1/users"] = ["201", "400", "401", "403", "409", "422", "503"],
             ["/api/v1/users/{user_id}/invite"] = ["202", "400", "401", "403", "404", "503"],
             ["/api/v1/users/{user_id}/temporary-password"] = ["200", "400", "401", "403", "404"]
@@ -146,15 +132,7 @@ public class M15DocsTests
             Assert.Equal("no-cache", headers.GetProperty("Pragma").GetProperty("schema").GetProperty("const").GetString());
         }
 
-        // A descrição dos erros não herda texto de tenant ou grupo nas rotas de conta (EP-54).
         var reissue = paths.GetProperty("/api/v1/users/{user_id}/temporary-password").GetProperty("post").GetProperty("responses");
-        foreach (var code in new[] { "403", "404" })
-        {
-            var description = reissue.GetProperty(code).GetProperty("description").GetString()!;
-            Assert.DoesNotContain("tenant ou grupo", description);
-            Assert.DoesNotContain("outro tenant", description);
-        }
-
         Assert.Contains("excluída", reissue.GetProperty("404").GetProperty("description").GetString());
 
         // temporary_password só aparece como placeholder, nunca como valor real.

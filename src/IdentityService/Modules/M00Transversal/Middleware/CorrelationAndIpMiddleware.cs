@@ -33,10 +33,7 @@ public class CorrelationAndIpMiddleware
         using (logger.BeginScope(new Dictionary<string, object?>
         {
             ["correlation_id"] = correlationId.ToString("D"),
-            ["user_id"] = authContext.UserId?.ToString("D"),
-            ["tenant_id"] = authContext.ActiveTenantId?.ToString("D"),
-            ["group_id"] = authContext.GroupId?.ToString("D"),
-            ["active_scope"] = authContext.ActiveScope?.ToString()
+            ["user_id"] = authContext.UserId?.ToString("D")
         }))
         {
             await _next(context);

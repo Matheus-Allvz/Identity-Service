@@ -34,8 +34,8 @@ public static class LogoutEndpoint
             AuditEventType.LOGOUT,
             authContext.UserId,
             actorUserId: null,
-            authContext.ActiveTenantId,
-            authContext.GroupId,
+            tenantId: null,
+            groupId: null,
             ticketId: null,
             null);
 

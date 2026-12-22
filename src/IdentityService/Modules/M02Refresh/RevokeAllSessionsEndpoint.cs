@@ -28,19 +28,21 @@ public static class RevokeAllSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var (_, allowed) = await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, cancellationToken);
+        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        if (!isSelf && !await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken))
+        {
+            throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
+        }
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var revoked = await revoker.RevokeAsync(
-            allowed is null ? RevocationOperation.UserEverywhere : RevocationOperation.UserInTenants,
-            targetUserId, tenantIds: allowed, cancellationToken: cancellationToken);
+            RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
         auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null, null, null,
-            new { scope = allowed is null ? "ALL" : "TENANT", sessions_revoked = revoked });
+            new { scope = "ALL", sessions_revoked = revoked });
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new { sessions_revoked = revoked });
     }
-
 }

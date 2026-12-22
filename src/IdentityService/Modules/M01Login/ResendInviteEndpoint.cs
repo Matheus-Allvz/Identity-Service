@@ -40,8 +40,6 @@ public static class ResendInviteEndpoint
 
         await StrictJson.ReadObjectAsync(httpContext.Request, NoKeys);
 
-        WriteGuard.RequirePlatformAdmin(authContext);
-
         if (!await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken))
         {
             throw NotFound();
@@ -69,7 +67,7 @@ public static class ResendInviteEndpoint
             case ReissueOutcome.NotFound:
                 throw NotFound();
             case ReissueOutcome.Suspended:
-                throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
+                throw new ApiErrorException("ERR-CTX-007", "Permissão insuficiente");
         }
 
         await dbContext.UserAccounts

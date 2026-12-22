@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -42,8 +41,6 @@ public static partial class AnonymizeUserEndpoint
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
             throw Invalid();
 
-        // C14: só PLATFORM_ADMIN → senão 403 (AC-015.11).
-        WriteGuard.RequirePlatformAdmin(authContext);
         var actorUserId = authContext.UserId!.Value;
 
         var ticketId = await ReadTicketAsync(httpContext.Request, cancellationToken);
@@ -54,7 +51,7 @@ public static partial class AnonymizeUserEndpoint
         await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
 
         if (targetUserId == actorUserId)
-            throw MemberProtection.Refuse("self_target");
+            throw ProtectionRules.Refuse("self_target");
 
         var exists = await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken);
         if (!exists)
@@ -82,7 +79,7 @@ public static partial class AnonymizeUserEndpoint
                 return Results.NoContent();
         }
 
-        // Passo 4: IP de origem das famílias e revogação em todos os tenants (C4).
+        // Passo 4: IP de origem das famílias e revogação de todas (C4).
         await dbContext.RefreshTokens.Where(r => r.UserId == targetUserId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.OriginIp, (string?)null), cancellationToken);
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);

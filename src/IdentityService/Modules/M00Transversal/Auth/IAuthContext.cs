@@ -7,20 +7,10 @@ public interface IAuthContext
     string? Jti { get; }
     Guid? UserId { get; }
     Guid? FamilyId { get; }
-    Guid? GroupId { get; }
-    Guid? ActiveTenantId { get; }
     long? Iat { get; }
     long? Exp { get; }
     PlatformRole? PlatformRole { get; }
-    ViewMode? ViewMode { get; }
-    OperationalScope? ActiveScope { get; }
-    IReadOnlyList<Guid> AllowedTenants { get; }
-    IReadOnlyList<string> Roles { get; }
-    IReadOnlyList<string> Permissions { get; }
     bool IsAuthenticated { get; }
-    bool BypassTenantFilter { get; }
     Guid CorrelationId { get; }
     string IpAddress { get; }
-    IReadOnlySet<Guid> WriteTenants { get; }
-    void AuthorizeTenantWrite(Guid tenantId);
 }

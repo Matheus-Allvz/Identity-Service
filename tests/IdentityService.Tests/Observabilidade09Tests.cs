@@ -102,15 +102,15 @@ public class Observabilidade09Tests
         var client = factory.CreateClient();
         var a = Guid.NewGuid();
         var b = Guid.NewGuid();
-        await client.PostAsync($"/api/v1/tenants/{a:D}/members", new StringContent("{}", Encoding.UTF8, "application/json"));
-        await client.PostAsync($"/api/v1/tenants/{b:D}/members", new StringContent("{}", Encoding.UTF8, "application/json"));
+        await client.PostAsync($"/api/v1/users/{a:D}/invite", new StringContent("{}", Encoding.UTF8, "application/json"));
+        await client.PostAsync($"/api/v1/users/{b:D}/invite", new StringContent("{}", Encoding.UTF8, "application/json"));
 
         var body = await MetricsAsync(client);
         var series = body.Split('\n')
-            .Where(l => l.StartsWith("http_requests_total{") && l.Contains("method=\"POST\"") && l.Contains("/members"))
+            .Where(l => l.StartsWith("http_requests_total{") && l.Contains("/users/"))
             .ToArray();
         Assert.Single(series);
-        Assert.Contains("path=\"/api/v1/tenants/{tenant_id}/members\"", series[0]);
+        Assert.Contains("path=\"/api/v1/users/{user_id}/invite\"", series[0]);
         Assert.DoesNotContain(a.ToString("D"), body);
         Assert.DoesNotContain(b.ToString("D"), body);
     }

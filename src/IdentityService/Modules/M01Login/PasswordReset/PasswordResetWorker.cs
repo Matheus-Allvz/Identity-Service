@@ -86,11 +86,7 @@ public sealed class PasswordResetWorker : BackgroundService
 
         using (var scope = _scopeFactory.CreateScope())
         {
-            // Contexto explícito, sem tenants e sem bypass; user_account não tem RLS.
             var authContext = (AuthContext)scope.ServiceProvider.GetRequiredService<IAuthContext>();
-            authContext.BypassTenantFilter = false;
-            authContext.IsAuthenticated = false;
-            authContext.AllowedTenants = [];
             authContext.CorrelationId = item.CorrelationId;
 
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();

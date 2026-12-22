@@ -47,10 +47,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     public async Task CA_01_1_AutenticacaoComSucessoEEmissaoDeSessaoInicial()
     {
         var userId = Guid.Parse("01900000-0000-7000-8000-000000000001");
-        var groupId = Guid.Parse("01900000-0000-7000-8000-000000000050");
-        var tenantId = Guid.Parse("01900000-0000-7000-8000-000000000100");
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
 
         var password = "PasswordSegura123!";
         var passwordHash = await DbHelper.GerarPasswordHashArgon2idAsync(password);
@@ -64,11 +60,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             status: "ACTIVE",
             failedLoginAttempts: 0);
 
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Alfa", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000001000101", "Tenant Alfa", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
 
         var payload = new
         {
@@ -109,13 +100,12 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         Assert.Equal("Utilizador Teste", userProp.GetProperty("name").GetString());
         Assert.Equal("NONE", userProp.GetProperty("platform_role").GetString());
 
-        var contexts = root.GetProperty("available_contexts");
-        Assert.True(contexts.GetArrayLength() >= 1);
+        Assert.False(root.TryGetProperty("available_contexts", out _));
 
-        // Valida que o token emitido possui view_mode = NONE
+        // O token emitido só leva a conta, a sessão, o papel de plataforma e as claims do protocolo
         var handler = new JsonWebTokenHandler();
         var jwt = handler.ReadJsonWebToken(accessToken);
-        Assert.Equal("NONE", jwt.GetClaim("view_mode").Value);
+        Assert.Equal(["aud", "exp", "fid", "iat", "iss", "jti", "platform_role", "sub"], jwt.Claims.Select(c => c.Type).Order());
 
         // Valida banco: failed_login_attempts zerado
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
@@ -232,7 +222,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -411,14 +400,10 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
 
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
-    public async Task CA_04_1_RotacaoComSucessoERecalculoDePermissoes()
+    public async Task CA_04_1_RotacaoComSucesso()
     {
         var userId = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
         var familyId = Guid.Parse("0192e2c0-00f1-7000-8000-0000000000f1");
-        var groupId = Guid.Parse("0192e2c0-0091-7000-8000-000000000001");
-        var tenantId = Guid.Parse("0192e2c0-0010-7000-8000-000000000010");
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
 
         var rtRaw = TokenHelper.GerarRefreshTokenAleatorio();
         Assert.Equal(43, rtRaw.Length);
@@ -426,11 +411,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         var agora = DateTimeOffset.UtcNow;
 
         await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "utilizador04@example.test", "hash", "User 04", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Beta", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000002000102", "Tenant Beta", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
 
         await DbHelper.InserirRefreshTokenAsync(
             _fixture.ConnectionString,
@@ -439,13 +419,8 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "SINGLE",
             expiresAt: agora.AddDays(7),
-            createdAt: agora,
-            groupId: groupId,
-            activeTenantId: tenantId,
-            allowedTenants: new[] { tenantId },
-            activeScope: "BUYER");
+            createdAt: agora);
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh")
         {
@@ -483,13 +458,12 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         var replacedById = reader.GetGuid(1);
         await reader.CloseAsync();
 
-        await using var cmdFilho = new NpgsqlCommand("SELECT status, family_id, view_mode FROM refresh_token WHERE id = @id", conn);
+        await using var cmdFilho = new NpgsqlCommand("SELECT status, family_id FROM refresh_token WHERE id = @id", conn);
         cmdFilho.Parameters.AddWithValue("id", replacedById);
         await using var readerFilho = await cmdFilho.ExecuteReaderAsync();
         Assert.True(await readerFilho.ReadAsync());
         Assert.Equal("ACTIVE", readerFilho.GetString(0));
         Assert.Equal(familyId, readerFilho.GetGuid(1));
-        Assert.Equal("SINGLE", readerFilho.GetString(2));
         await readerFilho.CloseAsync();
 
         // Valida auditoria TOKEN_REFRESHED
@@ -549,7 +523,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtActHash,
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora.AddMinutes(-1));
 
@@ -560,7 +533,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtOldHash,
             status: "CONSUMED",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora.AddMinutes(-5),
             replacedById: idAct,
@@ -594,30 +566,16 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         Assert.True(auditReuse >= 1);
     }
 
-    [Theory(Timeout = 60000)]
+    [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
     [Trait("Critico", "sim")]
-    [InlineData("USER_SUSPENDED", "ERR-AUTH-004")]
-    [InlineData("TENANT_SUSP", "ERR-CTX-002")]
-    public async Task CA_04_4_RevalidacaoDeContextoReprovadaRevogaFamiliaERetorna403(string motivo, string codigoEsperado)
+    public async Task CA_04_4_ContaSuspensaRevogaFamiliaERetorna403()
     {
         var userId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
         var agora = DateTimeOffset.UtcNow;
 
-        var userStatus = motivo == "USER_SUSPENDED" ? "SUSPENDED" : "ACTIVE";
-        var tenantStatus = motivo == "TENANT_SUSP" ? "SUSPENDED" : "ACTIVE";
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, $"val_{motivo.ToLowerInvariant()}@example.test", "hash", "User Val", userStatus);
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Val", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000003000103", "Tenant Val", "HQ", status: tenantStatus);
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
+        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "val_suspensa@example.test", "hash", "User Val", "SUSPENDED");
 
         var rtRaw = TokenHelper.GerarRefreshTokenAleatorio();
         var rtHash = TokenHelper.CalcularSha256Hex(rtRaw);
@@ -629,13 +587,8 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "SINGLE",
             expiresAt: agora.AddDays(7),
-            createdAt: agora,
-            groupId: groupId,
-            activeTenantId: tenantId,
-            allowedTenants: new[] { tenantId },
-            activeScope: "BUYER");
+            createdAt: agora);
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh")
         {
@@ -648,7 +601,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         var json = await res.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        Assert.Equal(codigoEsperado, root.GetProperty("code").GetString());
+        Assert.Equal("ERR-AUTH-004", root.GetProperty("code").GetString());
 
         // Valida que a família foi revogada
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
@@ -680,7 +633,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddSeconds(-1),
             createdAt: agora.AddDays(-7));
 
@@ -719,7 +671,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -757,15 +708,15 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         // 1 ACTIVE e 2 CONSUMED
         await DbHelper.InserirRefreshTokenAsync(
             _fixture.ConnectionString, Guid.NewGuid(), familyId, userId, TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
-            "ACTIVE", "NONE", agora.AddDays(7), agora);
+            "ACTIVE", agora.AddDays(7), agora);
 
         await DbHelper.InserirRefreshTokenAsync(
             _fixture.ConnectionString, Guid.NewGuid(), familyId, userId, TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
-            "CONSUMED", "NONE", agora.AddDays(7), agora.AddMinutes(-10), consumedAt: agora.AddMinutes(-5));
+            "CONSUMED", agora.AddDays(7), agora.AddMinutes(-10), consumedAt: agora.AddMinutes(-5));
 
         await DbHelper.InserirRefreshTokenAsync(
             _fixture.ConnectionString, Guid.NewGuid(), familyId, userId, TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
-            "CONSUMED", "NONE", agora.AddDays(7), agora.AddMinutes(-20), consumedAt: agora.AddMinutes(-15));
+            "CONSUMED", agora.AddDays(7), agora.AddMinutes(-20), consumedAt: agora.AddMinutes(-15));
 
         // Executa revogação diretamente ou via DI
         var sessionStore = ServiceReflectionHelper.ObterServicoPorNome(_fixture.Factory.Services, "ISessionStore");
@@ -814,7 +765,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             rtHash,
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -858,525 +808,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
 
     #endregion
 
-    #region M-03 · Troca de Contexto (CA-02.1 a CA-02.4, CA-03.1 a CA-03.4)
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    public async Task CA_02_1_TrocaParaSingleNoUltimoSegundoDoToken()
-    {
-        var userId = Guid.Parse("018f0002-0000-7000-8000-000000000001");
-        var groupId = Guid.Parse("018f0002-0000-7000-8000-000000000050");
-        var tenantId = Guid.Parse("018f0002-0000-7000-8000-000000000010");
-        var familyId = Guid.NewGuid();
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "single@example.test", "hash", "User Single", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Single", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000004000104", "Tenant Single", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-
-        var rtHash = TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio());
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyId,
-            userId,
-            rtHash,
-            status: "ACTIVE",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora);
-
-        var jtiEntrada = "JTI-1-SINGLE-TEST";
-        // expiração em 1 segundo
-        var token = _fixture.CunharTokenSessao(
-            jti: jtiEntrada,
-            sub: userId.ToString("D"),
-            fid: familyId.ToString("D"),
-            iat: agoraUnix - 899,
-            exp: agoraUnix + 1,
-            viewMode: "NONE");
-
-        var payload = new
-        {
-            view_mode = "SINGLE",
-            target_scope = "BUYER",
-            target_tenant_id = tenantId.ToString("D")
-        };
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        Assert.Equal(900, root.GetProperty("expires_in").GetInt32());
-        var context = root.GetProperty("context");
-        Assert.Equal("SINGLE", context.GetProperty("view_mode").GetString());
-        Assert.Equal("BUYER", context.GetProperty("active_scope").GetString());
-        Assert.Equal(tenantId.ToString("D"), context.GetProperty("tenant_id").GetString());
-
-        // Valida que JTI-1 entrou na denylist do Redis
-        var db = _fixture.RedisMultiplexer.GetDatabase();
-        var isRevoked = await db.KeyExistsAsync($"denylist:jti:{jtiEntrada}");
-        Assert.True(isRevoked);
-
-        // Valida que refresh_token ativo da família foi atualizado
-        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
-        await conn.OpenAsync();
-        await using var cmdRt = new NpgsqlCommand("SELECT view_mode, active_tenant_id, active_scope FROM refresh_token WHERE family_id = @fid AND status = 'ACTIVE'", conn);
-        cmdRt.Parameters.AddWithValue("fid", familyId);
-        await using var reader = await cmdRt.ExecuteReaderAsync();
-        Assert.True(await reader.ReadAsync());
-        Assert.Equal("SINGLE", reader.GetString(0));
-        Assert.Equal(tenantId, reader.GetGuid(1));
-        Assert.Equal("BUYER", reader.GetString(2));
-    }
-
-    [Theory(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    [InlineData("{\"view_mode\":\"NONE\"}")]
-    [InlineData("{\"view_mode\":\"SINGLE\",\"target_tenants\":[\"01900000-0000-7000-8000-000000000010\"]}")]
-    [InlineData("{\"view_mode\":\"MACRO_GROUP\",\"target_tenant_id\":\"01900000-0000-7000-8000-000000000010\"}")]
-    [InlineData("{\"view_mode\":\"MACRO_GROUP\",\"target_group_id\":\"01900000-0000-7000-8000-000000000001\",\"target_tenants\":\"invalido\"}")]
-    public async Task CA_02_3_RejeicaoDePayloadInvalido(string corpoJson)
-    {
-        var userId = Guid.NewGuid();
-        var agoraUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var token = _fixture.CunharTokenSessao(
-            jti: Guid.NewGuid().ToString("D"),
-            sub: userId.ToString("D"),
-            fid: Guid.NewGuid().ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(corpoJson, Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal("ERR-VAL-001", doc.RootElement.GetProperty("code").GetString());
-    }
-
-    [Theory(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    [InlineData("inexistente", HttpStatusCode.Forbidden, "ERR-CTX-001")]
-    [InlineData("suspenso", HttpStatusCode.Forbidden, "ERR-CTX-002")]
-    [InlineData("sem_vinculo", HttpStatusCode.Forbidden, "ERR-CTX-001")]
-    [InlineData("vinculo_suspenso", HttpStatusCode.Forbidden, "ERR-CTX-001")]
-    [InlineData("sem_papeis", HttpStatusCode.Forbidden, "ERR-CTX-003")]
-    public async Task CA_02_4_InelegibilidadeEmSingle(string motivo, HttpStatusCode statusEsperado, string codigoEsperado)
-    {
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var familyId = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, $"ineleg_{motivo}@example.test", "hash", "User Ineleg", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Ineleg", "ACTIVE");
-
-        if (motivo != "inexistente")
-        {
-            var tenantStatus = motivo == "suspenso" ? "SUSPENDED" : "ACTIVE";
-            await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000005000105", "Tenant Ineleg", "HQ", status: tenantStatus);
-            await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-
-            if (motivo != "sem_vinculo")
-            {
-                var memberStatus = motivo == "vinculo_suspenso" ? "SUSPENDED" : "ACTIVE";
-                var memberId = Guid.NewGuid();
-                await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: memberStatus);
-
-                if (motivo != "sem_papeis")
-                {
-                    await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-                }
-            }
-        }
-
-        var rtHash = TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio());
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyId,
-            userId,
-            rtHash,
-            status: "ACTIVE",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora);
-
-        var token = _fixture.CunharTokenSessao(
-            jti: Guid.NewGuid().ToString("D"),
-            sub: userId.ToString("D"),
-            fid: familyId.ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        var payload = new
-        {
-            view_mode = "SINGLE",
-            target_scope = "BUYER",
-            target_tenant_id = tenantId.ToString("D")
-        };
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(statusEsperado, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal(codigoEsperado, doc.RootElement.GetProperty("code").GetString());
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    public async Task CA_03_1_TrocaParaMacroGroupNoLimiteDe50Tenants()
-    {
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var familyId = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "macro50@example.test", "hash", "User Macro50", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Macro50", "ACTIVE");
-
-        var tenantList = new List<Guid>();
-        for (int i = 1; i <= 50; i++)
-        {
-            var tId = Guid.NewGuid();
-            tenantList.Add(tId);
-            var cnpj = $"99000050{i:D6}";
-            await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tId, groupId, cnpj, $"Tenant {i}", "BRANCH", status: "ACTIVE");
-            await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tId, "BUYER", true);
-
-            var mId = Guid.NewGuid();
-            await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, mId, tId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-            await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, Guid.NewGuid(), tId, mId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-        }
-
-        var rtHash = TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio());
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyId,
-            userId,
-            rtHash,
-            status: "ACTIVE",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora);
-
-        var jtiEntrada = "JTI-2-MACRO50";
-        var token = _fixture.CunharTokenSessao(
-            jti: jtiEntrada,
-            sub: userId.ToString("D"),
-            fid: familyId.ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        var payload = new
-        {
-            view_mode = "MACRO_GROUP",
-            target_group_id = groupId.ToString("D"),
-            target_scope = "BUYER",
-            target_tenants = tenantList.Select(t => t.ToString("D")).ToArray()
-        };
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        var ctx = root.GetProperty("context");
-
-        Assert.Equal("MACRO_GROUP", ctx.GetProperty("view_mode").GetString());
-        var allowedTenants = ctx.GetProperty("allowed_tenants").EnumerateArray().Select(e => Guid.Parse(e.GetString()!)).ToList();
-        Assert.Equal(50, allowedTenants.Count);
-
-        // Valida que allowed_tenants está em ordem ascendente (PRS-24)
-        var sorted = allowedTenants.OrderBy(g => g).ToList();
-        Assert.True(allowedTenants.SequenceEqual(sorted));
-
-        // JTI anterior na denylist
-        var db = _fixture.RedisMultiplexer.GetDatabase();
-        var isRevoked = await db.KeyExistsAsync($"denylist:jti:{jtiEntrada}");
-        Assert.True(isRevoked);
-    }
-
-    [Theory(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    [Trait("Critico", "sim")]
-    [InlineData("array_vazio", HttpStatusCode.Forbidden, "ERR-CTX-004")]
-    [InlineData("tenant_outro_grupo", HttpStatusCode.Forbidden, "ERR-CTX-004")]
-    [InlineData("can_view_group_falso", HttpStatusCode.Forbidden, "ERR-CTX-004")]
-    [InlineData("permissões_vazias", HttpStatusCode.Forbidden, "ERR-CTX-003")]
-    [InlineData("tenant_duplicado", HttpStatusCode.Forbidden, "ERR-CTX-004")]
-    public async Task CA_03_2_InelegibilidadeEmMacroGroup(string motivo, HttpStatusCode statusEsperado, string codigoEsperado)
-    {
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var outroGroupId = Guid.NewGuid();
-        var familyId = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, $"macro_{motivo}@example.test", "hash", "User MacroIneleg", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Macro", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, outroGroupId, "Outro Grupo", "ACTIVE");
-
-        var tenant1 = Guid.NewGuid();
-        var tenant2 = Guid.NewGuid();
-
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenant1, groupId, "99000006000106", "Tenant 1", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant1, "BUYER", true);
-        var m1 = Guid.NewGuid();
-        var canViewGroup1 = motivo != "can_view_group_falso";
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, m1, tenant1, userId, isOwner: false, canViewGroup: canViewGroup1, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant1, m1, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-
-        var tenant2Group = motivo == "tenant_outro_grupo" ? outroGroupId : groupId;
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenant2, tenant2Group, "99000007000107", "Tenant 2", "BRANCH", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant2, "BUYER", true);
-        var m2 = Guid.NewGuid();
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, m2, tenant2, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-
-        if (motivo != "permissões_vazias")
-        {
-            await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, Guid.NewGuid(), tenant2, m2, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-        }
-
-        var rtHash = TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio());
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyId,
-            userId,
-            rtHash,
-            status: "ACTIVE",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora);
-
-        var token = _fixture.CunharTokenSessao(
-            jti: Guid.NewGuid().ToString("D"),
-            sub: userId.ToString("D"),
-            fid: familyId.ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        string[] targets;
-        if (motivo == "array_vazio")
-        {
-            targets = Array.Empty<string>();
-        }
-        else if (motivo == "tenant_duplicado")
-        {
-            targets = new[] { tenant1.ToString("D"), tenant1.ToString("D") };
-        }
-        else
-        {
-            targets = new[] { tenant1.ToString("D"), tenant2.ToString("D") };
-        }
-
-        var payload = new
-        {
-            view_mode = "MACRO_GROUP",
-            target_group_id = groupId.ToString("D"),
-            target_scope = "BUYER",
-            target_tenants = targets
-        };
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(statusEsperado, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal(codigoEsperado, doc.RootElement.GetProperty("code").GetString());
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    [Trait("Critico", "sim")]
-    public async Task CA_03_3_Rejeicao401SemRtAtivo()
-    {
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
-        var familyIdRevogada = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "semrt@example.test", "hash", "User SemRT", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo SemRT", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000007000107", "Tenant SemRT", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-
-        // Família com apenas token REVOKED (sem linha ACTIVE)
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyIdRevogada,
-            userId,
-            TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
-            status: "REVOKED",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora.AddDays(-1),
-            revokedAt: agora);
-
-        var token = _fixture.CunharTokenSessao(
-            jti: Guid.NewGuid().ToString("D"),
-            sub: userId.ToString("D"),
-            fid: familyIdRevogada.ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        var payload = new
-        {
-            view_mode = "SINGLE",
-            target_scope = "BUYER",
-            target_tenant_id = tenantId.ToString("D")
-        };
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
-
-        var json = await res.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F01")]
-    [Trait("Critico", "sim")]
-    public async Task CA_03_4_ConcorrenciaComMesmoToken()
-    {
-        var userId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var familyId = Guid.NewGuid();
-        var memberId = Guid.NewGuid();
-        var memberRoleId = Guid.NewGuid();
-        var agora = DateTimeOffset.UtcNow;
-        var agoraUnix = agora.ToUnixTimeSeconds();
-
-        await DbHelper.InserirUserAccountAsync(_fixture.ConnectionString, userId, "conctoken@example.test", "hash", "User ConcToken", "ACTIVE");
-        await DbHelper.InserirGrupoAsync(_fixture.ConnectionString, groupId, "Grupo Conc", "ACTIVE");
-        await DbHelper.InserirTenantAsync(_fixture.ConnectionString, tenantId, groupId, "99000008000108", "Tenant Conc", "HQ", status: "ACTIVE");
-        await DbHelper.InserirTenantScopeAsync(_fixture.ConnectionString, Guid.NewGuid(), tenantId, "BUYER", true);
-        await DbHelper.InserirTenantMemberAsync(_fixture.ConnectionString, memberId, tenantId, userId, isOwner: false, canViewGroup: true, status: "ACTIVE");
-        await DbHelper.InserirMemberRoleAsync(_fixture.ConnectionString, memberRoleId, tenantId, memberId, AcceptanceEnvironmentFixture.RoleBuyerOperatorId);
-
-        var rtHash = TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio());
-        await DbHelper.InserirRefreshTokenAsync(
-            _fixture.ConnectionString,
-            Guid.NewGuid(),
-            familyId,
-            userId,
-            rtHash,
-            status: "ACTIVE",
-            viewMode: "NONE",
-            expiresAt: agora.AddDays(7),
-            createdAt: agora);
-
-        var jti = "JTI-8-CONCURRENT";
-        var token = _fixture.CunharTokenSessao(
-            jti: jti,
-            sub: userId.ToString("D"),
-            fid: familyId.ToString("D"),
-            iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
-
-        var payload = new
-        {
-            view_mode = "SINGLE",
-            target_scope = "BUYER",
-            target_tenant_id = tenantId.ToString("D")
-        };
-
-        var resultados = new HttpResponseMessage[2];
-        await ConcurrencyHelper.ExecutarConcorrenteAsync(2, async (idx) =>
-        {
-            var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-            };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            resultados[idx] = await _fixture.Client.SendAsync(req);
-        });
-
-        var statusCodes = resultados.Select(r => r.StatusCode).ToList();
-        Assert.Contains(HttpStatusCode.OK, statusCodes);
-        Assert.Contains(HttpStatusCode.Unauthorized, statusCodes);
-
-        var failRes = resultados.First(r => r.StatusCode == HttpStatusCode.Unauthorized);
-        var failJson = await failRes.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(failJson);
-        Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
-
-        // JTI-8 na denylist
-        var db = _fixture.RedisMultiplexer.GetDatabase();
-        Assert.True(await db.KeyExistsAsync($"denylist:jti:{jti}"));
-    }
-
-    #endregion
-
     #region M-09 · Logout (CA-05.1 a CA-05.8)
 
     [Fact(Timeout = 60000)]
@@ -1398,7 +829,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -1409,7 +839,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
             status: "CONSUMED",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora.AddMinutes(-5),
             consumedAt: agora.AddMinutes(-1));
@@ -1420,8 +849,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: familyId.ToString("D"),
             iat: agoraUnix - 899,
-            exp: agoraUnix + 1,
-            viewMode: "NONE");
+            exp: agoraUnix + 1);
 
         // Corpo vazio de 0 bytes
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
@@ -1471,8 +899,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: Guid.NewGuid().ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
+            exp: agoraUnix + 900);
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout")
         {
@@ -1507,7 +934,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
             status: "REVOKED",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora.AddDays(-1),
             revokedAt: agora.AddMinutes(-30));
@@ -1518,8 +944,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: familyId.ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
+            exp: agoraUnix + 900);
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -1558,8 +983,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
                 sub: userId.ToString("D"),
                 fid: Guid.NewGuid().ToString("D"),
                 iat: agoraUnix - 1800,
-                exp: agoraUnix - 1,
-                viewMode: "NONE");
+                exp: agoraUnix - 1);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokenExpirado);
         }
         else if (condicao == "na_denylist")
@@ -1569,8 +993,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
                 sub: userId.ToString("D"),
                 fid: Guid.NewGuid().ToString("D"),
                 iat: agoraUnix,
-                exp: agoraUnix + 900,
-                viewMode: "NONE");
+                exp: agoraUnix + 900);
             var db = _fixture.RedisMultiplexer.GetDatabase();
             await db.StringSetAsync($"denylist:jti:{jti}", "1");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokenDenylist);
@@ -1585,8 +1008,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
                 userId.ToString("D"),
                 Guid.NewGuid().ToString("D"),
                 agoraUnix,
-                agoraUnix + 900,
-                viewMode: "NONE");
+                agoraUnix + 900);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokenForjado);
         }
 
@@ -1617,7 +1039,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -1627,8 +1048,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: familyId.ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
+            exp: agoraUnix + 900);
 
         var resultados = new HttpResponseMessage[2];
         await ConcurrencyHelper.ExecutarConcorrenteAsync(2, async (idx) =>
@@ -1672,7 +1092,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             userId,
             TokenHelper.CalcularSha256Hex(TokenHelper.GerarRefreshTokenAleatorio()),
             status: "ACTIVE",
-            viewMode: "NONE",
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
@@ -1682,8 +1101,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: familyId.ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "NONE");
+            exp: agoraUnix + 900);
 
         // Cria fábrica apontando para Redis inexistente ou com denylist falhando
         using var factory = _fixture.Factory.WithWebHostBuilder(builder =>
@@ -1726,12 +1144,9 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     [InlineData("corpo_grande", HttpStatusCode.RequestEntityTooLarge, "ERR-REQ-003")]
     [InlineData("content_type_invalido", HttpStatusCode.UnsupportedMediaType, "ERR-REQ-004")]
     [InlineData("sub_denylist", HttpStatusCode.Forbidden, "ERR-AUTH-004")]
-    [InlineData("tenant_denylist", HttpStatusCode.Forbidden, "ERR-CTX-002")]
     public async Task CA_05_8_RejeicaoDeTransporteOuPresencaEmDenylistAdministrativa(string condicao, HttpStatusCode statusEsperado, string codigoEsperado)
     {
         var userId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
         var agoraUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         var token = _fixture.CunharTokenSessao(
@@ -1739,14 +1154,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             sub: userId.ToString("D"),
             fid: Guid.NewGuid().ToString("D"),
             iat: agoraUnix,
-            exp: agoraUnix + 900,
-            viewMode: "SINGLE",
-            groupId: groupId.ToString("D"),
-            tenantId: tenantId.ToString("D"),
-            allowedTenants: new[] { tenantId.ToString("D") },
-            activeScope: "BUYER",
-            roles: new[] { "BUYER_OPERATOR" },
-            permissions: new[] { "demanda:criar" });
+            exp: agoraUnix + 900);
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -1765,11 +1173,6 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         {
             var db = _fixture.RedisMultiplexer.GetDatabase();
             await db.StringSetAsync($"denylist:user:{userId:D}", agoraUnix.ToString());
-        }
-        else if (condicao == "tenant_denylist")
-        {
-            var db = _fixture.RedisMultiplexer.GetDatabase();
-            await db.StringSetAsync($"denylist:tenant:{tenantId:D}", "1");
         }
 
         var res = await _fixture.Client.SendAsync(req);
@@ -1793,9 +1196,5 @@ public class FailingDenylist : IDenylist
 
     public Task<bool> IsJtiRevokedAsync(string jti, CancellationToken ct = default) => Task.FromResult(false);
     public Task<long> BlockUserAsync(Guid userId, CancellationToken ct = default) => Task.FromResult(0L);
-    public Task BlockTenantAsync(Guid tenantId, CancellationToken ct = default) => Task.CompletedTask;
-    public Task UnblockTenantAsync(Guid tenantId, CancellationToken ct = default) => Task.CompletedTask;
     public Task<long?> GetUserRevokedAtAsync(Guid userId, CancellationToken ct = default) => Task.FromResult<long?>(null);
-    public Task<IReadOnlySet<Guid>> GetBlockedTenantsAsync(IReadOnlyList<Guid> tenantIds, CancellationToken ct = default)
-        => Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
 }

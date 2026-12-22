@@ -11,16 +11,14 @@ using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M02Refresh;
-using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
+using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M13Isolamento.Interface;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -37,7 +35,7 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Feature 007 (T-022, AC-005.2): o administrador cria contas sem tenant (<c>POST /api/v1/users</c>), reenvia o convite e
+/// Feature 007 (T-022, AC-005.2): o administrador cria contas (<c>POST /api/v1/users</c>), reenvia o convite e
 /// gera senha temporária. Envio de e-mail sempre por dublê, nunca o Resend.
 /// </summary>
 [Collection("SharedContainers")]
@@ -68,22 +66,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         builder.Services.AddM00Transversal(builder.Configuration);
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
-        builder.Services.AddM03Contexto();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
-        builder.Services.AddDbContext<IdentityDbContext>((sp, options) =>
-        {
-            var isolation = sp.GetRequiredService<ITenantIsolation>();
-            options.UseNpgsql(builder.Configuration["DB_CONNECTION_STRING"])
-                .UseSnakeCaseNamingConvention()
-                .AddInterceptors(isolation.CreateInterceptors(sp));
-            foreach (var interceptor in sp.GetServices<IInterceptor>())
-            {
-                options.AddInterceptors(interceptor);
-            }
-        });
-        builder.Services.AddM13Isolamento();
+        builder.Services.AddM11Esquema(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -155,15 +141,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     private string Token(AccessTokenClaims claims) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(claims).AccessToken;
 
-    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(
-        Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
-        GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: []));
+    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN));
 
-    /// <summary>Conta comum, inclusive com os papéis que antes davam acesso ao cadastro no tenant.</summary>
-    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(
-        Sub: seed.RegularUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE, ViewMode: ViewMode.SINGLE,
-        GroupId: Guid.NewGuid(), TenantId: seed.PlatformAdminId, AllowedTenants: [seed.PlatformAdminId],
-        ActiveScope: OperationalScope.TENANT_ADMIN, Roles: ["GROUP_MANAGER"], Permissions: ["usuario:criar", "usuario:suspender"]));
+    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE));
 
     private static HttpClient ClientWith(WebApplication app, string? token)
     {
@@ -268,7 +248,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     [Theory(Timeout = 120000)]
     [InlineData("NONE")]
     [InlineData("PLATFORM_ADMIN")]
-    public async Task AC_005_2_convite_201ComIdEInviteSent_ContaSemTenantEPrazoDeConvite(string role)
+    public async Task AC_005_2_convite_201ComIdEInviteSent_ContaEPrazoDeConvite(string role)
     {
         var seed = await SeedAsync();
         var mailer = new InviteMailer();
@@ -296,7 +276,6 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.StartsWith("$argon2id$", user.PasswordHash);
 
         await using var db = fixture.CreateDbContext();
-        Assert.False(await db.TenantMembers.IgnoreQueryFilters().AnyAsync(m => m.UserId == userId));
 
         // O e-mail de convite chega ao dublê, com o código guardado (hash) em invite:code:{user_id}.
         await WaitUntil(() => !mailer.Messages.IsEmpty);
@@ -311,7 +290,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.True(app.Services.GetRequiredService<UserCodes>().Matches(stored!, code));
         Assert.Equal(PasswordResetCode.Fingerprint(user.PasswordHash), stored!.Payload);
 
-        // Auditoria com ator e alvo, sem e-mail, nome nem código, sem tenant nem grupo.
+        // Auditoria com ator e alvo, sem e-mail, nome nem código.
         var logs = await db.AuthAuditLogs.AsNoTracking().Where(a => a.UserId == userId).ToListAsync();
         Assert.Equal(
             new[] { AuditEventType.INVITE_SENT, AuditEventType.USER_CREATED },
@@ -319,9 +298,6 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.All(logs, l =>
         {
             Assert.Equal(seed.PlatformAdminId, l.ActorUserId);
-            Assert.Null(l.TenantId);
-            Assert.Null(l.GroupId);
-            Assert.Null(l.TicketId);
         });
         Assert.Equal("{\"resend\": false}", logs.Single(l => l.EventType == AuditEventType.INVITE_SENT).Metadata);
         using var metadata = JsonDocument.Parse(logs.Single(l => l.EventType == AuditEventType.USER_CREATED).Metadata);
@@ -551,7 +527,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     public async Task AC_005_2_convite_FalhaNaGravacao_500ENadaFica()
     {
         var seed = await SeedAsync();
-        await using var app = CreateTestApp(s => s.AddSingleton<IInterceptor>(new FailOnAuditInterceptor()));
+        await using var app = CreateTestApp(s => s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new FailOnAuditInterceptor())));
         await app.StartAsync();
 
         var response = await CreateAsync(Admin(app, seed), Body());
@@ -800,12 +776,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.All(logs, log =>
         {
             Assert.Equal((userId, seed.PlatformAdminId), (log.UserId!.Value, log.ActorUserId!.Value));
-            Assert.Null(log.TenantId);
-            Assert.Null(log.GroupId);
             Assert.Equal("{}", log.Metadata);
-            var all = log.Metadata + log.TicketId;
-            Assert.DoesNotContain(fresh, all);
-            Assert.DoesNotContain(email, all);
+            Assert.DoesNotContain(fresh, log.Metadata);
+            Assert.DoesNotContain(email, log.Metadata);
         });
     }
 

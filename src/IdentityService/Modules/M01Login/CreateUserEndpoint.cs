@@ -15,7 +15,7 @@ using Npgsql;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-54 (AC-005.2): <c>POST /api/v1/users</c>, só para PLATFORM_ADMIN. A conta nasce sem vínculo a tenant, sem senha
+/// EP-54 (AC-005.2): <c>POST /api/v1/users</c>, só para PLATFORM_ADMIN. A conta nasce sem senha
 /// utilizável e com troca pendente. Com o envio de e-mail ligado, segue o convite (<c>invite_sent: true</c>); desligado,
 /// o administrador usa a senha temporária.
 /// </summary>
@@ -50,8 +50,6 @@ public static class CreateUserEndpoint
 
         // Mesma regra de formato do login (PRS-11): inválido é 422 ERR-VAL-003.
         var email = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
-
-        WriteGuard.RequirePlatformAdmin(authContext);
 
         // E-mail já existente: 409, e a conta existente não muda (nunca é promovida).
         if (await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Email == email, cancellationToken))

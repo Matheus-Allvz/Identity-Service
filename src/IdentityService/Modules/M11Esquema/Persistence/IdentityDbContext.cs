@@ -1,18 +1,11 @@
-using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento.Interface;
 using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M11Esquema.Persistence;
 
 public class IdentityDbContext : DbContext
 {
-    private readonly ITenantIsolation? _tenantIsolation;
-
-    public IAuthContext AuthContext { get; }
-    public bool TenantIsolationBypass { get; set; }
-
     public DbSet<EconomicGroup> EconomicGroups => Set<EconomicGroup>();
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<TenantScope> TenantScopes => Set<TenantScope>();
@@ -23,15 +16,9 @@ public class IdentityDbContext : DbContext
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
 
-    public IdentityDbContext(
-        DbContextOptions<IdentityDbContext> options,
-        IAuthContext? authContext = null,
-        ITenantIsolation? tenantIsolation = null)
+    public IdentityDbContext(DbContextOptions<IdentityDbContext> options)
         : base(options)
     {
-        AuthContext = authContext ?? new DefaultAuthContext();
-        _tenantIsolation = tenantIsolation;
-        TenantIsolationBypass = false;
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -381,31 +368,5 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
             });
         });
-
-        // Layer 2 Isolation Filters
-        _tenantIsolation?.ApplyQueryFilters(modelBuilder, this);
-    }
-
-    private sealed class DefaultAuthContext : IAuthContext
-    {
-        public string? Jti => null;
-        public Guid? UserId => null;
-        public Guid? FamilyId => null;
-        public Guid? GroupId => null;
-        public Guid? ActiveTenantId => null;
-        public long? Iat => null;
-        public long? Exp => null;
-        public PlatformRole? PlatformRole => null;
-        public ViewMode? ViewMode => null;
-        public OperationalScope? ActiveScope => null;
-        public IReadOnlyList<Guid> AllowedTenants { get; } = [];
-        public IReadOnlyList<string> Roles { get; } = [];
-        public IReadOnlyList<string> Permissions { get; } = [];
-        public bool IsAuthenticated => false;
-        public bool BypassTenantFilter => true;
-        public Guid CorrelationId { get; } = Guid.Empty;
-        public string IpAddress => "0.0.0.0";
-        public IReadOnlySet<Guid> WriteTenants { get; } = new HashSet<Guid>();
-        public void AuthorizeTenantWrite(Guid tenantId) { }
     }
 }

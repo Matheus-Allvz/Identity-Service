@@ -18,13 +18,12 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-003: código <c>ERR-CTX-009</c> (RT-7), catálogo fixo de permissões por escopo (TDD §4.6.9) e
-/// classificação das chaves de <c>metadata</c> de auditoria por tipo (RT-8; teste de arquitetura (c) do TDD §7).
+/// Gestão de usuários, T-003: código <c>ERR-CTX-009</c> (RT-7) e classificação das chaves de <c>metadata</c> de auditoria por tipo (RT-8; teste de arquitetura (c) do TDD §7).
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
 public class M00GestaoUsuariosCatalogosTests
 {
-    private const string ProtectionTitle = "Operação recusada por regra de proteção da conta ou do tenant";
+    private const string ProtectionTitle = "Operação recusada por regra de proteção da conta";
 
     private static readonly AuditEventType[] NewAuditTypes =
     [
@@ -66,41 +65,6 @@ public class M00GestaoUsuariosCatalogosTests
         return (Dictionary<string, (int Status, string Title)>)field!.GetValue(null)!;
     }
 
-    // ---------- Catálogo de permissões ----------
-
-    [Fact]
-    public void REQ_013_CatalogoDePermissoes_IgualAoTddPorEscopo()
-    {
-        Assert.Equal(4, PermissionCatalog.ByScope.Count);
-        AssertSet(["demanda:criar", "demanda:listar", "leilao:participar", "pedido:visualizar"],
-            PermissionCatalog.ByScope[OperationalScope.BUYER]);
-        AssertSet(["estoque:atualizar", "fornecimento:publicar", "leilao:lance", "pedido:confirmar"],
-            PermissionCatalog.ByScope[OperationalScope.SUPPLIER]);
-        AssertSet(["frete:cotar", "frete:visualizar", "transportadora:configurar"],
-            PermissionCatalog.ByScope[OperationalScope.CARRIER]);
-        AssertSet(["mapa:visualizar", "membro:listar", "membro:vincular", "membro:editar", "membro:remover", "tenant:criar",
-                "tenant:listar", "usuario:criar", "usuario:suspender", "auditoria:ler", "papel:gerenciar"],
-            PermissionCatalog.ByScope[OperationalScope.TENANT_ADMIN]);
-    }
-
-    [Fact]
-    public void REQ_013_CatalogoDePermissoes_NovasSoNoAdminEFormatoAceitoPeloBanco()
-    {
-        AssertSet(["membro:editar", "membro:remover", "auditoria:ler", "papel:gerenciar"], PermissionCatalog.NewPermissions);
-        Assert.All(PermissionCatalog.NewPermissions, p => Assert.True(PermissionCatalog.IsAllowed(OperationalScope.TENANT_ADMIN, p)));
-        Assert.All(PermissionCatalog.NewPermissions, p => Assert.False(PermissionCatalog.IsAllowed(OperationalScope.BUYER, p)));
-
-        // Nenhuma permissão em dois escopos; todas no formato do ck_role_permissions.
-        var all = PermissionCatalog.ByScope.Values.SelectMany(s => s).ToList();
-        Assert.Equal(all.Count, all.Distinct(StringComparer.Ordinal).Count());
-        Assert.All(all, p => Assert.Matches(new Regex("^[a-z_]+:[a-z_]+$"), p));
-
-        // Comparação exata: maiúsculas, permissão de outro escopo e inexistente são recusadas.
-        Assert.False(PermissionCatalog.IsAllowed(OperationalScope.TENANT_ADMIN, "MEMBRO:EDITAR"));
-        Assert.False(PermissionCatalog.IsAllowed(OperationalScope.SUPPLIER, "demanda:criar"));
-        Assert.False(PermissionCatalog.IsAllowed(OperationalScope.TENANT_ADMIN, "usuario:editar"));
-    }
-
     // ---------- Chaves de metadata da auditoria ----------
 
     [Fact]
@@ -138,7 +102,7 @@ public class M00GestaoUsuariosCatalogosTests
     [Fact]
     public void RT_8_ChavesDosTiposRev2_SemDadoPessoal()
     {
-        AssertSet(["sessions_count", "scope"], AuditMetadataKeys.AllowedKeysByType[AuditEventType.SESSIONS_LISTED]);
+        AssertSet(["sessions_count"], AuditMetadataKeys.AllowedKeysByType[AuditEventType.SESSIONS_LISTED]);
         AssertSet(["restored_status"], AuditMetadataKeys.AllowedKeysByType[AuditEventType.USER_RESTORED]);
         Assert.False(AuditMetadataKeys.IsPersonal("sessions_count"));
         Assert.False(AuditMetadataKeys.IsPersonal("scope"));
@@ -201,7 +165,7 @@ public class M00GestaoUsuariosErroProtecaoTests
         using var doc = JsonDocument.Parse(protection.Body);
         Assert.Equal("ERR-CTX-009", doc.RootElement.GetProperty("code").GetString());
         Assert.Equal(409, doc.RootElement.GetProperty("status").GetInt32());
-        Assert.Equal("Operação recusada por regra de proteção da conta ou do tenant", doc.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Operação recusada por regra de proteção da conta", doc.RootElement.GetProperty("title").GetString());
 
         // Mesmo formato (mesmo conjunto de propriedades) de um 409 já existente.
         using var other = JsonDocument.Parse(conflict.Body);

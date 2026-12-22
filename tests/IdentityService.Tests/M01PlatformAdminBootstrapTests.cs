@@ -345,17 +345,6 @@ public class M01PlatformAdminBootstrapE2ETests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_001_3_ContaCriada_SemVinculoATenant()
-    {
-        var cs = await NewDatabaseAsync();
-        await using var factory = CreateFactory(cs, (E, "sem.tenant@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
-        _ = factory.CreateClient();
-
-        Assert.Equal("1", await AdminCount(cs));
-        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM tenant_member"));
-    }
-
-    [Fact(Timeout = 120000)]
     public async Task AC_001_5_SemNome_GravaNomePadrao()
     {
         var cs = await NewDatabaseAsync();
@@ -787,7 +776,7 @@ public class M01PlatformAdminBootstrapE2ETests
         => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
             .AddInMemoryCollection(values.ToDictionary(v => v.Key, v => v.Value)).Build();
 
-    // Provedor mínimo, igual ao do serviço no que o bootstrapper usa: contexto de autorização, auditoria e o DbContext com RLS.
+    // Provedor mínimo, igual ao do serviço no que o bootstrapper usa: contexto de autorização, auditoria e o DbContext.
     private IServiceProvider BuildServices(string connectionString)
     {
         var services = new ServiceCollection();
@@ -795,14 +784,7 @@ public class M01PlatformAdminBootstrapE2ETests
         services.AddLogging();
         services.AddScoped<IAuthContext, AuthContext>();
         services.AddScoped<IdentityService.Modules.M00Transversal.Audit.IAuditLog, IdentityService.Modules.M00Transversal.Audit.AuditLog>();
-        services.AddSingleton<IdentityService.Modules.M13Isolamento.Interface.ITenantIsolation, IdentityService.Modules.M13Isolamento.TenantIsolation>();
-        services.AddDbContext<IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext>((sp, options) =>
-        {
-            var isolation = sp.GetRequiredService<IdentityService.Modules.M13Isolamento.Interface.ITenantIsolation>();
-            options.UseNpgsql(connectionString)
-                .UseSnakeCaseNamingConvention()
-                .AddInterceptors(isolation.CreateInterceptors(sp));
-        });
+        services.AddM11Esquema(Configuration(("DB_CONNECTION_STRING", connectionString)));
         return services.BuildServiceProvider();
     }
 }

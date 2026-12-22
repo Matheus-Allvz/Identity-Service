@@ -52,7 +52,7 @@ public static class ModuleRegistration
     /// <summary>EP-39 (gestão de usuários, REQ-011): GET /api/v1/users/{user_id}/audit-events.</summary>
     public static IEndpointRouteBuilder MapM00Auditoria(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/users/{user_id}/audit-events", UserAuditEventsEndpoint.HandleAsync);
+        app.MapAdministration().MapGet("/api/v1/users/{user_id}/audit-events", UserAuditEventsEndpoint.HandleAsync);
         // EP-45 (REQ-015): exportar os dados do titular.
         app.MapGet("/api/v1/users/{user_id}/data-export", UserDataExportEndpoint.HandleAsync);
         return app;

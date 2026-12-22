@@ -10,7 +10,7 @@ namespace IdentityService.Modules.M00Transversal.Telemetry;
 
 // NEW-07: ponto único de instrumentação. As métricas usam a API nativa System.Diagnostics.Metrics,
 // por isso contar é sempre barato e inerte; só há exportação quando OTEL_EXPORTER_OTLP_ENDPOINT existe.
-// RN-NEW07.2: nenhuma etiqueta leva identificadores de utilizador, tenant, token ou jti.
+// RN-NEW07.2: nenhuma etiqueta leva identificadores de utilizador, token ou jti.
 public static class IdentityTelemetry
 {
     public const string MeterName = "IdentityService";
@@ -39,10 +39,7 @@ public static class IdentityTelemetry
     private static readonly Counter<long> PasswordResetConfirmsCounter =
         Meter.CreateCounter<long>("identity.password_reset.confirms", description: "Redefinições de senha por resultado");
 
-    // Feature 006 (T-049): gestão de usuários. Etiquetas de valor fixo; nunca e-mail, nome, user_id, tenant_id nem IP.
-    private static readonly Counter<long> MemberChangeCounter =
-        Meter.CreateCounter<long>("identity.member_change", description: "Mutações de vínculo de membro por operação");
-
+    // Feature 006 (T-049): gestão de usuários. Etiquetas de valor fixo; nunca e-mail, nome, user_id nem IP.
     private static readonly Counter<long> SessionsRevokedCounter =
         Meter.CreateCounter<long>("identity.sessions_revoked", description: "Sessões (famílias de refresh) revogadas por motivo");
 
@@ -58,11 +55,7 @@ public static class IdentityTelemetry
     private static readonly Counter<long> ProtectionRefusedCounter =
         Meter.CreateCounter<long>("identity.protection_refused", description: "Operações recusadas por regra de proteção (ERR-CTX-009), por regra");
 
-    // op: add | roles | update | status | remove
-    public static void MemberChange(string op) =>
-        MemberChangeCounter.Add(1, new KeyValuePair<string, object?>("op", op));
-
-    // reason: operação de revogação (user_everywhere, user_in_tenants, own_family, family_by_admin); só conta se revogou algo
+    // reason: operação de revogação (user_everywhere, own_family, family_by_admin); só conta se revogou algo
     public static void SessionsRevoked(string reason, int families)
     {
         if (families > 0)
@@ -82,17 +75,16 @@ public static class IdentityTelemetry
     public static void MailQueueFull(string kind) =>
         MailQueueFullCounter.Add(1, new KeyValuePair<string, object?>("kind", kind));
 
-    // rule: last_tenant_admin | last_tenant_owner | last_platform_admin | self_target | anonymized_account
+    // rule: last_platform_admin | self_target | anonymized_account
     public static void ProtectionRefused(string rule) =>
         ProtectionRefusedCounter.Add(1, new KeyValuePair<string, object?>("rule", rule));
 
-    public static void TokenIssued(string viewMode) =>
-        TokensIssuedCounter.Add(1, new KeyValuePair<string, object?>("view_mode", viewMode));
+    public static void TokenIssued() => TokensIssuedCounter.Add(1);
 
     public static void Problem(string code, int status) =>
         ProblemsCounter.Add(1, new KeyValuePair<string, object?>("code", code), new KeyValuePair<string, object?>("status", status));
 
-    // kind: jti | user | tenant
+    // kind: jti | user
     public static void DenylistHit(string kind) =>
         DenylistHitsCounter.Add(1, new KeyValuePair<string, object?>("kind", kind));
 

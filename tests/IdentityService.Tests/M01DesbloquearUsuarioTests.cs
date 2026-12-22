@@ -64,39 +64,10 @@ public class M01DesbloquearUsuarioTests
         return new Conta(id, email, password);
     }
 
-    private async Task<Guid> SeedVinculoAsync(Guid userId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
-        await c.OpenAsync();
-        await using var cmd = new NpgsqlCommand(
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            $"INSERT INTO tenant_scope (id, tenant_id, scope, is_active, created_at) VALUES ('{Guid.NewGuid()}', '{tenantId}', 'BUYER', true, now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{userId}', false, false, 'ACTIVE', now(), now());", c);
-        await cmd.ExecuteNonQueryAsync();
-        return tenantId;
-    }
-
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,
-        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        var scoped = tenantId != null;
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
-            GroupId: scoped ? Guid.NewGuid() : null,
-            TenantId: tenantId,
-            AllowedTenants: scoped ? [tenantId!.Value] : [],
-            ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
-            Roles: [],
-            Permissions: permissions ?? [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Unlock(HttpClient client, string? bearer, string target)
@@ -281,40 +252,15 @@ public class M01DesbloquearUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_009_6_TenantAdmin_NoAlcanceDesbloqueia_ForaDoAlcance404()
-    {
-        var caller = await SeedAsync();
-        var dentro = await SeedAsync("LOCKED", failed: 5, locked: true);
-        var fora = await SeedAsync("LOCKED", failed: 5, locked: true);
-        var tenant = await SeedVinculoAsync(dentro.Id);
-        await SeedVinculoAsync(fora.Id); // outro tenant, fora do alcance
-        var semVinculo = await SeedAsync("LOCKED", failed: 5, locked: true);
-        var token = Token(caller.Id, PlatformRole.NONE, tenantId: tenant, permissions: ["usuario:suspender"]);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-
-        await Is(await Unlock(client, token, dentro.Id), HttpStatusCode.OK);
-        await Is(await Unlock(client, token, fora.Id), HttpStatusCode.NotFound, "ERR-CTX-008");
-        await Is(await Unlock(client, token, semVinculo.Id), HttpStatusCode.NotFound, "ERR-CTX-008");
-
-        Assert.Equal(("ACTIVE", 0, false), await EstadoAsync(dentro.Id));
-        Assert.Equal(("LOCKED", 5, true), await EstadoAsync(fora.Id));
-    }
-
-    [Fact(Timeout = 120000)]
     public async Task AC_009_7_SemPermissao_403_ETokenMalformadoOuAusente()
     {
         var caller = await SeedAsync();
         var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
         var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
-        var tenant = await SeedVinculoAsync(alvo.Id);
         await using var factory = Criar();
         var client = factory.CreateClient();
 
-        // sem a permissão usuario:suspender
-        await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE, tenantId: tenant, permissions: ["membro:listar"]), alvo.Id),
-            HttpStatusCode.Forbidden, "ERR-CTX-007");
-        // sem escopo de administrador
+        // conta comum
         await Is(await Unlock(client, Token(caller.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         // id malformado e sem token
         await Is(await Unlock(client, Token(admin.Id), "abc"), HttpStatusCode.BadRequest, "ERR-VAL-001");

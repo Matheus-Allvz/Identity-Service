@@ -58,34 +58,17 @@ public class M02ListarSessoesTests
         return id;
     }
 
-    /// <summary>Tenant novo num grupo novo, com o usuário como membro.</summary>
-    private async Task<(Guid Group, Guid Tenant)> SeedTenantAsync(Guid memberId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await ExecAsync(
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{memberId}', false, false, 'ACTIVE', now(), now());");
-        return (groupId, tenantId);
-    }
-
     /// <summary>Família com um token CONSUMED (o login) e o ACTIVE da rotação; devolve o id da família e o hash ativo.</summary>
-    private async Task<(Guid Family, string ActiveHash)> SeedSessionAsync(Guid userId, string? originIp, (Guid Group, Guid Tenant)? ctx = null)
+    private async Task<(Guid Family, string ActiveHash)> SeedSessionAsync(Guid userId, string? originIp)
     {
         var family = Guid.NewGuid();
         var consumed = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var active = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
         var ip = originIp == null ? "NULL" : $"'{originIp}'";
-        var context = ctx == null
-            ? "'NONE', NULL, NULL, NULL, '{}'::uuid[]"
-            : $"'SINGLE', '{ctx.Value.Group}', '{ctx.Value.Tenant}', 'BUYER', ARRAY['{ctx.Value.Tenant}']::uuid[]";
-        const string cols = "(id, family_id, user_id, token_hash, status, view_mode, group_id, active_tenant_id, active_scope, allowed_tenants, origin_ip, expires_at, created_at, consumed_at)";
+        const string cols = "(id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, origin_ip, expires_at, created_at, consumed_at)";
         await ExecAsync(
-            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{consumed}', 'CONSUMED', {context}, {ip}, now() + interval '1 day', now() - interval '2 hours', now() - interval '1 hour');" +
-            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{active}', 'ACTIVE', {context}, {ip}, now() + interval '7 days', now() - interval '1 hour', NULL);");
+            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{consumed}', 'CONSUMED', 'NONE', '{{}}', {ip}, now() + interval '1 day', now() - interval '2 hours', now() - interval '1 hour');" +
+            $"INSERT INTO refresh_token {cols} VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{active}', 'ACTIVE', 'NONE', '{{}}', {ip}, now() + interval '7 days', now() - interval '1 hour', NULL);");
         return (family, active);
     }
 
@@ -106,22 +89,10 @@ public class M02ListarSessoesTests
         return rows;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null,
-        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        var scoped = adminTenant != null;
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: familyId ?? Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
-            GroupId: scoped ? Guid.NewGuid() : null,
-            TenantId: adminTenant,
-            AllowedTenants: scoped ? [adminTenant!.Value] : [],
-            ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
-            Roles: [],
-            Permissions: permissions ?? [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> Listar(HttpClient client, string? bearer, Guid target)
@@ -172,7 +143,7 @@ public class M02ListarSessoesTests
         Assert.False(b.GetProperty("current").GetBoolean());
         Assert.Equal("203.0.113.7", a.GetProperty("origin_ip").GetString());
         Assert.Equal(JsonValueKind.Null, b.GetProperty("origin_ip").ValueKind);
-        Assert.Equal("NONE", a.GetProperty("view_mode").GetString());
+        Assert.Equal(["session_id", "created_at", "last_used_at", "expires_at", "origin_ip", "current"], a.EnumerateObject().Select(x => x.Name));
         Assert.True(a.GetProperty("created_at").GetDateTimeOffset() < a.GetProperty("last_used_at").GetDateTimeOffset(),
             "criação = primeiro token da família; último uso = token ativo");
         Assert.True(a.GetProperty("expires_at").GetDateTimeOffset() > DateTimeOffset.UtcNow);
@@ -180,52 +151,33 @@ public class M02ListarSessoesTests
         Assert.Empty(await AuditAsync(titular));
     }
 
-    // AC-012.4 (listagem): PLATFORM_ADMIN lista tudo e grava SESSIONS_LISTED {sessions_count, scope: ALL};
-    // TENANT_ADMIN com membro:editar vê só o seu tenant, sem origin_ip, e grava scope TENANT; fora do alcance → 404;
-    // sem a permissão → 403. Nunca token nem IP na metadata.
+    // AC-012.4 (listagem): PLATFORM_ADMIN lista tudo, com a origem, e grava SESSIONS_LISTED {sessions_count}; conta comum
+    // que não é a titular → 403; alvo inexistente → 404. Nunca token nem IP na metadata.
     [Fact(Timeout = 120000)]
-    public async Task AC_012_4_PlatformAdminETenantAdminListam_GravaSessionsListed_TitularNao()
+    public async Task AC_012_4_PlatformAdminLista_GravaSessionsListed_TitularNao_ContaComum403()
     {
         var alvo = await SeedUserAsync();
         var admin = await SeedUserAsync("PLATFORM_ADMIN");
-        var tenantAdmin = await SeedUserAsync();
-        var ctx = await SeedTenantAsync(alvo);
-        var outroTenant = await SeedTenantAsync(tenantAdmin);
-        var (noTenant, _) = await SeedSessionAsync(alvo, "198.51.100.9", ctx);
+        var comum = await SeedUserAsync();
+        await SeedSessionAsync(alvo, "198.51.100.9");
         await SeedSessionAsync(alvo, "203.0.113.7");
         await using var factory = Criar();
         var client = factory.CreateClient();
+        var tokenAdmin = Token(admin, PlatformRole.PLATFORM_ADMIN);
 
-        var todas = await Ok(client, Token(admin, PlatformRole.PLATFORM_ADMIN), alvo);
-        Assert.Equal(2, todas.Length);
-        Assert.All(todas, i => Assert.True(i.TryGetProperty("origin_ip", out _)));
+        var todas = await Ok(client, tokenAdmin, alvo);
+        Assert.Equal(["198.51.100.9", "203.0.113.7"], todas.Select(i => i.GetProperty("origin_ip").GetString()).Order());
         Assert.All(todas, i => Assert.False(i.GetProperty("current").GetBoolean()));
 
-
-        var editar = new[] { PermissionCatalog.MembroEditar };
-        var doTenant = Assert.Single(await Ok(client, Token(tenantAdmin, adminTenant: ctx.Tenant, permissions: editar), alvo));
-        Assert.Equal(noTenant.ToString("D"), doTenant.GetProperty("session_id").GetString());
-        Assert.Equal(ctx.Tenant.ToString("D"), doTenant.GetProperty("active_tenant_id").GetString());
-        Assert.False(doTenant.TryGetProperty("origin_ip", out _), "o TENANT_ADMIN não vê o IP");
-
-        var (fora, _) = await Listar(client, Token(tenantAdmin, adminTenant: outroTenant.Tenant, permissions: editar), alvo);
-        Assert.Equal(HttpStatusCode.NotFound, fora);
-        var (semPermissao, _) = await Listar(client, Token(tenantAdmin, adminTenant: ctx.Tenant), alvo);
-        Assert.Equal(HttpStatusCode.Forbidden, semPermissao);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Listar(client, Token(comum), alvo)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Listar(client, tokenAdmin, Guid.NewGuid())).Status);
 
         // O titular listando as próprias sessões não grava.
         await Ok(client, Token(alvo), alvo);
 
-        var audit = await AuditAsync(alvo);
-        Assert.Equal(2, audit.Count);
-        var metas = audit.Select(m => JsonDocument.Parse(m).RootElement).ToArray();
-        Assert.Equal(("ALL", 2), (metas[0].GetProperty("scope").GetString(), metas[0].GetProperty("sessions_count").GetInt32()));
-        Assert.Equal(("TENANT", 1), (metas[1].GetProperty("scope").GetString(), metas[1].GetProperty("sessions_count").GetInt32()));
-        Assert.All(audit, m =>
-        {
-            Assert.DoesNotContain("203.0.113.7", m);
-            Assert.DoesNotContain("198.51.100.9", m);
-            Assert.DoesNotContain("token", m);
-        });
+        var audit = Assert.Single(await AuditAsync(alvo));
+        var meta = JsonDocument.Parse(audit).RootElement;
+        Assert.Equal(["sessions_count"], meta.EnumerateObject().Select(x => x.Name));
+        Assert.Equal(2, meta.GetProperty("sessions_count").GetInt32());
     }
 }

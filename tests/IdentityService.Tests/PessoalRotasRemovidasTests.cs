@@ -16,7 +16,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>Feature 007 (T-003): sem personificação nem contas de serviço (ADR-27 §2.2, D-45).</summary>
+/// <summary>Feature 007 (T-003 e T-004): sem personificação, contas de serviço, contexto, tenants nem papéis (ADR-27 §2.2, D-45).</summary>
 [Collection("SharedContainers")]
 public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
 {
@@ -45,7 +45,6 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
     {
         await using var factory = Criar();
         var client = factory.CreateClient();
-        // Com sessão válida: sem token o middleware responde 401 no prefixo /api/v1/tenants antes de achar a rota.
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(await SeedAdminAsync()));
 
         var response = await client.PostAsync(rota, Json(new { }));
@@ -89,6 +88,31 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
         Assert.Equal(semAct, (await Chamar(comAct: false)).StatusCode);
     }
 
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("POST", "/api/v1/auth/switch-context")]
+    [InlineData("POST", "/api/v1/economic-groups")]
+    [InlineData("POST", "/api/v1/tenants")]
+    [InlineData("PATCH", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/status")]
+    [InlineData("GET", "/api/v1/roles")]
+    [InlineData("GET", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members")]
+    [InlineData("POST", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members")]
+    [InlineData("GET", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members/01900000-0000-7000-8000-000000000002")]
+    [InlineData("PATCH", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members/01900000-0000-7000-8000-000000000002")]
+    [InlineData("DELETE", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members/01900000-0000-7000-8000-000000000002")]
+    [InlineData("PATCH", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members/01900000-0000-7000-8000-000000000002/status")]
+    [InlineData("PUT", "/api/v1/tenants/01900000-0000-7000-8000-000000000001/members/01900000-0000-7000-8000-000000000002/roles")]
+    public async Task T004_RotaDeTenantContextoOuPapel_Responde404(string metodo, string rota)
+    {
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        var request = new HttpRequestMessage(new HttpMethod(metodo), rota);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(await SeedAdminAsync()));
+        if (metodo is not "GET" and not "DELETE") request.Content = Json(new { });
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(request)).StatusCode);
+    }
+
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
     [Theory(Timeout = 60000)]
@@ -130,11 +154,7 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
             ["exp"] = now + 900,
             ["iss"] = "identity-service",
             ["aud"] = "b2b-platform",
-            ["platform_role"] = "PLATFORM_ADMIN",
-            ["view_mode"] = "NONE",
-            ["allowed_tenants"] = Array.Empty<string>(),
-            ["roles"] = Array.Empty<string>(),
-            ["permissions"] = Array.Empty<string>()
+            ["platform_role"] = "PLATFORM_ADMIN"
         };
         if (comFid)
         {

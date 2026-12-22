@@ -28,7 +28,7 @@ public sealed record PlatformAdminBootstrapResult(PlatformAdminBootstrapOutcome 
 /// <summary>
 /// NEW-10: cria o primeiro PLATFORM_ADMIN na subida, depois das migrações e antes de aceitar tráfego, a partir das
 /// variáveis <c>PLATFORM_ADMIN_BOOTSTRAP_*</c>. Trava consultiva (<c>pg_advisory_xact_lock</c>) entre instâncias, sem
-/// DDL. Escreve com o usuário de aplicação via <c>SET ROLE identity_app</c> (sem BYPASSRLS).
+/// DDL. Escreve com o usuário de aplicação via <c>SET ROLE identity_app</c>.
 /// Nada de e-mail, nome, hash ou senha vai para log ou auditoria.
 /// </summary>
 public static class PlatformAdminBootstrapper
@@ -98,7 +98,7 @@ public static class PlatformAdminBootstrapper
     private static void LogStillDefined(ILogger logger) =>
         logger.LogWarning("Primeiro admin da plataforma: variáveis do primeiro admin ainda definidas; remova-as.");
 
-    // Leitura simples, no mesmo contexto da subida (identity_app, sem bypass), sem trava nem escrita.
+    // Leitura simples, no mesmo contexto da subida (identity_app), sem trava nem escrita.
     private static async Task<bool> AdminExistsAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         using var scope = services.CreateScope();
@@ -109,12 +109,8 @@ public static class PlatformAdminBootstrapper
 
     private static void ConfigureStartupContext(IServiceProvider provider)
     {
-        // Contexto explícito da subida: sem tenants e sem bypass, para o RlsConnectionInterceptor aplicar
-        // SET ROLE identity_app e app.auth_flow = false. Não depende do fallback do IdentityDbContext (que faz bypass).
+        // Não há pedido HTTP na subida: a correlação e o IP da auditoria vêm daqui.
         var authContext = (AuthContext)provider.GetRequiredService<IAuthContext>();
-        authContext.BypassTenantFilter = false;
-        authContext.IsAuthenticated = false;
-        authContext.AllowedTenants = [];
         authContext.CorrelationId = Guid.CreateVersion7();
         authContext.IpAddress = "0.0.0.0";
     }

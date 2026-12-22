@@ -89,22 +89,14 @@ public class M01ConfirmarTrocaEmailTests
         return (id, email);
     }
 
-    /// <summary>Sessão (família de refresh) do usuário: sem tenant ou presa a um tenant novo, num grupo novo.</summary>
-    private async Task SeedRefreshAsync(Guid userId, bool comTenant)
+    /// <summary>Sessão (família de refresh) do usuário.</summary>
+    private async Task SeedRefreshAsync(Guid userId)
     {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
         await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
         await c.OpenAsync();
-        var sql = comTenant
-            ? $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-              "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-              $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-              "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, group_id, active_tenant_id, active_scope, allowed_tenants, expires_at, created_at) " +
-              $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{userId}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'ACTIVE', 'SINGLE', '{groupId}', '{tenantId}', 'BUYER', ARRAY['{tenantId}']::uuid[], now() + interval '1 day', now());"
-            : "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) " +
-              $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{userId}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'ACTIVE', 'NONE', '{{}}', now() + interval '1 day', now());";
-        await using var cmd = new NpgsqlCommand(sql, c);
+        await using var cmd = new NpgsqlCommand(
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, allowed_tenants, expires_at, created_at) " +
+            $"VALUES ('{Guid.NewGuid()}', '{Guid.NewGuid()}', '{userId}', '{Guid.NewGuid():N}{Guid.NewGuid():N}', 'ACTIVE', 'NONE', '{{}}', now() + interval '1 day', now());", c);
         await cmd.ExecuteNonQueryAsync();
     }
 
@@ -138,17 +130,7 @@ public class M01ConfirmarTrocaEmailTests
     private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: ViewMode.NONE,
-            GroupId: null,
-            TenantId: null,
-            AllowedTenants: [],
-            ActiveScope: null,
-            Roles: [],
-            Permissions: [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Post(HttpClient client, string bearer, string path, string json)
@@ -277,14 +259,14 @@ public class M01ConfirmarTrocaEmailTests
         Assert.Empty(mail.Notices);
     }
 
-    // AC-007.8: a troca revoga as sessões em todos os tenants e grava denylist:user (o access token antigo deixa de valer).
+    // AC-007.8: a troca revoga todas as sessões e grava denylist:user (o access token antigo deixa de valer).
     [Fact(Timeout = 120000)]
-    public async Task AC_007_8_TrocaDeEmail_EncerraSessoesEmTodosOsTenants()
+    public async Task AC_007_8_TrocaDeEmail_EncerraTodasAsSessoes()
     {
         var titular = await SeedAsync();
-        await SeedRefreshAsync(titular.Id, comTenant: true);
-        await SeedRefreshAsync(titular.Id, comTenant: true);
-        await SeedRefreshAsync(titular.Id, comTenant: false);
+        await SeedRefreshAsync(titular.Id);
+        await SeedRefreshAsync(titular.Id);
+        await SeedRefreshAsync(titular.Id);
         Assert.Equal(3, (await ActiveRefreshAsync(titular.Id)).Count);
 
         var mail = new FakeMail();

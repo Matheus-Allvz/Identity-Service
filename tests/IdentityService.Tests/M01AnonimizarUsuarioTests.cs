@@ -79,20 +79,6 @@ public class M01AnonimizarUsuarioTests
     private Task<Conta> SeedAdminAsync(string? connectionString = null) =>
         SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: connectionString);
 
-    private async Task<Guid> SeedTenantComMembroAsync(Guid userId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await ExecAsync(_fixture.GetConnectionString(),
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            $"INSERT INTO tenant_scope (id, tenant_id, scope, is_active, created_at) VALUES ('{Guid.NewGuid()}', '{tenantId}', 'BUYER', true, now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{userId}', true, true, 'ACTIVE', now(), now());");
-        return tenantId;
-    }
-
     private static async Task ExecAsync(string cs, string sql)
     {
         await using var c = new NpgsqlConnection(cs);
@@ -146,23 +132,10 @@ public class M01AnonimizarUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,
-        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        // Invariante do emissor (RN-95): escopo só com contexto SINGLE.
-        var tenantId = scope == null ? (Guid?)null : Guid.NewGuid();
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: role,
-            ViewMode: scope == null ? ViewMode.NONE : ViewMode.SINGLE,
-            GroupId: scope == null ? null : Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: tenantId == null ? [] : [tenantId.Value],
-            ActiveScope: scope,
-            Roles: [],
-            Permissions: permissions ?? [])).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -304,8 +277,8 @@ public class M01AnonimizarUsuarioTests
         var outro = await SeedAsync();
         var (a, b, c, d) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await InsertAuditAsync(a, "LOGIN_SUCCESS", alvo.Id, null, "198.51.100.1", "{\"email\":\"x@y\",\"reason\":\"r\"}");
-        await InsertAuditAsync(b, "MEMBER_UPDATED", alvo.Id, admin.Id, "203.0.113.5", "{\"old_name\":\"n\",\"new_email\":\"e\",\"note\":\"n\",\"status\":\"s\"}");
-        await InsertAuditAsync(c, "MEMBER_UPDATED", outro.Id, alvo.Id, "198.51.100.2", "{\"name\":\"n\",\"status\":\"s\"}");
+        await InsertAuditAsync(b, "USER_UPDATED", alvo.Id, admin.Id, "203.0.113.5", "{\"old_name\":\"n\",\"new_email\":\"e\",\"note\":\"n\",\"status\":\"s\"}");
+        await InsertAuditAsync(c, "USER_UPDATED", outro.Id, alvo.Id, "198.51.100.2", "{\"name\":\"n\",\"status\":\"s\"}");
         await InsertAuditAsync(d, "LOGIN_SUCCESS", outro.Id, null, "198.51.100.3", "{\"email\":\"keep@y\"}");
         const string Resto = "SELECT md5(string_agg(concat_ws('|', id, event_type, user_id, actor_user_id, tenant_id, group_id, ticket_id, correlation_id, created_at), ',' ORDER BY id)) FROM auth_audit_log";
         var restoAntes = await TextAsync(Resto + " WHERE @id IS NOT NULL", alvo.Id);
@@ -388,8 +361,7 @@ public class M01AnonimizarUsuarioTests
         await using var factory = Criar();
         var client = factory.CreateClient();
 
-        var tenantAdmin = Token(comum.Id, PlatformRole.NONE, scope: OperationalScope.TENANT_ADMIN, permissions: ["membro:editar", "auditoria:ler"]);
-        await Is(await Anonymize(client, tenantAdmin, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Anonymize(client, Token(comum.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         await Is(await Anonymize(client, Token(alvo.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         await Is(await client.PostAsync($"/api/v1/users/{alvo.Id:D}/anonymize", null), HttpStatusCode.Unauthorized);
         Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);

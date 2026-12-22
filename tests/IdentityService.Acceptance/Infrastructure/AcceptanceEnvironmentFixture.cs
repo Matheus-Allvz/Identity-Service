@@ -23,11 +23,6 @@ public class FailingSigningKey(string keyId = "key-2026-01") : ISigningKey
 
 public class AcceptanceEnvironmentFixture : IAsyncLifetime
 {
-    public static readonly Guid RoleBuyerOperatorId = Guid.Parse("01900000-0000-7000-8000-000000000001");
-    public static readonly Guid RoleSupplierSalesId = Guid.Parse("01900000-0000-7000-8000-000000000002");
-    public static readonly Guid RoleCarrierDispatcherId = Guid.Parse("01900000-0000-7000-8000-000000000003");
-    public static readonly Guid RoleGroupManagerId = Guid.Parse("01900000-0000-7000-8000-000000000004");
-
     public PostgreSqlContainer PostgreSql { get; private set; } = null!;
     public RedisContainer Redis { get; private set; } = null!;
     public IConnectionMultiplexer RedisMultiplexer { get; private set; } = null!;
@@ -94,30 +89,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
     public async Task LimparBaseEDerivadosAsync()
     {
         await DbHelper.LimparAsync(ConnectionString, RedisMultiplexer);
-        await GarantirSeedRolesAsync();
         Relogio.Repor();
-    }
-
-    public async Task GarantirSeedRolesAsync()
-    {
-        await using var conn = new NpgsqlConnection(ConnectionString);
-        await conn.OpenAsync();
-        var sql = @"
-            CREATE TABLE IF NOT EXISTS role (
-                id uuid PRIMARY KEY,
-                name varchar(64) NOT NULL UNIQUE,
-                scope varchar(16) NOT NULL,
-                permissions text[] NOT NULL,
-                created_at timestamptz NOT NULL
-            );
-            INSERT INTO role (id, name, scope, permissions, created_at) VALUES
-            ('01900000-0000-7000-8000-000000000001', 'BUYER_OPERATOR', 'BUYER', '{demanda:criar,demanda:listar,leilao:participar,pedido:visualizar}', now()),
-            ('01900000-0000-7000-8000-000000000002', 'SUPPLIER_SALES', 'SUPPLIER', '{estoque:atualizar,fornecimento:publicar,leilao:lance,pedido:confirmar}', now()),
-            ('01900000-0000-7000-8000-000000000003', 'CARRIER_DISPATCHER', 'CARRIER', '{frete:cotar,frete:visualizar,transportadora:configurar}', now()),
-            ('01900000-0000-7000-8000-000000000004', 'GROUP_MANAGER', 'TENANT_ADMIN', '{mapa:visualizar,membro:listar,membro:vincular,tenant:criar,tenant:listar,usuario:criar,usuario:suspender}', now())
-            ON CONFLICT (name) DO NOTHING;";
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        await cmd.ExecuteNonQueryAsync();
     }
 
     public WebApplicationFactory<Program> CriarFabricaComFalhaChave()
@@ -137,14 +109,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
         string? fid = null,
         long? iat = null,
         long? exp = null,
-        string platformRole = "NONE",
-        string viewMode = "NONE",
-        string? groupId = null,
-        string? tenantId = null,
-        IEnumerable<string>? allowedTenants = null,
-        string? activeScope = null,
-        IEnumerable<string>? roles = null,
-        IEnumerable<string>? permissions = null)
+        string platformRole = "NONE")
     {
         var agora = iat ?? Relogio.GetUtcNow().ToUnixTimeSeconds();
         var expira = exp ?? (agora + 900);
@@ -156,14 +121,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
             fid,
             agora,
             expira,
-            platformRole,
-            viewMode,
-            groupId,
-            tenantId,
-            allowedTenants,
-            activeScope,
-            roles,
-            permissions
+            platformRole
         );
     }
 }

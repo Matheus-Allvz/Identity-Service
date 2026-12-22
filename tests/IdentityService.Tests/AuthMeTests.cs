@@ -11,7 +11,6 @@ using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -53,7 +52,6 @@ public class AuthMeTests
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
 
         var app = builder.Build();
         app.UseM00Transversal();
@@ -77,22 +75,13 @@ public class AuthMeTests
         return (response, body);
     }
 
-    [Fact(Timeout = 60000)]
-    public async Task CA_QW02_1_TokenSingle_DevolveClaimsDoTokenENoStore()
+    [Theory(Timeout = 60000)]
+    [InlineData(PlatformRole.NONE)]
+    [InlineData(PlatformRole.PLATFORM_ADMIN)]
+    public async Task CA_QW02_1_DevolveClaimsDoTokenENoStore(PlatformRole role)
     {
-        var tenantId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var issued = Issue(new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: groupId,
-            TenantId: tenantId,
-            AllowedTenants: [tenantId],
-            ActiveScope: OperationalScope.BUYER,
-            Roles: ["BUYER_OPERATOR"],
-            Permissions: ["produtos:criar", "demanda:criar"]));
+        var userId = Guid.NewGuid();
+        var issued = Issue(new AccessTokenClaims(userId, Guid.NewGuid(), role));
 
         await using var app = CreateTestApp();
         await app.StartAsync();
@@ -100,42 +89,12 @@ public class AuthMeTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl!.NoStore);
-        Assert.Equal(issued.Claims.Sub.ToString("D"), body.GetProperty("sub").GetString());
-        Assert.Equal("NONE", body.GetProperty("platform_role").GetString());
-        Assert.Equal("SINGLE", body.GetProperty("view_mode").GetString());
-        Assert.Equal(groupId.ToString("D"), body.GetProperty("group_id").GetString());
-        Assert.Equal(tenantId.ToString("D"), body.GetProperty("tenant_id").GetString());
-        Assert.Equal(tenantId.ToString("D"), body.GetProperty("allowed_tenants")[0].GetString());
-        Assert.Equal("BUYER", body.GetProperty("active_scope").GetString());
-        Assert.Equal("BUYER_OPERATOR", body.GetProperty("roles")[0].GetString());
-        // RN-QW02.3: mesma ordenação do token (ordinal ascendente)
-        Assert.Equal(["demanda:criar", "produtos:criar"], body.GetProperty("permissions").EnumerateArray().Select(p => p.GetString()));
-        Assert.False(body.TryGetProperty("act", out _));
+        Assert.Equal(["sub", "platform_role", "jti", "iat", "exp"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(userId.ToString("D"), body.GetProperty("sub").GetString());
+        Assert.Equal(role.ToString(), body.GetProperty("platform_role").GetString());
         Assert.Equal(issued.Jti, body.GetProperty("jti").GetString());
         Assert.Equal(issued.Iat, body.GetProperty("iat").GetInt64());
         Assert.Equal(issued.Exp, body.GetProperty("exp").GetInt64());
-    }
-
-    [Fact(Timeout = 60000)]
-    public async Task CA_QW02_2_TokenNone_DevolveNulosEListasVazias()
-    {
-        var issued = Issue(new AccessTokenClaims(
-            Guid.NewGuid(), Guid.NewGuid(), PlatformRole.PLATFORM_ADMIN, ViewMode.NONE,
-            null, null, [], null, [], []));
-
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var (response, body) = await GetMeAsync(app.GetTestClient(), issued.AccessToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("NONE", body.GetProperty("view_mode").GetString());
-        Assert.Equal("PLATFORM_ADMIN", body.GetProperty("platform_role").GetString());
-        Assert.Equal(JsonValueKind.Null, body.GetProperty("group_id").ValueKind);
-        Assert.Equal(JsonValueKind.Null, body.GetProperty("tenant_id").ValueKind);
-        Assert.Equal(JsonValueKind.Null, body.GetProperty("active_scope").ValueKind);
-        Assert.Equal(0, body.GetProperty("allowed_tenants").GetArrayLength());
-        Assert.Equal(0, body.GetProperty("roles").GetArrayLength());
-        Assert.Equal(0, body.GetProperty("permissions").GetArrayLength());
     }
 
     [Fact(Timeout = 60000)]
@@ -153,9 +112,7 @@ public class AuthMeTests
     [Fact(Timeout = 60000)]
     public async Task CA_QW02_5_JtiRevogado_Devolve401()
     {
-        var issued = Issue(new AccessTokenClaims(
-            Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE, ViewMode.NONE,
-            null, null, [], null, [], []));
+        var issued = Issue(new AccessTokenClaims(Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE));
 
         await using var app = CreateTestApp();
         await app.StartAsync();
