@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -108,7 +109,7 @@ public static class DeleteUserEndpoint
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = StrictJson.Parse(jsonText);
         }
         catch (JsonException)
         {

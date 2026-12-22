@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -106,7 +107,7 @@ public static class RequestEmailChangeEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
+            using var doc = StrictJson.Parse(jsonText);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
             {

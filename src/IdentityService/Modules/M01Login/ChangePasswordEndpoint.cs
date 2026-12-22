@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
@@ -92,7 +93,7 @@ public static class ChangePasswordEndpoint
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = StrictJson.Parse(jsonText);
         }
         catch (JsonException)
         {

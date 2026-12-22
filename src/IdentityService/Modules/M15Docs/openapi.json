@@ -735,6 +735,7 @@
         "description": "Só o titular. Corpo opcional `{\"note\": string 1..500}`, validado e descartado (não vai à auditoria). Grava `ANONYMIZATION_REQUESTED`; pedido repetido em menos de 24 h devolve 202 sem nova linha. A execução é manual, pelo `PLATFORM_ADMIN`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "note": { "type": "string", "minLength": 1, "maxLength": 500 } } } } } },
         "responses": {
           "202": { "description": "Pedido registrado" },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },

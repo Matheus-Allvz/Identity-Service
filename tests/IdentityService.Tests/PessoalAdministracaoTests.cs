@@ -250,6 +250,73 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         Assert.Equal(HttpStatusCode.OK, (await SendJsonAsync(client, "GET", "/api/v1/projects", null)).Status);
     }
 
+    // Rotas de escrita que ignoram o corpo.
+    private static readonly string[] BodylessRoutes =
+    [
+        "DELETE /api/v1/projects/{id}/access/{user_id}", "DELETE /api/v1/users/{user_id}/sessions",
+        "DELETE /api/v1/users/{user_id}/sessions/{session_id}", "POST /api/v1/users/{user_id}/unlock",
+    ];
+
+    /// <summary>
+    /// Metade solta de um par substituto (<c>\ud800</c>) é JSON bem formado, mas não é texto. Toda rota que lê corpo a trata
+    /// como malformado, em nome de chave e em valor. As rotas saem do app e os nomes de chave, do OpenAPI.
+    /// </summary>
+    [Fact(Timeout = 120000)]
+    [Trait("Category", "e2e")]
+    public async Task T009_corpo_com_unicode_invalido_da_400_em_toda_rota_que_le_corpo()
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var (_, email) = await SeedAsync("PLATFORM_ADMIN");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginTokenAsync(client, email));
+        using var openApi = JsonDocument.Parse(await client.GetStringAsync("/openapi.json"));
+        var routes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? []).Select(m => (Method: m, Path: e.RoutePattern.RawText!)))
+            .Where(r => r.Method != "GET");
+
+        var bodyless = new List<string>();
+        var wrong = new List<string>();
+        foreach (var (method, path) in routes)
+        {
+            async Task<string> SendBodyAsync(string json)
+            {
+                var url = path.Replace("{user_id}", $"{Guid.NewGuid()}").Replace("{id}", $"{Guid.NewGuid()}").Replace("{session_id}", $"{Guid.NewGuid()}");
+                var response = await SendJsonAsync(client, method, url, json);
+                return $"{(int)response.Status} {Code(response.Body)}";
+            }
+
+            const string invalid = "400 ERR-VAL-001";
+            if (await SendBodyAsync("{") != invalid)
+            {
+                bodyless.Add($"{method} {path}");
+                continue;
+            }
+
+            var operation = openApi.RootElement.GetProperty("paths").GetProperty(path).GetProperty(method.ToLowerInvariant());
+            string[] keys = operation.TryGetProperty("requestBody", out var body)
+                ? Keys(Schema(openApi.RootElement, body).GetProperty("properties")) : [];
+            var bodies = keys.Select(k => $$"""{"{{k}}":"\ud800"}""")
+                .Concat(keys.Select(k => $"{{{string.Join(',', keys.Select(o => $"\"{o}\":\"{(o == k ? "\\ud800" : "x")}\""))}}}"))
+                .Append("""{"\ud800":"x"}""");
+            foreach (var json in bodies)
+            {
+                var answer = await SendBodyAsync(json);
+                if (answer != invalid) wrong.Add($"{method} {path} {json}: {answer}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.Equal(BodylessRoutes, bodyless.Order(StringComparer.Ordinal));
+    }
+
+    private static JsonElement Schema(JsonElement openApi, JsonElement requestBody)
+    {
+        var schema = requestBody.GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        return schema.TryGetProperty("$ref", out var reference)
+            ? openApi.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1])
+            : schema;
+    }
+
     [Fact(Timeout = 60000)]
     [Trait("Category", "e2e")]
     public async Task T004_login_de_conta_sem_vinculo_entra_sem_contexto_e_token_so_tem_as_claims_do_contrato()

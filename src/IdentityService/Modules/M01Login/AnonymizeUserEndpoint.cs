@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -117,7 +118,7 @@ public static partial class AnonymizeUserEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(text);
+            using var doc = StrictJson.Parse(text);
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
                 var props = doc.RootElement.EnumerateObject().ToList();

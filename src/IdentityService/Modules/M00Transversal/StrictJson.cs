@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Errors;
 using Microsoft.AspNetCore.Http;
@@ -28,7 +29,7 @@ public static class StrictJson
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = Parse(jsonText);
         }
         catch (JsonException)
         {
@@ -71,6 +72,32 @@ public static class StrictJson
         }
 
         return root;
+    }
+
+    /// <summary>
+    /// <see cref="JsonDocument.Parse(string, JsonDocumentOptions)"/> que também recusa, com a mesma <see cref="JsonException"/>,
+    /// nome ou valor que não é texto Unicode, como <c>"\ud800"</c> sozinho. Sem isto ele passa aqui e estoura
+    /// <see cref="InvalidOperationException"/> (500) em quem lê. Toda rota que lê texto do corpo usa esta.
+    /// </summary>
+    public static JsonDocument Parse(string json)
+    {
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json));
+        try
+        {
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.PropertyName or JsonTokenType.String)
+                {
+                    reader.GetString();
+                }
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new JsonException("Texto Unicode inválido.", ex);
+        }
+
+        return JsonDocument.Parse(json);
     }
 
     public static string ReadString(JsonElement root, string name)
