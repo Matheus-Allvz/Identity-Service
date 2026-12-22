@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Bloqueia arquivos sensíveis em stage
-FORBIDDEN_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^\.env($|\.)|\.(pem|key|pfx|p12)$)' | grep -vE '^\.env\.example$' || true)
+FORBIDDEN_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '((^|/)\.env($|\.)|\.(pem|key|pfx|p12)$)' | grep -vE '(^|/)\.env\.example$' || true)
 if [ -n "$FORBIDDEN_FILES" ]; then
   echo "❌ BLOQUEADO: tentativa de commitar arquivo sensível:"
   echo "$FORBIDDEN_FILES"

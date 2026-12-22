@@ -63,6 +63,26 @@ public class SslModeESchemaTests
         Assert.Throws<FormatException>(() => Resolve(("DB_SSLMODE", "99")));
     }
 
+    private static SslMode ResolveUrl(string query) => new NpgsqlConnectionStringBuilder(
+        EnvironmentConfigResolver.ResolvePostgresConnectionString(Config(("DATABASE_URL", "postgres://u:p@db.example.test:5432/db" + query)))!).SslMode;
+
+    [Theory]
+    [InlineData("?sslmode=verify-full", SslMode.VerifyFull)]
+    [InlineData("?application_name=x&sslmode=verify-ca", SslMode.VerifyCA)]
+    [InlineData("?sslmode=Require", SslMode.Require)]
+    [InlineData("?sslmode=", SslMode.Prefer)] // vazia vale como ausente, igual a DB_SSLMODE
+    public void DatabaseUrl_Sslmode_AceitaOsNomesDoLibpq(string query, SslMode expected) => Assert.Equal(expected, ResolveUrl(query));
+
+    [Theory]
+    [InlineData("?sslmode=talvez")]
+    [InlineData("?sslmode=99")]
+    public void DatabaseUrl_SslmodeInvalido_FalhaSemMostrarASenha(string query)
+    {
+        var ex = Assert.Throws<FormatException>(() => ResolveUrl(query));
+        Assert.Contains("DATABASE_URL", ex.Message);
+        Assert.DoesNotContain("u:p@", ex.Message);
+    }
+
     // ---- Schema inexistente ----
 
     [Fact(Timeout = 120000)]
