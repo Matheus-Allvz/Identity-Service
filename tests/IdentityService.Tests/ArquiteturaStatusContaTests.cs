@@ -40,6 +40,7 @@ public class ArquiteturaStatusContaTests
         // Trava de senha (ACTIVE ↔ LOCKED): pontos 1 a 7 do inventário, decididos antes pela C1 (T-006).
         [M01 + "CredentialCheck.cs"] = "login e EP-16: destrava LOCKED vencido e grava a 5ª falha, com DELETED e SUSPENDED barradas antes pela C1",
         [M01 + "PasswordReset/ConfirmPasswordResetEndpoint.cs"] = "reset destrava LOCKED; filtro da C1 na mesma gravação",
+        [M01 + "PasswordReset/AcceptInviteEndpoint.cs"] = "aceite do convite destrava LOCKED; filtro da C1 na mesma gravação",
         // Compara o status pedido na requisição (não o da conta) para decidir a revogação.
         ["src/IdentityService/Modules/M10EstadoUsuario/UserStatusEndpoint.cs"] = "compara o status pedido, não o gravado",
         // Vieram das trilhas A/C (T-012 a T-014), escritos sem este teste no tronco. Só leem; trocar pelos filtros da C1

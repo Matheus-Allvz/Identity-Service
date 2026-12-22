@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -34,10 +33,10 @@ public partial class AuthContextMiddleware
         IDenylist denylist,
         TimeProvider timeProvider)
     {
-        var path = context.Request.Path.Value ?? string.Empty;
-
-        var isAnonymous = IsAnonymousEndpoint(path);
-        var isTokenRequired = !isAnonymous && IsTokenRequiredEndpoint(path);
+        // O roteamento aceita a barra final: a lista das anônimas também.
+        var isAnonymous = IsAnonymousEndpoint((context.Request.Path.Value ?? string.Empty).TrimEnd('/'));
+        // Nega por padrão: rota da API fora da lista das anônimas exige token, inclusive a que não existe.
+        var isTokenRequired = !isAnonymous && context.Request.Path.StartsWithSegments("/api/v1");
         var hasAuthHeader = context.Request.Headers.TryGetValue("Authorization", out var authHeaders) &&
                             !string.IsNullOrWhiteSpace(authHeaders);
         var authHeaderStr = hasAuthHeader ? authHeaders.ToString() : string.Empty;
@@ -47,15 +46,7 @@ public partial class AuthContextMiddleware
         {
             // PRS-71: Read signing key BEFORE checking Authorization header if token is required.
             // If the signing key is unavailable (CryptographicException), it must throw here.
-            RsaSecurityKey key;
-            try
-            {
-                key = signingKey.SigningKey;
-            }
-            catch (CryptographicException)
-            {
-                throw;
-            }
+            var key = signingKey.SigningKey;
 
             // RG-06: Authorization header verification
             if (!hasBearer)
@@ -72,8 +63,8 @@ public partial class AuthContextMiddleware
             var handler = new JsonWebTokenHandler();
             var validationParameters = new TokenValidationParameters
             {
-                ValidIssuer = _configuration["JWT_ISSUER"] ?? "identity-service",
-                ValidAudience = _configuration["JWT_AUDIENCE"] ?? "b2b-platform",
+                ValidIssuer = JwtSettings.Issuer(_configuration),
+                ValidAudience = JwtSettings.Audience(_configuration),
                 ValidateIssuer = true,
                 ValidateAudience = true,
                 ValidateLifetime = true,
@@ -139,9 +130,10 @@ public partial class AuthContextMiddleware
     {
         return path.Equals("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase) ||
-               // NEW-13: EP-24 e EP-25 são anônimas e ignoram Authorization, como o EP-16.
+               // NEW-13: EP-24, EP-25 e EP-44 são anônimas e ignoram Authorization, como o EP-16.
                path.Equals("/api/v1/auth/password-reset/request", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/password-reset/confirm", StringComparison.OrdinalIgnoreCase) ||
+               path.Equals("/api/v1/auth/invite/accept", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/.well-known/jwks.json", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/metrics", StringComparison.OrdinalIgnoreCase) ||
@@ -150,13 +142,6 @@ public partial class AuthContextMiddleware
                path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/health/live", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsTokenRequiredEndpoint(string path)
-    {
-        return path.StartsWith("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
-               path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
-               path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase);
     }
 
     private static ParsedClaims ParseAndValidateClaims(JsonWebToken jwt)

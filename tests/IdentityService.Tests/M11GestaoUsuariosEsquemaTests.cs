@@ -223,7 +223,7 @@ public class M11GestaoUsuariosEsquemaTests
     {
         // Banco compartilhado (DB_SCHEMA): tabelas só no schema do serviço, nada dele no public.
         var plain = await CreateDatabaseAsync();
-        await ExecAsync(plain, "CREATE SCHEMA usuarios; GRANT USAGE ON SCHEMA usuarios TO identity_app;");
+        await ExecAsync(plain, "CREATE SCHEMA usuarios;");
         var cs = new NpgsqlConnectionStringBuilder(plain) { SearchPath = "usuarios,public" }.ConnectionString;
         await M11Module.MigrateDatabaseAsync(cs);
         Assert.Equal("0", await ScalarAsync(plain, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'public'"));

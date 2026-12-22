@@ -123,6 +123,25 @@ public class M01PlatformAdminBootstrapTests
         Assert.DoesNotContain(password, ttyErr.ToString());
     }
 
+    // O login recusa essas senhas com 422 antes de conferir o hash: aceitá-las aqui trancaria o primeiro administrador.
+    [Theory]
+    [InlineData("Curta#1a")]
+    [InlineData("sem-maiuscula-1")]
+    [InlineData("SEM-MINUSCULA-1")]
+    [InlineData("Sem-Digito-Algum")]
+    [InlineData("SemEspecial12345")]
+    public void T002_HashPassword_SenhaForaDaPolitica_SaiComErroEARegraSemHashNemSenha(string weak)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        Assert.Equal(1, HashPasswordCommand.Run(new StringReader(weak), output, error, interactive: false));
+
+        Assert.Equal(string.Empty, output.ToString());
+        Assert.Contains("12 a 128 caracteres", error.ToString());
+        Assert.DoesNotContain(weak, error.ToString());
+    }
+
     [Fact(Timeout = 60000)]
     public async Task T002_HashPassword_ProcessoReal_PorPipe_NaoSobeOServidor()
     {
@@ -193,7 +212,6 @@ public class M01PlatformAdminBootstrapTests
             var result = PlatformAdminBootstrapSettings.Resolve(config);
             Assert.Equal(PlatformAdminBootstrapStatus.NotConfigured, result.Status);
             Assert.Empty(result.Problems);
-            Assert.False(result.IsValid);
         }
 
         // Válida, com nome informado (trim aplicado).
@@ -201,11 +219,10 @@ public class M01PlatformAdminBootstrapTests
         Assert.Equal(PlatformAdminBootstrapStatus.Valid, valid.Status);
         Assert.Equal("Fulana de Tal", valid.Name);
         Assert.Equal(hash, valid.PasswordHash);
-        Assert.True(valid.IsValid);
 
         // Nome nos limites (2 e 160 após o trim) é aceito.
-        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, " ab "))).IsValid);
-        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, new string('x', 160)))).IsValid);
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, " ab "))).Status);
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, new string('x', 160)))).Status);
 
         // Inválidas: cada caso cita o NOME da variável e nunca o valor.
         const string secretEmail = "pessoa.sigilosa@exemplo.test";
@@ -342,6 +359,22 @@ public class M01PlatformAdminBootstrapE2ETests
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         var wrong = await LoginAsync(client, "login.admin@exemplo.test", password + "x");
         Assert.NotEqual(HttpStatusCode.OK, wrong.StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_001_2_SchemaProprio_SobeCriaOAdminEOLoginFunciona()
+    {
+        // Como com DB_SCHEMA: quem prepara o banco só cria o schema, sem GRANT à mão.
+        var master = _fixture.GetConnectionString();
+        var name = $"identity_boot_{Guid.NewGuid():N}";
+        await ExecAsync(master, $"CREATE DATABASE \"{name}\"");
+        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name, SearchPath = "identidade,public", Pooling = false }.ConnectionString;
+        await ExecAsync(cs, "CREATE SCHEMA identidade");
+        var password = NewPassword();
+        await using var factory = CreateFactory(cs, (E, "schema.admin@exemplo.test"), (H, new PasswordHasher().HashPassword(password)));
+
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(factory.CreateClient(), "schema.admin@exemplo.test", password)).StatusCode);
+        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"));
     }
 
     [Fact(Timeout = 120000)]

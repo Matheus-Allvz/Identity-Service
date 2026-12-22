@@ -78,7 +78,8 @@ public static class CredentialCheck
                 throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
             }
 
-            user.FailedLoginAttempts += 1;
+            // O teto é o do check do banco: conta ACTIVE já com 5 falhas (só por UPDATE manual) também trava.
+            user.FailedLoginAttempts = Math.Min(user.FailedLoginAttempts + 1, 5);
             user.UpdatedAt = now;
             if (user.FailedLoginAttempts < 5)
             {

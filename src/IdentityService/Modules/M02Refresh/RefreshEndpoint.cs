@@ -142,14 +142,14 @@ public static class RefreshEndpoint
             .Where(r => r.Id == token.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReplacedById, childId), cancellationToken);
 
-        await transaction.CommitAsync(cancellationToken);
-
-        var claims = new AccessTokenClaims(
+        // Antes do commit, com a conta ainda travada, como no login: uma suspensão logo a seguir grava a denylist com
+        // instante igual ou maior que o iat deste token, e ele é recusado.
+        var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(
             Sub: token.UserId,
             FamilyId: token.FamilyId,
-            PlatformRole: user.PlatformRole);
+            PlatformRole: user.PlatformRole));
 
-        var issuedToken = tokenIssuer.Issue(claims);
+        await transaction.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";

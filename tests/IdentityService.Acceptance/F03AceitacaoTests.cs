@@ -537,7 +537,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
                 ["iat"] = nowSec,
                 ["exp"] = expSec,
                 ["iss"] = "identity-service",
-                ["aud"] = "b2b-platform",
+                ["aud"] = "identity",
                 ["platform_role"] = platformRole
             };
 

@@ -7,7 +7,6 @@
     "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity consultam a denylist e recusam na hora, exceto na revogação de uma única sessão.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo, a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (22):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`."
   },
   "servers": [
-    { "url": "https://identity.matheus-alves.dev", "description": "Homologação" },
     { "url": "http://localhost:8080", "description": "Local" }
   ],
   "tags": [
@@ -129,7 +128,7 @@
                 }
               },
               "example": {
-                "email": "novo.usuario@agrobrasil.com.br",
+                "email": "novo.usuario@example.com",
                 "current_password": "<senha-temporaria>",
                 "new_password": "<nova-senha-forte>"
               }
@@ -688,7 +687,7 @@
       "get": {
         "tags": ["Infraestrutura"],
         "operationId": "health",
-        "summary": "Health Check (AWS ALB / ECS / Docker)",
+        "summary": "Health Check",
         "responses": { "200": { "description": "Serviço ativo", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } } } }
       }
     },
@@ -738,7 +737,7 @@
           "detail": { "type": "string" },
           "correlation_id": { "$ref": "#/components/schemas/Uuid" }
         },
-        "example": { "type": "https://identity.b2b.local/errors/ERR-AUTH-002", "title": "Token de acesso ausente, inválido, expirado ou revogado", "status": 401, "code": "ERR-AUTH-002", "detail": "Token de acesso ausente, inválido, expirado ou revogado", "correlation_id": "0194eb82-7000-7000-8000-000000000001" }
+        "example": { "type": "urn:identity:error:ERR-AUTH-002", "title": "Token de acesso ausente, inválido, expirado ou revogado", "status": 401, "code": "ERR-AUTH-002", "detail": "Token de acesso ausente, inválido, expirado ou revogado", "correlation_id": "0194eb82-7000-7000-8000-000000000001" }
       },
       "Health": { "type": "object", "properties": { "status": { "enum": ["UP", "DOWN"] }, "checks": { "type": "object", "additionalProperties": { "type": "string" } } } },
       "LoginRequest": {

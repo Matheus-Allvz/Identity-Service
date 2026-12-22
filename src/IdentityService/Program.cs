@@ -11,6 +11,7 @@ using IdentityService.Modules.M09Logout;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M15Docs;
+using Microsoft.EntityFrameworkCore;
 
 // Subcomando da imagem (T-002): imprime o hash Argon2id da senha lida da entrada padrão e sai, sem subir o servidor.
 if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.HashPasswordCommand.Name)
@@ -54,7 +55,6 @@ builder.Services.AddM02Refresh();
 builder.Services.AddM07Chaves();
 builder.Services.AddM08Acessos();
 builder.Services.AddM09Logout();
-builder.Services.AddM10EstadoUsuario();
 builder.Services.AddM11Esquema(builder.Configuration);
 
 // NEW-13 (ADR-18 §2.8): recuperação de senha por e-mail. Valor inválido encerra a subida citando só o nome da variável
@@ -179,6 +179,10 @@ app.MapM00Metrics();
 app.MapGet("/health", () => Results.Ok(new { status = "UP" }));
 app.MapGet("/health/live", () => Results.Ok(new { status = "UP" }));
 
+// Causa raiz só no log: a rota é anônima. O EF embrulha a falha de conexão numa mensagem genérica.
+void LogDown(string check, Exception ex) =>
+    app.Logger.LogWarning("Prontidão: {Check} indisponível ({Error}): {Detail}", check, ex.GetBaseException().GetType().Name, ex.GetBaseException().Message);
+
 app.MapGet("/health/ready", async (IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext dbContext, IServiceProvider sp, CancellationToken ct) =>
 {
     var checks = new Dictionary<string, string>();
@@ -186,20 +190,14 @@ app.MapGet("/health/ready", async (IdentityService.Modules.M11Esquema.Persistenc
 
     try
     {
-        var dbOk = await dbContext.Database.CanConnectAsync(ct);
-        if (dbOk)
-        {
-            checks["database"] = "UP";
-        }
-        else
-        {
-            checks["database"] = "DOWN";
-            healthy = false;
-        }
+        // CanConnectAsync engoliria o motivo da falha.
+        await dbContext.Database.ExecuteSqlRawAsync("SELECT 1", ct);
+        checks["database"] = "UP";
     }
     catch (Exception ex)
     {
-        checks["database"] = $"DOWN: {ex.Message}";
+        LogDown("database", ex);
+        checks["database"] = "DOWN";
         healthy = false;
     }
 
@@ -213,7 +211,8 @@ app.MapGet("/health/ready", async (IdentityService.Modules.M11Esquema.Persistenc
         }
         catch (Exception ex)
         {
-            checks["redis"] = $"DOWN: {ex.Message}";
+            LogDown("redis", ex);
+            checks["redis"] = "DOWN";
             healthy = false;
         }
     }

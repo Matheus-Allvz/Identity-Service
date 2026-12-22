@@ -195,8 +195,8 @@ public class M00TransversalTests
         Assert.True(Guid.TryParse(returnedCorr, out _));
         Assert.Equal(returnedCorr.ToLowerInvariant(), returnedCorr);
 
-        // 1. Rota inexistente -> 404 ERR-REQ-001
-        var res404 = await client.GetAsync("/api/v1/rota-totalmente-inexistente");
+        // 1. Rota inexistente -> 404 ERR-REQ-001 (dentro de /api/v1 só com token: ArquiteturaEscritaTests)
+        var res404 = await client.GetAsync("/rota-totalmente-inexistente");
         Assert.Equal(HttpStatusCode.NotFound, res404.StatusCode);
         var json404 = await res404.Content.ReadAsStringAsync();
         using var doc404 = JsonDocument.Parse(json404);

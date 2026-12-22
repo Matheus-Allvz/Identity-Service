@@ -22,7 +22,7 @@ public static class TokenHelper
         long exp,
         string platformRole = "NONE",
         string issuer = "identity-service",
-        string audience = "b2b-platform")
+        string audience = "identity")
     {
         var dict = new Dictionary<string, object?>
         {

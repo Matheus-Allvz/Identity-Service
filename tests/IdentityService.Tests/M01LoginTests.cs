@@ -212,9 +212,11 @@ public class M01LoginTests
         }
     }
 
-    [Fact(Timeout = 60000)]
+    [Theory(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    public async Task CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas()
+    [InlineData(4)]
+    [InlineData(5)] // ACTIVE já com 5 falhas: só nasce de um UPDATE manual, e trava do mesmo jeito
+    public async Task CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas(int falhasAnteriores)
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -230,7 +232,7 @@ public class M01LoginTests
                 Name = "Utilizador Teste 01",
                 Status = UserStatus.ACTIVE,
                 PlatformRole = PlatformRole.NONE,
-                FailedLoginAttempts = 4,
+                FailedLoginAttempts = falhasAnteriores,
                 CreatedAt = now,
                 UpdatedAt = now
             };

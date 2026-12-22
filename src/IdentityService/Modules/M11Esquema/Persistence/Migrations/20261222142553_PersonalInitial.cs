@@ -173,7 +173,8 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
             // SQL escrito à mão: o modelo do EF não o conhece. Ao REGENERAR esta migração, leve este bloco e o do Down.
 
-            // Papel da aplicação: sem DDL, sem DELETE, e só insere e lê a auditoria.
+            // Papel da aplicação: sem DDL, sem DELETE, e só insere e lê a auditoria. O USAGE é do schema em que a migração roda:
+            // num schema próprio (DB_SCHEMA), sem ele o serviço sobe e nenhuma consulta funciona.
             migrationBuilder.Sql(@"
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'identity_app') THEN
@@ -181,6 +182,9 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT identity_app TO CURRENT_USER;
+DO $$ BEGIN
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO identity_app', current_schema());
+END $$;
 GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token TO identity_app;
 GRANT SELECT, INSERT ON auth_audit_log TO identity_app;
 ");
@@ -189,8 +193,8 @@ GRANT SELECT, INSERT ON auth_audit_log TO identity_app;
             // aplicação não tem UPDATE em auth_audit_log), search_path fixo, uma única instrução e sem SQL dinâmico no
             // corpo. O IP só é zerado nas linhas em que ele é da pessoa (ela agiu, ou a ação é dela mesma sem ator); as
             // chaves pessoais de metadata saem de todas as linhas em que ela aparece. Nenhuma linha é apagada.
-            // O search_path da função é fixado no schema em que a migração roda (current_schema(): public localmente,
-            // usuarios na AWS), e não num schema compartilhado: senão a função procuraria auth_audit_log no lugar errado
+            // O search_path da função é fixado no schema em que a migração roda (current_schema(): public, ou o
+            // de DB_SCHEMA), e não num schema compartilhado: senão a função procuraria auth_audit_log no lugar errado
             // (42P01) e ficaria exposta a sequestro por nome. O format só monta este ALTER, nunca o corpo.
             migrationBuilder.Sql(@"
 CREATE OR REPLACE FUNCTION anonymize_user_audit(p_user_id uuid) RETURNS integer

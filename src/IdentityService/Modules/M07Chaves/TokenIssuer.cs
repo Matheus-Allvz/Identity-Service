@@ -41,17 +41,14 @@ public class TokenIssuer : ITokenIssuer
         var exp = iat + 900;
         var jti = Guid.CreateVersion7(now).ToString("D");
 
-        var issuer = _configuration["JWT_ISSUER"] ?? "identity-service";
-        var audience = _configuration["JWT_AUDIENCE"] ?? "b2b-platform";
-
         var payloadDict = new Dictionary<string, object?>
         {
             ["jti"] = jti,
             ["sub"] = claims.Sub.ToString("D"),
             ["iat"] = iat,
             ["exp"] = exp,
-            ["iss"] = issuer,
-            ["aud"] = audience,
+            ["iss"] = JwtSettings.Issuer(_configuration),
+            ["aud"] = JwtSettings.Audience(_configuration),
             ["platform_role"] = claims.PlatformRole.ToString(),
             ["fid"] = claims.FamilyId.ToString("D")
         };

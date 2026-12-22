@@ -90,7 +90,7 @@ public class M09LogoutTests
             ["iat"] = iat,
             ["exp"] = exp,
             ["iss"] = "identity-service",
-            ["aud"] = "b2b-platform",
+            ["aud"] = "identity",
             ["platform_role"] = platformRole.ToString()
         };
 

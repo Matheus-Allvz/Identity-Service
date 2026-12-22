@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -142,8 +144,51 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
         Assert.Equal(comSessao, (await Chamar(comFid: true)).StatusCode);
     }
 
-    // Token válido em tudo (chave, emissor, público, prazo); variam só a claim act e a sessão (fid).
-    private string Token(Guid sub, bool comAct = false, bool comFid = true)
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("identity-service", "identity", HttpStatusCode.OK)]
+    [InlineData("identity-service", "outro-publico", HttpStatusCode.Unauthorized)]
+    [InlineData("outro-emissor", "identity", HttpStatusCode.Unauthorized)]
+    public async Task ADR_27_EmissorEPublicoDoToken_SaoConferidos(string iss, string aud, HttpStatusCode esperado)
+    {
+        await using var factory = Criar();
+        var response = await MeAsync(factory.CreateClient(), Token(await SeedAdminAsync(), iss: iss, aud: aud));
+
+        Assert.Equal(esperado, response.StatusCode);
+        if (esperado == HttpStatusCode.Unauthorized)
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
+            Assert.Equal("urn:identity:error:ERR-AUTH-002", doc.RootElement.GetProperty("type").GetString());
+        }
+    }
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("", "identity-service", "identity")]
+    [InlineData("meu-valor", "meu-valor", "meu-valor")]
+    public async Task ADR_27_EmissorEPublico_VariavelVaziaValeComoAusente_ETokenEmitidoEhAceito(string valor, string iss, string aud)
+    {
+        // O compose passa como vazia a variável que não foi definida.
+        await using var factory = Criar().WithWebHostBuilder(b => b.UseSetting("JWT_ISSUER", valor).UseSetting("JWT_AUDIENCE", valor));
+        var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<ITokenIssuer>()
+            .Issue(new AccessTokenClaims(Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE)).AccessToken;
+
+        var jwt = new JsonWebToken(token);
+        Assert.Equal((iss, aud), (jwt.Issuer, Assert.Single(jwt.Audiences)));
+        Assert.Equal(HttpStatusCode.OK, (await MeAsync(client, token)).StatusCode);
+    }
+
+    private static Task<HttpResponseMessage> MeAsync(HttpClient client, string token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client.SendAsync(request);
+    }
+
+    // Token válido em tudo (chave, prazo); variam só a claim act, a sessão (fid), o emissor e o público.
+    private string Token(Guid sub, bool comAct = false, bool comFid = true, string iss = "identity-service", string aud = "identity")
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var payload = new Dictionary<string, object?>
@@ -152,8 +197,8 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
             ["sub"] = sub.ToString("D"),
             ["iat"] = now,
             ["exp"] = now + 900,
-            ["iss"] = "identity-service",
-            ["aud"] = "b2b-platform",
+            ["iss"] = iss,
+            ["aud"] = aud,
             ["platform_role"] = "PLATFORM_ADMIN"
         };
         if (comFid)

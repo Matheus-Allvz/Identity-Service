@@ -131,7 +131,7 @@ public class GlobalExceptionHandlerMiddleware
         context.Response.Headers["X-Correlation-Id"] = authContext.CorrelationId.ToString("D");
 
         var problem = new ProblemDetailsDto(
-            Type: $"https://identity.b2b.local/errors/{errorCode}",
+            Type: $"urn:identity:error:{errorCode}",
             Title: title,
             Status: status,
             Code: errorCode,

@@ -615,7 +615,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await down.StartAsync();
         var response = await ReissueAsync(Admin(down, seed), userId);
 
-        Assert.True((int)response.StatusCode >= 500, $"veio {(int)response.StatusCode}");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("ERR-SYS-002", await ErrorCodeAsync(response));
         Assert.Equal(hashBefore, (await LoadUserAsync(userId)).PasswordHash);
         var login = await LoginAsync(app.GetTestClient(), email, original);
         Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(login));
@@ -1068,6 +1069,51 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var accepted = Assert.Single(await db.AuthAuditLogs.AsNoTracking()
             .Where(a => a.UserId == userId && a.EventType == AuditEventType.INVITE_ACCEPTED).ToListAsync());
         Assert.Equal("{}", accepted.Metadata);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_ContaTravada_AceiteDestravaEOLoginFunciona()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "travada@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var client = app.GetTestClient();
+        for (var i = 0; i < 5; i++)
+        {
+            await LoginAsync(client, email, "Senha-Errada-1!");
+        }
+
+        Assert.Equal(UserStatus.LOCKED, (await LoadUserAsync(userId)).Status);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await AcceptAsync(client, email, code, NewPassword)).StatusCode);
+
+        var user = await LoadUserAsync(userId);
+        Assert.Equal((UserStatus.ACTIVE, 0, (DateTimeOffset?)null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, NewPassword)).StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_ContaSuspensa_AceiteRecusadoESegueSuspensa()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "suspensa@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        await ExecSqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{userId}'");
+
+        var response = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(response));
+        var user = await LoadUserAsync(userId);
+        Assert.Equal((UserStatus.SUSPENDED, true), (user.Status, user.MustChangePassword));
     }
 
     [Fact(Timeout = 120000)]
