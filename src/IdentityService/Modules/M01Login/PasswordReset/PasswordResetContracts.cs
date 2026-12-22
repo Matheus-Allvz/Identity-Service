@@ -101,19 +101,3 @@ public sealed class NoopPasswordChangedNotifier : IPasswordChangedNotifier
     {
     }
 }
-
-/// <summary>Padrão inerte: não conta.</summary>
-public sealed class NoopPasswordResetMetrics : IPasswordResetMetrics
-{
-    public void Request(PasswordResetRequestResult result)
-    {
-    }
-
-    public void Email(PasswordResetEmailKind kind, PasswordResetEmailResult result)
-    {
-    }
-
-    public void Confirm(PasswordResetConfirmResult result)
-    {
-    }
-}

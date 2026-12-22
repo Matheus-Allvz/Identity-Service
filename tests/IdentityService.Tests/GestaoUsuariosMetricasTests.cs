@@ -6,7 +6,7 @@ using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Telemetry;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
-using IdentityService.Modules.M05Membros;
+using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.Extensions.Configuration;
@@ -16,7 +16,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>T-049 (feature 006): as 6 métricas da gestão de usuários sobem e o log de mutação não leva dado pessoal.</summary>
+/// <summary>T-049 (feature 006): as métricas da gestão de usuários sobem e o log de mutação não leva dado pessoal.</summary>
 [Trait("Fase", "G006")]
 [Collection("SharedContainers")]
 public class GestaoUsuariosMetricasTests
@@ -69,7 +69,7 @@ public class GestaoUsuariosMetricasTests
         await _fixture.CleanDatabaseAsync();
         using var rec = new Recorder();
         var ctx = new AuthContext { IpAddress = "198.51.100.7", CorrelationId = Guid.CreateVersion7() };
-        await using var db = _fixture.CreateDbContext(ctx);
+        await using var db = _fixture.CreateDbContext();
         var log = new CaptureLogger();
         var audit = new AuditLog(db, ctx, TimeProvider.System, log);
         var actor = Guid.NewGuid();
@@ -77,17 +77,13 @@ public class GestaoUsuariosMetricasTests
 
         // Auditoria: a metadata traz dado pessoal de propósito; o log não pode repeti-lo.
         var pessoal = new { email = "fulano.secreto@exemplo.com", name = "Fulano Secreto" };
-        audit.Append(AuditEventType.MEMBER_ROLES_CHANGED, target, actor, Guid.NewGuid(), null, null, pessoal);
-        audit.Append(AuditEventType.MEMBER_REMOVED, target, actor, Guid.NewGuid(), null, null, pessoal);
-        audit.Append(AuditEventType.USER_DELETED, target, actor, null, null, null, pessoal);
-        audit.Append(AuditEventType.USER_RESTORED, target, actor, null, null, null, pessoal);
-        audit.Append(AuditEventType.LOGIN_SUCCESS, target, null, null, null, null, pessoal);
+        audit.Append(AuditEventType.USER_DELETED, target, actor, null, pessoal);
+        audit.Append(AuditEventType.USER_RESTORED, target, actor, null, pessoal);
+        audit.Append(AuditEventType.LOGIN_SUCCESS, target, null, null, pessoal);
 
-        Assert.Equal(1, rec.Sum("identity.member_change", "op", "roles"));
-        Assert.Equal(1, rec.Sum("identity.member_change", "op", "remove"));
         Assert.Equal(1, rec.Sum("identity.user_lifecycle", "op", "delete"));
         Assert.Equal(1, rec.Sum("identity.user_lifecycle", "op", "restore"));
-        Assert.Equal(4, log.Lines.Count); // login não é mutação
+        Assert.Equal(2, log.Lines.Count); // login não é mutação
         Assert.All(log.Lines, l =>
         {
             Assert.Contains(ctx.CorrelationId.ToString(), l);
@@ -98,13 +94,13 @@ public class GestaoUsuariosMetricasTests
         });
 
         // Sessões revogadas e recusa de proteção.
-        IdentityTelemetry.SessionsRevoked("user_in_tenants", 3);
-        IdentityTelemetry.SessionsRevoked("user_in_tenants", 0);
-        Assert.Equal(3, rec.Sum("identity.sessions_revoked", "reason", "user_in_tenants"));
+        IdentityTelemetry.SessionsRevoked("user_everywhere", 3);
+        IdentityTelemetry.SessionsRevoked("user_everywhere", 0);
+        Assert.Equal(3, rec.Sum("identity.sessions_revoked", "reason", "user_everywhere"));
 
-        var ex = MemberProtection.Refuse("last_tenant_admin");
+        var ex = ProtectionRules.Refuse("last_platform_admin");
         Assert.Equal("ERR-CTX-009", ex.Code);
-        Assert.Equal(1, rec.Sum("identity.protection_refused", "rule", "last_tenant_admin"));
+        Assert.Equal(1, rec.Sum("identity.protection_refused", "rule", "last_platform_admin"));
 
         // E-mail: enfileirado e fila cheia.
         var settings = PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

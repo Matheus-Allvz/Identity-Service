@@ -10,7 +10,7 @@ namespace IdentityService.Modules.M01Login.UserCodes;
 /// </summary>
 public sealed record UserCodeFamily(string Prefix)
 {
-    /// <summary>Convite (EP-15 estendido, EP-43, EP-44): carga = impressão da senha.</summary>
+    /// <summary>Convite (EP-54, EP-44): carga = impressão da senha.</summary>
     public static readonly UserCodeFamily Invite = new("invite");
 
     /// <summary>Troca de e-mail (EP-34, EP-35): carga = novo e-mail; tem também o contador <c>limit</c>.</summary>

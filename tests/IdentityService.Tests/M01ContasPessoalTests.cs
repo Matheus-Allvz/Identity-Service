@@ -1,0 +1,1174 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
+using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
+using IdentityService.Modules.M01Login.UserCodes;
+using IdentityService.Modules.M02Refresh;
+using IdentityService.Modules.M07Chaves;
+using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M08Acessos;
+using IdentityService.Modules.M09Logout;
+using IdentityService.Modules.M11Esquema;
+using IdentityService.Modules.M11Esquema.Persistence;
+using IdentityService.Modules.M11Esquema.Persistence.Entities;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using StackExchange.Redis;
+using Xunit;
+
+namespace IdentityService.Tests;
+
+/// <summary>
+/// Feature 007 (T-022, AC-005.2): o administrador cria contas (<c>POST /api/v1/users</c>), reenvia o convite e
+/// gera senha temporária. Envio de e-mail sempre por dublê, nunca o Resend.
+/// </summary>
+[Collection("SharedContainers")]
+public class M01ContasPessoalTests(TestcontainersFixture fixture)
+{
+    private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
+    private const string NewPassword = "NovaSenha#Pessoal-2026";
+    private const string UsersPath = "/api/v1/users";
+
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+    private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 11, 2, 22, 0, 0, TimeSpan.Zero));
+
+    private sealed record Seed(Guid PlatformAdminId, Guid RegularUserId);
+
+    /// <summary>Sem o esqueci-senha registrado, o envio de e-mail está desligado.</summary>
+    private WebApplication CreateTestApp(Action<IServiceCollection>? configureServices = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRouting();
+
+        builder.Configuration["DB_CONNECTION_STRING"] = fixture.GetConnectionString();
+        builder.Configuration["REDIS_CONNECTION_STRING"] = fixture.GetRedisConnectionString();
+
+        builder.Services.AddSingleton<ISigningKey>(_signingKey);
+        builder.Services.AddSingleton<TimeProvider>(_timeProvider);
+
+        builder.Services.AddM00Transversal(builder.Configuration);
+        builder.Services.AddM01Login();
+        builder.Services.AddM02Refresh();
+        builder.Services.AddM07Chaves();
+        builder.Services.AddM08Acessos();
+        builder.Services.AddM09Logout();
+        builder.Services.AddM11Esquema(builder.Configuration);
+
+        configureServices?.Invoke(builder.Services);
+
+        var app = builder.Build();
+        app.UseM00Transversal();
+        app.MapM01Login();
+        app.MapM02Refresh();
+        app.MapM07Chaves();
+        app.MapM09Logout();
+        return app;
+    }
+
+    private sealed class InviteMailer : IPasswordResetMailer
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(MailMessageKind Kind, string Email, PasswordResetEmailContent Content)> Messages { get; } = new();
+        public int ResetCodes;
+
+        public Task<bool> SendCodeAsync(string email, string code, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref ResetCodes);
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> SendPasswordChangedAsync(string email, DateTimeOffset changedAt, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public Task<bool> SendMessageAsync(MailMessageKind kind, string email, PasswordResetEmailContent content, CancellationToken cancellationToken = default)
+        {
+            Messages.Enqueue((kind, email, content));
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>App de teste com o esqueci-senha real (fila, worker, rotas) e o envio por dublê.</summary>
+    private WebApplication CreateInviteApp(InviteMailer mailer, bool sendingEnabled = true) => CreateTestApp(services =>
+    {
+        services.AddSingleton<IPasswordResetMailer>(mailer);
+        services.AddM01PasswordReset(PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [PasswordResetSettings.EnabledVariable] = sendingEnabled ? "true" : "false",
+            [PasswordResetSettings.ApiKeyVariable] = "re_teste_" + Guid.NewGuid().ToString("N"),
+            [PasswordResetSettings.EmailFromVariable] = "Remetente Teste <nao-responda@example.test>"
+        }).Build()));
+    });
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "condição não atingida a tempo");
+            await Task.Delay(50);
+        }
+    }
+
+    private async Task<Seed> SeedAsync()
+    {
+        await fixture.CleanDatabaseAsync();
+        var now = _timeProvider.GetUtcNow();
+        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid());
+
+        await using var db = fixture.CreateDbContext();
+        db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-p@example.test", PasswordHash = FakeHash, Name = "Platform Pessoal", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
+        db.UserAccounts.Add(new UserAccount { Id = seed.RegularUserId, Email = "comum-p@example.test", PasswordHash = FakeHash, Name = "Comum Pessoal", PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
+        await db.SaveChangesAsync();
+        return seed;
+    }
+
+    private string Token(AccessTokenClaims claims) =>
+        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(claims).AccessToken;
+
+    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN));
+
+    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE));
+
+    private static HttpClient ClientWith(WebApplication app, string? token)
+    {
+        var client = app.GetTestClient();
+        if (token != null)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return client;
+    }
+
+    private HttpClient Admin(WebApplication app, Seed seed) => ClientWith(app, PlatformAdminToken(seed));
+
+    private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+    private static StringContent Raw(string json) => new(json, Encoding.UTF8, "application/json");
+
+    private static StringContent EmptyObject() => Raw("{}");
+
+    private static object Body(string email = "nova.pessoa@example.test", string name = "Nova Pessoa", string role = "NONE")
+        => new { email, name, platform_role = role };
+
+    private static string InviteUrl(Guid userId) => $"{UsersPath}/{userId:D}/invite";
+
+    private static string ReissueUrl(object userId) => $"{UsersPath}/{userId}/temporary-password";
+
+    private static Task<HttpResponseMessage> CreateAsync(HttpClient client, object body) => client.PostAsync(UsersPath, Json(body));
+
+    private static Task<HttpResponseMessage> ReissueAsync(HttpClient client, object userId, string body = "{}") =>
+        client.PostAsync(ReissueUrl(userId), Raw(body));
+
+    private static Task<HttpResponseMessage> LoginAsync(HttpClient client, string email, string password) =>
+        client.PostAsync("/api/v1/auth/login", Json(new { email, password }));
+
+    private static Task<HttpResponseMessage> ChangePasswordAsync(HttpClient client, string email, string current) =>
+        client.PostAsync("/api/v1/auth/change-password", Json(new { email, current_password = current, new_password = NewPassword }));
+
+    private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
+    {
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.Clone();
+    }
+
+    private static async Task<string> ErrorCodeAsync(HttpResponseMessage r) => (await ReadAsync(r)).GetProperty("code").GetString()!;
+
+    private static string[] Keys(JsonElement body) => body.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>Cria pela rota nova e devolve o id.</summary>
+    private async Task<Guid> CreateAccountAsync(WebApplication app, Seed seed, string email, string role = "NONE")
+    {
+        var response = await CreateAsync(Admin(app, seed), Body(email, role: role));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return Guid.Parse((await ReadAsync(response)).GetProperty("id").GetString()!);
+    }
+
+    /// <summary>Cria a conta e gera a senha temporária dela.</summary>
+    private async Task<(Guid UserId, string Email, string Password)> RegisterAsync(WebApplication app, Seed seed, string email)
+    {
+        var userId = await CreateAccountAsync(app, seed, email);
+        var response = await ReissueAsync(Admin(app, seed), userId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (userId, email, (await ReadAsync(response)).GetProperty("temporary_password").GetString()!);
+    }
+
+    /// <summary>Com envio ligado, a criação é o convite.</summary>
+    private async Task<(JsonElement Body, Guid UserId)> CreateInviteAsync(WebApplication app, Seed seed, string email)
+    {
+        var response = await CreateAsync(Admin(app, seed), Body(email, "Pessoa Convidada"));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await ReadAsync(response);
+        Assert.True(body.GetProperty("invite_sent").GetBoolean());
+        return (body, Guid.Parse(body.GetProperty("id").GetString()!));
+    }
+
+    private static string CodeIn(PasswordResetEmailContent content) =>
+        System.Text.RegularExpressions.Regex.Match(content.Text, "[0-9A-Z]{4}-[0-9A-Z]{4}").Value;
+
+    private async Task<UserAccount> LoadUserAsync(Guid userId)
+    {
+        await using var db = fixture.CreateDbContext();
+        return await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId);
+    }
+
+    private async Task<long> UserCountAsync()
+    {
+        await using var db = fixture.CreateDbContext();
+        return await db.UserAccounts.LongCountAsync();
+    }
+
+    private async Task ExecSqlAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // ---- Criação ----
+
+    [Theory(Timeout = 120000)]
+    [InlineData("NONE")]
+    [InlineData("PLATFORM_ADMIN")]
+    public async Task AC_005_2_convite_201ComIdEInviteSent_ContaEPrazoDeConvite(string role)
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "convidada@example.test";
+
+        var response = await CreateAsync(Admin(app, seed), Body("  Convidada@Example.TEST ", "  Pessoa Convidada  ", role));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Contains("no-cache", response.Headers.Pragma.ToString());
+        var body = await ReadAsync(response);
+        Assert.Equal(["id", "invite_sent"], Keys(body));
+        Assert.True(body.GetProperty("invite_sent").GetBoolean());
+        var userId = Guid.Parse(body.GetProperty("id").GetString()!);
+        Assert.Equal($"{UsersPath}/{userId:D}", response.Headers.Location?.OriginalString);
+
+        var expires = _timeProvider.GetUtcNow().AddHours(72).ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var user = await LoadUserAsync(userId);
+        Assert.Equal((email, "Pessoa Convidada", role), (user.Email, user.Name, user.PlatformRole.ToString()));
+        Assert.Equal(UserStatus.ACTIVE, user.Status);
+        Assert.True(user.MustChangePassword);
+        Assert.Equal(expires, user.TemporaryPasswordExpiresAt!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+        Assert.StartsWith("$argon2id$", user.PasswordHash);
+
+        await using var db = fixture.CreateDbContext();
+
+        // O e-mail de convite chega ao dublê, com o código guardado (hash) em invite:code:{user_id}.
+        await WaitUntil(() => !mailer.Messages.IsEmpty);
+        var mail = Assert.Single(mailer.Messages);
+        Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
+        Assert.Equal("Seu convite para o Identity", mail.Content.Subject);
+        Assert.Contains("vale por 72 horas", mail.Content.Text);
+        var formatted = CodeIn(mail.Content);
+        Assert.True(PasswordResetCode.TryNormalize(formatted, out var code));
+        var stored = await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId);
+        Assert.NotNull(stored);
+        Assert.True(app.Services.GetRequiredService<UserCodes>().Matches(stored!, code));
+        Assert.Equal(PasswordResetCode.Fingerprint(user.PasswordHash), stored!.Payload);
+
+        // Auditoria com ator e alvo, sem e-mail, nome nem código.
+        var logs = await db.AuthAuditLogs.AsNoTracking().Where(a => a.UserId == userId).ToListAsync();
+        Assert.Equal(
+            new[] { AuditEventType.INVITE_SENT, AuditEventType.USER_CREATED },
+            logs.Select(l => l.EventType).OrderBy(t => t.ToString(), StringComparer.Ordinal).ToArray());
+        Assert.All(logs, l =>
+        {
+            Assert.Equal(seed.PlatformAdminId, l.ActorUserId);
+        });
+        Assert.Equal("{\"resend\": false}", logs.Single(l => l.EventType == AuditEventType.INVITE_SENT).Metadata);
+        using var metadata = JsonDocument.Parse(logs.Single(l => l.EventType == AuditEventType.USER_CREATED).Metadata);
+        Assert.Equal(role, metadata.RootElement.GetProperty("platform_role").GetString());
+        Assert.Single(metadata.RootElement.EnumerateObject());
+        var all = string.Concat(logs.Select(l => l.Metadata + l.IpAddress));
+        Assert.DoesNotContain(email, all);
+        Assert.DoesNotContain("Convidada", all);
+        Assert.DoesNotContain(formatted, all);
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AC_005_2_convite_EnvioDesligado_201InviteSentFalse_SemCodigoNemInviteSent(bool mailRegistered)
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = mailRegistered ? CreateInviteApp(mailer, sendingEnabled: false) : CreateTestApp();
+        await app.StartAsync();
+
+        var response = await CreateAsync(Admin(app, seed), Body());
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("argon2", text);
+        Assert.DoesNotContain("password", text);
+        var body = await ReadAsync(response);
+        Assert.Equal(["id", "invite_sent"], Keys(body));
+        Assert.False(body.GetProperty("invite_sent").GetBoolean());
+        var userId = Guid.Parse(body.GetProperty("id").GetString()!);
+
+        var user = await LoadUserAsync(userId);
+        Assert.True(user.MustChangePassword);
+        Assert.NotNull(user.TemporaryPasswordExpiresAt);
+        Assert.StartsWith("$argon2id$", user.PasswordHash);
+        Assert.Null(await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId));
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal([AuditEventType.USER_CREATED], await db.AuthAuditLogs.Select(a => a.EventType).ToListAsync());
+        Assert.Empty(mailer.Messages);
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData("NONE")]
+    [InlineData("PLATFORM_ADMIN")]
+    public async Task AC_005_2_senha_temporaria_ContaCriada_Login403Err011_TrocaEp16_LoginSeguinte200(string role)
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        const string email = "troca.senha@example.test";
+        var userId = await CreateAccountAsync(app, seed, email, role);
+        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId))).GetProperty("temporary_password").GetString()!;
+        var anonymous = app.GetTestClient();
+
+        var firstLogin = await LoginAsync(anonymous, email, temp);
+        Assert.Equal(HttpStatusCode.Forbidden, firstLogin.StatusCode);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(firstLogin));
+
+        var change = await ChangePasswordAsync(anonymous, email, temp);
+        Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(anonymous, email, NewPassword)).StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_EmailRepetido_409SemMudarAContaExistente()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = Admin(app, seed);
+
+        Assert.Equal(HttpStatusCode.Created, (await CreateAsync(client, Body(" Ana@X.test "))).StatusCode);
+
+        // Mesmo e-mail com caixa e espaços diferentes, inclusive o de uma conta que já existia (nunca é promovida).
+        foreach (var email in new[] { "ana@x.test", "  ANA@X.TEST ", "comum-p@example.test", "  COMUM-P@Example.test " })
+        {
+            var response = await CreateAsync(client, Body(email, "Tentativa De Promoção", "PLATFORM_ADMIN"));
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("ERR-CTX-005", await ErrorCodeAsync(response));
+        }
+
+        var existing = await LoadUserAsync(seed.RegularUserId);
+        Assert.Equal((PlatformRole.NONE, "Comum Pessoal", FakeHash), (existing.PlatformRole, existing.Name, existing.PasswordHash));
+        Assert.Equal(3, await UserCountAsync());
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.USER_CREATED));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_CorridaDeEmail_ApenasUmCadastra_OsOutrosRecebem409()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => CreateAsync(Admin(app, seed), Body("corrida@example.test"))));
+
+        Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(3, results.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(3, await UserCountAsync());
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.USER_CREATED));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData("isto-nao-e-email")]
+    [InlineData("a@b")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("sem-arroba.example.test")]
+    [InlineData("Nome <pessoa@example.test>")]
+    [InlineData("pessoa@@example.test")]
+    public async Task AC_005_2_convite_EmailMalformado_422(string email)
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var response = await CreateAsync(Admin(app, seed), Body(email));
+
+        Assert.Equal((HttpStatusCode)422, response.StatusCode);
+        Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(response));
+        Assert.Equal(2, await UserCountAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_CorpoForaDoContrato_400()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = Admin(app, seed);
+
+        static string Valid(string extra = "", string name = "\"Pessoa Nova\"", string role = "\"NONE\"") =>
+            "{\"email\":\"e@example.test\",\"name\":" + name + ",\"platform_role\":" + role + extra + "}";
+
+        var cases = new Dictionary<string, string>
+        {
+            ["corpo vazio"] = "",
+            ["não é JSON"] = "não é json",
+            ["JSON inválido"] = "{",
+            ["não é objeto"] = "[]",
+            ["platform_role ausente"] = "{\"email\":\"e@example.test\",\"name\":\"Pessoa\"}",
+            ["email ausente"] = "{\"name\":\"Pessoa\",\"platform_role\":\"NONE\"}",
+            ["papel desconhecido"] = Valid(role: "\"ROOT\""),
+            ["papel em outra caixa"] = Valid(role: "\"platform_admin\""),
+            ["papel que não existe"] = Valid(role: "\"SUPPORT_AGENT\""),
+            ["papel numérico em texto"] = Valid(role: "\"1\""),
+            ["papel nulo"] = Valid(role: "null"),
+            ["papel numérico"] = Valid(role: "1"),
+            ["nome com 1 caractere"] = Valid(name: "\"P\""),
+            ["nome só espaços"] = Valid(name: "\"     \""),
+            ["nome com 161"] = Valid(name: "\"" + new string('x', 161) + "\""),
+            ["nome numérico"] = Valid(name: "123"),
+            ["nome com NUL"] = Valid(name: "\"Pessoa\\u0000Nova\""),
+            ["is_owner desconhecido"] = Valid(",\"is_owner\":true"),
+            ["credential_mode desconhecido"] = Valid(",\"credential_mode\":\"INVITE\""),
+            ["status proibido"] = Valid(",\"status\":\"ACTIVE\""),
+            ["password proibido"] = Valid(",\"password\":\"SenhaEscolhida123!\""),
+            ["chave duplicada"] = Valid(",\"name\":\"Outro Nome\""),
+        };
+
+        foreach (var (label, body) in cases)
+        {
+            var response = await client.PostAsync(UsersPath, Raw(body));
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{label}: esperado 400, veio {(int)response.StatusCode}");
+            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(response));
+        }
+
+        Assert.Equal(2, await UserCountAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_ContaComum403_SemToken401_NasTresRotas_SemCriarNemEnviar()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var (_, targetId) = await CreateInviteAsync(app, seed, "alvo@example.test");
+        await WaitUntil(() => mailer.Messages.Count == 1);
+        var before = await LoadUserAsync(targetId);
+
+        foreach (var (token, status, code) in new[]
+                 {
+                     (RegularToken(seed), HttpStatusCode.Forbidden, "ERR-CTX-007"),
+                     ((string?)null, HttpStatusCode.Unauthorized, "ERR-AUTH-002"),
+                 })
+        {
+            var client = ClientWith(app, token);
+            foreach (var response in new[]
+                     {
+                         await CreateAsync(client, Body()),
+                         await client.PostAsync(InviteUrl(targetId), EmptyObject()),
+                         await client.PostAsync(ReissueUrl(targetId), EmptyObject()),
+                     })
+            {
+                Assert.Equal(status, response.StatusCode);
+                Assert.Equal(code, await ErrorCodeAsync(response));
+            }
+        }
+
+        Assert.Equal(3, await UserCountAsync());
+        Assert.Equal(before.PasswordHash, (await LoadUserAsync(targetId)).PasswordHash);
+        Assert.Single(mailer.Messages);
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.INVITE_SENT));
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+    }
+
+    private sealed class FailOnAuditInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<AuthAuditLog>().Any() == true)
+            {
+                throw new InvalidOperationException("Simulated persistence failure in auth_audit_log");
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_FalhaNaGravacao_500ENadaFica()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp(s => s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new FailOnAuditInterceptor())));
+        await app.StartAsync();
+
+        var response = await CreateAsync(Admin(app, seed), Body());
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(2, await UserCountAsync());
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync());
+    }
+
+    private sealed class FullQueueMail : ITransactionalMail
+    {
+        public bool SendingEnabled => true;
+
+        public void EnqueueCodeOrFail(MailMessageKind kind, string email, string formattedCode, TimeSpan validity) =>
+            throw new ApiErrorException("ERR-SYS-002", "Dependência indisponível");
+
+        public bool TryEnqueueEmailChangedNotice(string oldEmail, DateTimeOffset changedAt) => false;
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_FilaCheia_503ENadaFica_NaCriacaoENoReenvio()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp(s => s.AddSingleton<ITransactionalMail, FullQueueMail>());
+        await app.StartAsync();
+
+        var created = await CreateAsync(Admin(app, seed), Body());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, created.StatusCode);
+        Assert.Equal("ERR-SYS-002", await ErrorCodeAsync(created));
+        Assert.Equal(2, await UserCountAsync());
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync());
+
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() + interval '1 day' WHERE id = '{seed.RegularUserId}'");
+        var before = await LoadUserAsync(seed.RegularUserId);
+        var resent = await Admin(app, seed).PostAsync(InviteUrl(seed.RegularUserId), EmptyObject());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, resent.StatusCode);
+        var after = await LoadUserAsync(seed.RegularUserId);
+        Assert.Equal((before.PasswordHash, before.TemporaryPasswordExpiresAt), (after.PasswordHash, after.TemporaryPasswordExpiresAt));
+        Assert.False(await db.AuthAuditLogs.AnyAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_FilaCheia_ConviteAnteriorContinuaSendoAceito()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "fila.cheia@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+
+        await using var full = CreateTestApp(s => s.AddSingleton<ITransactionalMail, FullQueueMail>());
+        await full.StartAsync();
+        var resent = await Admin(full, seed).PostAsync(InviteUrl(userId), EmptyObject());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, resent.StatusCode);
+
+        var accepted = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+    }
+
+    private sealed class DownCodeStore : IUserCodeStore
+    {
+        private static RedisConnectionException Down() => new(ConnectionFailureType.UnableToConnect, "Redis fora");
+
+        public Task StoreAsync(UserCodeFamily family, Guid userId, StoredUserCode value, TimeSpan ttl) => throw Down();
+        public Task<StoredUserCode?> ReadAsync(UserCodeFamily family, Guid userId) => throw Down();
+        public Task<(PasswordResetAttempt Result, long Attempt)> RegisterAttemptAsync(UserCodeFamily family, Guid userId, int maxAttempts) => throw Down();
+        public Task<bool> ConsumeAsync(UserCodeFamily family, Guid userId, StoredUserCode expected) => throw Down();
+        public Task<long> RegisterRequestAsync(UserCodeFamily family, Guid userId, TimeSpan window) => throw Down();
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_ErroESenhaAnteriorContinuaValendo()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var (userId, email, original) = await RegisterAsync(app, seed, "redis.fora@example.test");
+        var hashBefore = (await LoadUserAsync(userId)).PasswordHash;
+
+        await using var down = CreateTestApp(s => s.AddSingleton<IUserCodeStore, DownCodeStore>());
+        await down.StartAsync();
+        var response = await ReissueAsync(Admin(down, seed), userId);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("ERR-SYS-002", await ErrorCodeAsync(response));
+        Assert.Equal(hashBefore, (await LoadUserAsync(userId)).PasswordHash);
+        var login = await LoginAsync(app.GetTestClient(), email, original);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(login));
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+    }
+
+    // ---- Invalidação cruzada entre convite e senha temporária ----
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_InvalidaASenhaTemporariaJaEntregue()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var (_, userId) = await CreateInviteAsync(app, seed, "cruzada.reenvio@example.test");
+        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId))).GetProperty("temporary_password").GetString()!;
+        var anonymous = app.GetTestClient();
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(await LoginAsync(anonymous, "cruzada.reenvio@example.test", temp)));
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Admin(app, seed).PostAsync(InviteUrl(userId), EmptyObject())).StatusCode);
+
+        var login = await LoginAsync(anonymous, "cruzada.reenvio@example.test", temp);
+        Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(login));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AC_005_2_senha_temporaria_ConviteAntigoFalhaNoAceite_MesmoComAChaveNoRedis(bool chaveContinuaNoRedis)
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "cruzada.aceite@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var store = app.Services.GetRequiredService<IUserCodeStore>();
+        var stored = (await store.ReadAsync(UserCodeFamily.Invite, userId))!;
+
+        Assert.Equal(HttpStatusCode.OK, (await ReissueAsync(Admin(app, seed), userId)).StatusCode);
+        if (chaveContinuaNoRedis)
+        {
+            // Só a impressão da senha na carga do código barra o aceite.
+            await store.StoreAsync(UserCodeFamily.Invite, userId, stored, TimeSpan.FromHours(1));
+        }
+
+        var hash = (await LoadUserAsync(userId)).PasswordHash;
+        var accepted = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, accepted.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(accepted));
+        Assert.Equal(hash, (await LoadUserAsync(userId)).PasswordHash);
+    }
+
+    // ---- Reenvio do convite ----
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_InexistenteOuSemTrocaPendente404_Suspensa403_PedidoMalformado400_SemEnviar()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var client = Admin(app, seed);
+
+        // O seed comum não tem troca pendente.
+        foreach (var target in new[] { seed.RegularUserId, Guid.NewGuid() })
+        {
+            var response = await client.PostAsync(InviteUrl(target), EmptyObject());
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(response));
+        }
+
+        await ExecSqlAsync($"UPDATE user_account SET status = 'SUSPENDED', must_change_password = true, temporary_password_expires_at = now() WHERE id = '{seed.RegularUserId}'");
+        var suspended = await client.PostAsync(InviteUrl(seed.RegularUserId), EmptyObject());
+        Assert.Equal(HttpStatusCode.Forbidden, suspended.StatusCode);
+        Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(suspended));
+
+        var badId = await client.PostAsync($"{UsersPath}/nao-uuid/invite", EmptyObject());
+        Assert.Equal(HttpStatusCode.BadRequest, badId.StatusCode);
+        var badBody = await client.PostAsync(InviteUrl(seed.RegularUserId), Raw("{\"x\":1}"));
+        Assert.Equal(HttpStatusCode.BadRequest, badBody.StatusCode);
+
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_SENT));
+        Assert.Null(await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, seed.RegularUserId));
+        Assert.Equal(FakeHash, (await LoadUserAsync(seed.RegularUserId)).PasswordHash);
+        Assert.Empty(mailer.Messages);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_EnvioDesligado_503ErrSys002_NadaMuda()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer, sendingEnabled: false);
+        await app.StartAsync();
+        var userId = await CreateAccountAsync(app, seed, "desligado@example.test");
+        var before = await LoadUserAsync(userId);
+
+        var response = await Admin(app, seed).PostAsync(InviteUrl(userId), EmptyObject());
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("ERR-SYS-002", await ErrorCodeAsync(response));
+        var after = await LoadUserAsync(userId);
+        Assert.Equal((before.PasswordHash, before.TemporaryPasswordExpiresAt), (after.PasswordHash, after.TemporaryPasswordExpiresAt));
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_SENT));
+        Assert.Empty(mailer.Messages);
+    }
+
+    // ---- Senha temporária ----
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_200NovaSenha72hNoStore_InvalidaAAnterior_AuditoriaSemSenha()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var (userId, email, original) = await RegisterAsync(app, seed, "reemite@example.test");
+        _timeProvider.Advance(TimeSpan.FromHours(10));
+
+        var response = await ReissueAsync(Admin(app, seed), userId);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Contains("no-cache", response.Headers.Pragma.ToString());
+        var body = await ReadAsync(response);
+        Assert.Equal(["must_change_password", "temporary_password", "temporary_password_expires_at", "user_id"], Keys(body));
+        Assert.Equal(userId.ToString("D"), body.GetProperty("user_id").GetString());
+        Assert.True(body.GetProperty("must_change_password").GetBoolean());
+        var fresh = body.GetProperty("temporary_password").GetString()!;
+        Assert.NotEqual(original, fresh);
+        Assert.Equal(20, fresh.Length);
+        Assert.Equal(_timeProvider.GetUtcNow().AddHours(72).ToString("yyyy-MM-ddTHH:mm:ssZ"),
+            body.GetProperty("temporary_password_expires_at").GetString());
+        // A senha só existe na resposta: nada dela na linha gravada (só o hash).
+        Assert.DoesNotContain(fresh, (await LoadUserAsync(userId)).PasswordHash);
+
+        // A anterior deixa de valer no login (401, não 403) e no EP-16; a nova pede a troca.
+        var anonymous = app.GetTestClient();
+        var oldLogin = await LoginAsync(anonymous, email, original);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldLogin.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(oldLogin));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ChangePasswordAsync(anonymous, email, original)).StatusCode);
+        var newLogin = await LoginAsync(anonymous, email, fresh);
+        Assert.Equal(HttpStatusCode.Forbidden, newLogin.StatusCode);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(newLogin));
+
+        await using var db = fixture.CreateDbContext();
+        var logs = await db.AuthAuditLogs.AsNoTracking()
+            .Where(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED).OrderBy(a => a.CreatedAt).ToListAsync();
+        Assert.Equal(2, logs.Count);
+        Assert.All(logs, log =>
+        {
+            Assert.Equal((userId, seed.PlatformAdminId), (log.UserId!.Value, log.ActorUserId!.Value));
+            Assert.Equal("{}", log.Metadata);
+            Assert.DoesNotContain(fresh, log.Metadata);
+            Assert.DoesNotContain(email, log.Metadata);
+        });
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_InexistenteOuExcluida404_PedidoMalformado400()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = Admin(app, seed);
+        var (userId, _, _) = await RegisterAsync(app, seed, "alvo.valido@example.test");
+
+        var missing = await ReissueAsync(client, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(missing));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await ReissueAsync(client, "nao-e-uuid")).StatusCode);
+        foreach (var body in new[] { "", "[]", "{\"x\":1}", "não é json" })
+        {
+            var bad = await ReissueAsync(client, userId, body);
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(bad));
+        }
+
+        await ExecSqlAsync($"UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now(), deleted_by = '{seed.PlatformAdminId}' WHERE id = '{userId}'");
+        var deleted = await ReissueAsync(client, userId);
+        Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
+        Assert.Equal("ERR-CTX-008", await ErrorCodeAsync(deleted));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_SemTrocaPendenteOuSuspensa_403NadaMuda()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = Admin(app, seed);
+
+        // Sem troca pendente: a pessoa já trocou a senha pelo EP-16.
+        var (doneId, doneEmail, doneTemp) = await RegisterAsync(app, seed, "ja-trocou@example.test");
+        Assert.Equal(HttpStatusCode.NoContent, (await ChangePasswordAsync(app.GetTestClient(), doneEmail, doneTemp)).StatusCode);
+        // Suspensa, com troca ainda pendente.
+        var (suspendedId, _, _) = await RegisterAsync(app, seed, "suspensa@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{suspendedId}'");
+
+        await using var db = fixture.CreateDbContext();
+        var reissuedBefore = await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED);
+        foreach (var target in new[] { doneId, suspendedId })
+        {
+            var before = await LoadUserAsync(target);
+            var response = await ReissueAsync(client, target);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(response));
+            var after = await LoadUserAsync(target);
+            Assert.Equal((before.PasswordHash, before.UpdatedAt, before.Status), (after.PasswordHash, after.UpdatedAt, after.Status));
+        }
+
+        Assert.Equal(reissuedBefore, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_ContaLocked_VoltaActive()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var (userId, email, _) = await RegisterAsync(app, seed, "locked@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '{_timeProvider.GetUtcNow().AddMinutes(15):O}' WHERE id = '{userId}'");
+
+        var response = await ReissueAsync(Admin(app, seed), userId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var user = await LoadUserAsync(userId);
+        Assert.Equal(UserStatus.ACTIVE, user.Status);
+        Assert.Equal(0, user.FailedLoginAttempts);
+        Assert.Null(user.LockedUntil);
+
+        // E a nova senha já funciona (login pede a troca, em vez de 401 por bloqueio).
+        var login = await LoginAsync(app.GetTestClient(), email, (await ReadAsync(response)).GetProperty("temporary_password").GetString()!);
+        Assert.Equal(HttpStatusCode.Forbidden, login.StatusCode);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(login));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_IF023_QuatroDesfechos_ContraOBanco()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var (pendingId, _, _) = await RegisterAsync(app, seed, "if023@example.test");
+
+        async Task<ReissueResult> CallAsync(Guid id)
+        {
+            using var scope = app.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>().ReissueTemporaryPasswordAsync(id);
+        }
+
+        // Ok: LOCKED pendente volta a ACTIVE, com novo hash e nova validade.
+        await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '{_timeProvider.GetUtcNow().AddMinutes(15):O}' WHERE id = '{pendingId}'");
+        var before = await LoadUserAsync(pendingId);
+        _timeProvider.Advance(TimeSpan.FromHours(5));
+        var ok = await CallAsync(pendingId);
+        Assert.Equal(ReissueOutcome.Ok, ok.Outcome);
+        Assert.Equal(20, ok.TemporaryPassword!.Length);
+        var after = await LoadUserAsync(pendingId);
+        Assert.NotEqual(before.PasswordHash, after.PasswordHash);
+        Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), after.TemporaryPasswordExpiresAt);
+        Assert.Equal(ok.TemporaryPasswordExpiresAt, after.TemporaryPasswordExpiresAt);
+        Assert.Equal((UserStatus.ACTIVE, 0, true), (after.Status, after.FailedLoginAttempts, after.MustChangePassword));
+        Assert.Null(after.LockedUntil);
+
+        // NotPending: conta sem troca pendente; nada muda.
+        var (doneId, _, _) = await RegisterAsync(app, seed, "if023-done@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = false, temporary_password_expires_at = NULL WHERE id = '{doneId}'");
+        var doneBefore = await LoadUserAsync(doneId);
+        var notPending = await CallAsync(doneId);
+        Assert.Equal(ReissueOutcome.NotPending, notPending.Outcome);
+        Assert.Null(notPending.TemporaryPassword);
+        var doneAfter = await LoadUserAsync(doneId);
+        Assert.Equal(doneBefore.PasswordHash, doneAfter.PasswordHash);
+        Assert.Equal(doneBefore.UpdatedAt, doneAfter.UpdatedAt);
+
+        // Suspended: conta suspensa com troca pendente; nada muda.
+        var (suspId, _, _) = await RegisterAsync(app, seed, "if023-susp@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{suspId}'");
+        var suspBefore = await LoadUserAsync(suspId);
+        var suspended = await CallAsync(suspId);
+        Assert.Equal(ReissueOutcome.Suspended, suspended.Outcome);
+        var suspAfter = await LoadUserAsync(suspId);
+        Assert.Equal((suspBefore.PasswordHash, UserStatus.SUSPENDED), (suspAfter.PasswordHash, suspAfter.Status));
+
+        // NotFound.
+        var notFound = await CallAsync(Guid.NewGuid());
+        Assert.Equal(ReissueOutcome.NotFound, notFound.Outcome);
+        Assert.Null(notFound.TemporaryPassword);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_SemSenhaUtilizavel_EsqueciSenhaRecusaTrocaPendente()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "sem.senha@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        await WaitUntil(() => !mailer.Messages.IsEmpty);
+        var inviteCode = System.Text.RegularExpressions.Regex.Match(Assert.Single(mailer.Messages).Content.Text, "[0-9A-Z]{4}-[0-9A-Z]{4}").Value;
+
+        await using var db = fixture.CreateDbContext();
+        var hashBefore = (await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId)).PasswordHash;
+
+        // Ninguém recebeu senha: o login com qualquer senha válida no formato falha como credencial inválida.
+        foreach (var password in new[] { "Qualquer-Senha-1!", "Outra-Senha-Forte-2#" })
+        {
+            var login = await app.GetTestClient().PostAsync("/api/v1/auth/login", new StringContent(
+                JsonSerializer.Serialize(new { email, password }), Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+        }
+
+        // Regressão (S-1, sem mudar o esqueci-senha): o pedido de reset da conta convidada não gera código nem envio...
+        var worker = app.Services.GetServices<IHostedService>().OfType<PasswordResetWorker>().Single();
+        await worker.ProcessAsync(new PasswordResetWorkItem(email, null, Guid.NewGuid()));
+        Assert.Null(await app.Services.GetRequiredService<IPasswordResetCodeStore>().ReadAsync(userId));
+        Assert.Equal(0, mailer.ResetCodes);
+
+        // ...e a confirmação do reset não aceita o código do convite.
+        var confirm = await app.GetTestClient().PostAsync("/api/v1/auth/password-reset/confirm", new StringContent(
+            JsonSerializer.Serialize(new { email, code = inviteCode, new_password = "Nova-Senha-Forte-1!" }), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Unauthorized, confirm.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(confirm));
+
+        var after = await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId);
+        Assert.Equal(hashBefore, after.PasswordHash);
+        Assert.True(after.MustChangePassword);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_202NovoCodigoENovoPrazo_CodigoAntigoNaoVale_InviteSentResendTrue()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "reenvio@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        await WaitUntil(() => mailer.Messages.Count == 1);
+        var oldCode = CodeIn(mailer.Messages.Single().Content);
+
+        _timeProvider.Advance(TimeSpan.FromHours(1));
+        var response = await ClientWith(app, PlatformAdminToken(seed)).PostAsync(InviteUrl(userId), EmptyObject());
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, $"{response.StatusCode}: {text}");
+        var expires = _timeProvider.GetUtcNow().AddHours(72).ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(["invite_expires_at"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(expires, body.GetProperty("invite_expires_at").GetString());
+
+        // Novo e-mail de convite com outro código; só o novo confere com o guardado, preso à nova impressão.
+        await WaitUntil(() => mailer.Messages.Count == 2);
+        var mail = mailer.Messages.Last();
+        Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
+        var newCode = CodeIn(mail.Content);
+        Assert.NotEqual(oldCode, newCode);
+        await using var db = fixture.CreateDbContext();
+        var user = await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId);
+        Assert.True(user.MustChangePassword);
+        Assert.Equal(expires, user.TemporaryPasswordExpiresAt!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+        var stored = await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId);
+        var codes = app.Services.GetRequiredService<UserCodes>();
+        Assert.True(PasswordResetCode.TryNormalize(newCode, out var normalizedNew));
+        Assert.True(PasswordResetCode.TryNormalize(oldCode, out var normalizedOld));
+        Assert.True(codes.Matches(stored!, normalizedNew));
+        Assert.False(codes.Matches(stored!, normalizedOld));
+        Assert.Equal(PasswordResetCode.Fingerprint(user.PasswordHash), stored!.Payload);
+
+        // AC-014.7: duas linhas INVITE_SENT, a do reenvio com só {resend:true}.
+        var invites = await db.AuthAuditLogs.AsNoTracking()
+            .Where(a => a.UserId == userId && a.EventType == AuditEventType.INVITE_SENT)
+            .OrderBy(a => a.CreatedAt).Select(a => a.Metadata).ToListAsync();
+        Assert.Equal(["{\"resend\": false}", "{\"resend\": true}"], invites);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_NumaContaConvidada_ApagaOConviteEDevolveASenha()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var (_, userId) = await CreateInviteAsync(app, seed, "troca.modo@example.test");
+        var store = app.Services.GetRequiredService<IUserCodeStore>();
+        Assert.NotNull(await store.ReadAsync(UserCodeFamily.Invite, userId));
+
+        var response = await ClientWith(app, PlatformAdminToken(seed)).PostAsync(
+            ReissueUrl(userId), EmptyObject());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("temporary_password").GetString()));
+        Assert.Null(await store.ReadAsync(UserCodeFamily.Invite, userId));
+    }
+
+    // ---- T-038: EP-44 aceitar convite (REQ-014) ----
+
+    private const string AcceptPath = "/api/v1/auth/invite/accept";
+
+    private static Task<HttpResponseMessage> AcceptAsync(HttpClient client, string email, string code, string password) =>
+        client.PostAsync(AcceptPath, new StringContent(
+            JsonSerializer.Serialize(new { email, code, new_password = password }), Encoding.UTF8, "application/json"));
+
+    private static async Task<string> InviteCodeAsync(InviteMailer mailer)
+    {
+        await WaitUntil(() => !mailer.Messages.IsEmpty);
+        return System.Text.RegularExpressions.Regex.Match(mailer.Messages.Last().Content.Text, "[0-9A-Z]{4}-[0-9A-Z]{4}").Value;
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_AceitoDePontaAPonta_LoginFuncionaEAuditaSemSegredo()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "aceita@example.test";
+        const string password = "Senha-Do-Convite-1!";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var client = app.GetTestClient();
+
+        var response = await AcceptAsync(client, email, code, password);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        var user = await LoadUserAsync(userId);
+        Assert.False(user.MustChangePassword);
+        Assert.Null(user.TemporaryPasswordExpiresAt);
+        Assert.Null(await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId));
+
+        var login = await client.PostAsync("/api/v1/auth/login", new StringContent(
+            JsonSerializer.Serialize(new { email, password }), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+
+        // Código de uso único: a repetição é o 401 genérico.
+        var replay = await AcceptAsync(client, email, code, "Outra-Senha-Forte-2#");
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+
+        await using var db = fixture.CreateDbContext();
+        var accepted = Assert.Single(await db.AuthAuditLogs.AsNoTracking()
+            .Where(a => a.UserId == userId && a.EventType == AuditEventType.INVITE_ACCEPTED).ToListAsync());
+        Assert.Equal("{}", accepted.Metadata);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_ContaTravada_AceiteDestravaEOLoginFunciona()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "travada@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var client = app.GetTestClient();
+        for (var i = 0; i < 5; i++)
+        {
+            await LoginAsync(client, email, "Senha-Errada-1!");
+        }
+
+        Assert.Equal(UserStatus.LOCKED, (await LoadUserAsync(userId)).Status);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await AcceptAsync(client, email, code, NewPassword)).StatusCode);
+
+        var user = await LoadUserAsync(userId);
+        Assert.Equal((UserStatus.ACTIVE, 0, (DateTimeOffset?)null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, NewPassword)).StatusCode);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_ContaSuspensa_AceiteRecusadoESegueSuspensa()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "suspensa@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        await ExecSqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{userId}'");
+
+        var response = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(response));
+        var user = await LoadUserAsync(userId);
+        Assert.Equal((UserStatus.SUSPENDED, true), (user.Status, user.MustChangePassword));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_convite_CodigoErradoVencidoEsgotadoOuContaExcluida_401Generico()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var client = app.GetTestClient();
+        const string password = "Senha-Do-Convite-1!";
+
+        var (_, wrongId) = await CreateInviteAsync(app, seed, "errado@example.test");
+        var wrongCode = await InviteCodeAsync(mailer);
+        var other = wrongCode.StartsWith('0') ? "1" + wrongCode[1..] : "0" + wrongCode[1..];
+        var hashBefore = (await LoadUserAsync(wrongId)).PasswordHash;
+
+        // Código errado; conta inexistente; senha fora da política (422 antes de consultar qualquer coisa).
+        var wrong = await AcceptAsync(client, "errado@example.test", other, password);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(wrong));
+        var unknown = await AcceptAsync(client, "ninguem@example.test", wrongCode, password);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(unknown));
+        var weak = await AcceptAsync(client, "errado@example.test", wrongCode, "curta");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, weak.StatusCode);
+        Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(weak));
+
+        // Esgotado: depois do máximo de tentativas o código certo também falha.
+        for (var i = 0; i < 6; i++)
+        {
+            await AcceptAsync(client, "errado@example.test", other, password);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await AcceptAsync(client, "errado@example.test", wrongCode, password)).StatusCode);
+
+        // Vencido: sem código no Redis.
+        var (_, expiredId) = await CreateInviteAsync(app, seed, "vencido@example.test");
+        var expiredCode = await InviteCodeAsync(mailer);
+        var store = app.Services.GetRequiredService<IUserCodeStore>();
+        await store.ConsumeAsync(UserCodeFamily.Invite, expiredId, (await store.ReadAsync(UserCodeFamily.Invite, expiredId))!);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await AcceptAsync(client, "vencido@example.test", expiredCode, password)).StatusCode);
+
+        // Conta excluída com convite pendente.
+        var (_, deletedId) = await CreateInviteAsync(app, seed, "excluida@example.test");
+        var deletedCode = await InviteCodeAsync(mailer);
+        await ExecSqlAsync($"UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now(), deleted_by = '{seed.PlatformAdminId}' WHERE id = '{deletedId}'");
+        var deleted = await AcceptAsync(client, "excluida@example.test", deletedCode, password);
+        Assert.Equal(HttpStatusCode.Unauthorized, deleted.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(deleted));
+
+        // Nada mudou nas contas recusadas.
+        Assert.Equal(hashBefore, (await LoadUserAsync(wrongId)).PasswordHash);
+        Assert.True((await LoadUserAsync(wrongId)).MustChangePassword);
+        Assert.True((await LoadUserAsync(deletedId)).MustChangePassword);
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_ACCEPTED));
+    }
+}

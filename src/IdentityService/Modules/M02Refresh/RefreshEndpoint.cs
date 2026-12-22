@@ -5,24 +5,22 @@ using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Npgsql;
 
 namespace IdentityService.Modules.M02Refresh;
 
 public static class RefreshEndpoint
 {
     private static readonly Regex RefreshTokenRegex = new(@"^[A-Za-z0-9_-]{43}$", RegexOptions.Compiled);
+    private static readonly TimeSpan RetryWindow = TimeSpan.FromSeconds(30);
 
     public static async Task<IResult> HandleAsync(
         HttpContext httpContext,
@@ -31,9 +29,6 @@ public static class RefreshEndpoint
         ITokenIssuer tokenIssuer,
         IAccessQueries accessQueries,
         IAuditLog auditLog,
-        IDenylist denylist,
-        IEventOutbox eventOutbox,
-        IAuthContext authContext,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -45,81 +40,60 @@ public static class RefreshEndpoint
         }
 
         var tokenHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        // Com a conta travada, duas repetições, o uso do sucessor, uma revogação ou uma suspensão ao mesmo tempo entram em
+        // fila. O estado do token só é lido depois da trava.
+        var userId = await dbContext.RefreshTokens
+            .Where(r => r.TokenHash == tokenHash)
+            .Select(r => (Guid?)r.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var user = userId == null ? null : await dbContext.LockUserAccountAsync(userId.Value, cancellationToken);
         var now = timeProvider.GetUtcNow();
 
         var token = await dbContext.RefreshTokens
-            .Include(r => r.User)
+            .AsNoTracking()
+            .Include(r => r.ReplacedBy)
             .FirstOrDefaultAsync(r => r.TokenHash == tokenHash, cancellationToken);
 
-        if (token == null)
+        if (token == null || user == null)
         {
             throw new ApiErrorException("ERR-AUTH-005", "Refresh token inválido, revogado ou expirado");
         }
 
-        if (token.Status == RefreshTokenStatus.CONSUMED)
+        // ADR-27 §2.5: resposta perdida na rede. Conta do primeiro uso, e só enquanto ninguém usou o sucessor.
+        var isRetry = token is { Status: RefreshTokenStatus.CONSUMED, ReplacedBy.Status: RefreshTokenStatus.ACTIVE }
+            && now - token.ConsumedAt < RetryWindow;
+
+        // A revogação normal derruba a família inteira; token revogado com a sessão viva só existe quando a janela
+        // substituiu o sucessor, e então duas pessoas têm tokens da mesma sessão.
+        var isReuse = token.Status == RefreshTokenStatus.REVOKED
+            ? await dbContext.RefreshTokens.AnyAsync(
+                r => r.FamilyId == token.FamilyId && r.Status == RefreshTokenStatus.ACTIVE, cancellationToken)
+            : token.Status == RefreshTokenStatus.CONSUMED && !isRetry;
+
+        if (isReuse)
         {
-            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
+            await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
+            auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, null, null);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
         }
 
-        if (token.Status != RefreshTokenStatus.ACTIVE || token.ExpiresAt <= now)
+        if (!isRetry && (token.Status != RefreshTokenStatus.ACTIVE || token.ExpiresAt <= now))
         {
             throw new ApiErrorException("ERR-AUTH-005", "Refresh token inválido, revogado ou expirado");
         }
 
-        // RN-41, D-19, PRS-84: Revalidate context
-        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken, forRefresh: true);
+        // RN-41, D-19, PRS-84: Revalidate account
+        var userCheck = await accessQueries.CheckUserAsync(token.UserId, token.CreatedAt.ToUnixTimeSeconds(), cancellationToken);
         if (!userCheck.Ok)
         {
             await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             throw new ApiErrorException(userCheck.ErrorCode ?? "ERR-AUTH-004");
-        }
-
-        IReadOnlyList<string> roles = [];
-        IReadOnlyList<string> permissions = [];
-
-        if (token.ViewMode == ViewMode.SINGLE)
-        {
-            var tenantCheck = await accessQueries.CheckTenantAsync(token.ActiveTenantId!.Value, cancellationToken);
-            if (!tenantCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(tenantCheck.ErrorCode ?? "ERR-CTX-002");
-            }
-
-            var memberCheck = await accessQueries.CheckMembershipAsync(token.UserId, token.ActiveTenantId!.Value, cancellationToken);
-            if (!memberCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(memberCheck.ErrorCode ?? "ERR-CTX-001");
-            }
-
-            var rolesCheck = await accessQueries.ResolveRolesAsync(token.UserId, token.ActiveTenantId!.Value, token.ActiveScope!.Value, cancellationToken);
-            if (!rolesCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(rolesCheck.ErrorCode ?? "ERR-CTX-003");
-            }
-
-            roles = rolesCheck.Value!.Roles;
-            permissions = rolesCheck.Value!.Permissions;
-        }
-        else if (token.ViewMode == ViewMode.MACRO_GROUP)
-        {
-            var macroCheck = await accessQueries.ResolveMacroGroupAsync(token.UserId, token.GroupId!.Value, token.AllowedTenants, token.ActiveScope!.Value, cancellationToken);
-            if (!macroCheck.Ok)
-            {
-                await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException(macroCheck.ErrorCode ?? "ERR-CTX-004");
-            }
-
-            roles = macroCheck.Value!.Roles;
-            permissions = macroCheck.Value!.Permissions;
         }
 
         // RN-43, RN-45: Atomic rotation
@@ -128,7 +102,26 @@ public static class RefreshEndpoint
         var newHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(newRefreshToken)));
         var childId = Guid.CreateVersion7(now);
 
-        var childEntity = new RefreshToken
+        // Sai de ACTIVE o próprio token ou, na repetição, o sucessor que ninguém usou.
+        var retiredId = isRetry ? token.ReplacedById : token.Id;
+        var retired = dbContext.RefreshTokens.Where(r => r.Id == retiredId && r.Status == RefreshTokenStatus.ACTIVE);
+        var rowsUpdated = isRetry
+            ? await retired.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, RefreshTokenStatus.REVOKED)
+                .SetProperty(r => r.RevokedAt, now),
+                cancellationToken)
+            : await retired.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, RefreshTokenStatus.CONSUMED)
+                .SetProperty(r => r.ConsumedAt, now),
+                cancellationToken);
+
+        if (rowsUpdated == 0)
+        {
+            // Só se alguém mudou a linha sem passar pela trava: recusa, sem emitir.
+            throw new ApiErrorException("ERR-AUTH-005", "Refresh token inválido, revogado ou expirado");
+        }
+
+        dbContext.RefreshTokens.Add(new RefreshToken
         {
             Id = childId,
             FamilyId = token.FamilyId,
@@ -136,68 +129,27 @@ public static class RefreshEndpoint
             TokenHash = newHash,
             Status = RefreshTokenStatus.ACTIVE,
             ReplacedById = null,
-            ViewMode = token.ViewMode,
-            GroupId = token.GroupId,
-            ActiveTenantId = token.ActiveTenantId,
-            AllowedTenants = token.AllowedTenants,
-            ActiveScope = token.ActiveScope,
             OriginIp = token.OriginIp,
             CreatedAt = now,
             ExpiresAt = now.AddSeconds(604800),
             ConsumedAt = null,
             RevokedAt = null
-        };
+        });
+        auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, null, null);
+        await dbContext.SaveChangesAsync(cancellationToken);
 
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            var rowsUpdated = await dbContext.RefreshTokens
-                .Where(r => r.Id == token.Id && r.Status == RefreshTokenStatus.ACTIVE)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(r => r.Status, RefreshTokenStatus.CONSUMED)
-                    .SetProperty(r => r.ConsumedAt, now),
-                    cancellationToken);
+        await dbContext.RefreshTokens
+            .Where(r => r.Id == token.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReplacedById, childId), cancellationToken);
 
-            if (rowsUpdated == 0)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
-            }
-
-            dbContext.RefreshTokens.Add(childEntity);
-            auditLog.Append(AuditEventType.TOKEN_REFRESHED, token.UserId, null, token.ActiveTenantId, token.GroupId, null, null);
-
-            await dbContext.SaveChangesAsync(cancellationToken);
-
-            await dbContext.RefreshTokens
-                .Where(r => r.Id == token.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReplacedById, childId), cancellationToken);
-
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            await HandleReuseAsync(token, dbContext, sessionStore, denylist, auditLog, eventOutbox, authContext, now, cancellationToken);
-            throw new ApiErrorException("ERR-AUTH-006", "Reuso de refresh token detetado e sessão revogada");
-        }
-
-        var claims = new AccessTokenClaims(
+        // Antes do commit, com a conta ainda travada, como no login: uma suspensão logo a seguir grava a denylist com
+        // instante igual ou maior que o iat deste token, e ele é recusado.
+        var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(
             Sub: token.UserId,
             FamilyId: token.FamilyId,
-            PlatformRole: token.User?.PlatformRole ?? PlatformRole.NONE,
-            ViewMode: token.ViewMode,
-            GroupId: token.GroupId,
-            TenantId: token.ActiveTenantId,
-            AllowedTenants: token.AllowedTenants,
-            ActiveScope: token.ActiveScope,
-            Roles: roles,
-            Permissions: permissions,
-            Act: null
-        );
+            PlatformRole: user.PlatformRole));
 
-        var issuedToken = tokenIssuer.Issue(claims);
+        await transaction.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
@@ -212,62 +164,6 @@ public static class RefreshEndpoint
         };
 
         return Results.Ok(responsePayload);
-    }
-
-    private static async Task HandleReuseAsync(
-        RefreshToken token,
-        IdentityDbContext dbContext,
-        ISessionStore sessionStore,
-        IDenylist denylist,
-        IAuditLog auditLog,
-        IEventOutbox eventOutbox,
-        IAuthContext authContext,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        await sessionStore.RevokeFamilyAsync(token.FamilyId, cancellationToken);
-        await denylist.BlockUserAsync(token.UserId, cancellationToken);
-
-        var activeLine = await dbContext.RefreshTokens
-            .AsNoTracking()
-            .FirstOrDefaultAsync(r => r.FamilyId == token.FamilyId && r.Status == RefreshTokenStatus.ACTIVE, cancellationToken);
-
-        var tenantId = activeLine?.ActiveTenantId ?? token.ActiveTenantId;
-        var groupId = activeLine?.GroupId ?? token.GroupId;
-
-        auditLog.Append(AuditEventType.TOKEN_REUSE_DETECTED, token.UserId, null, tenantId, groupId, null, null);
-
-        var familyContext = new FamilyContext(
-            token.UserId,
-            activeLine?.ViewMode ?? token.ViewMode,
-            groupId,
-            tenantId,
-            activeLine?.AllowedTenants ?? token.AllowedTenants,
-            activeLine?.ActiveScope ?? token.ActiveScope
-        );
-
-        var compromisedPayload = new SessionCompromisedPayload(
-            token.UserId,
-            token.FamilyId,
-            token.Id,
-            authContext.IpAddress,
-            now
-        );
-
-        eventOutbox.EnqueueSessionCompromised(compromisedPayload, familyContext);
-        await dbContext.SaveChangesAsync(cancellationToken);
-    }
-
-    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
-    {
-        for (Exception? current = ex; current != null; current = current.InnerException)
-        {
-            if (current is PostgresException pgEx && pgEx.SqlState == "23505")
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static async Task<string> ReadAndValidateJsonAsync(HttpRequest request)

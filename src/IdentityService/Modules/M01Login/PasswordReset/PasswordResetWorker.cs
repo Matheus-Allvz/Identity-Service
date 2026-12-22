@@ -1,4 +1,5 @@
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -61,7 +62,7 @@ public sealed class PasswordResetWorker : BackgroundService
                 {
                     // Um item com problema (banco ou Redis fora) não para o trabalhador.
                     _logger.LogWarning("Recuperação de senha: falha ao processar pedido de {Email} ({Error}), correlation_id {CorrelationId}.",
-                        PasswordResetMask.Email(item.Email), ex.GetType().Name, item.CorrelationId);
+                        EmailMask.Mask(item.Email), ex.GetType().Name, item.CorrelationId);
                 }
             }
         }
@@ -86,11 +87,7 @@ public sealed class PasswordResetWorker : BackgroundService
 
         using (var scope = _scopeFactory.CreateScope())
         {
-            // Contexto explícito, sem tenants e sem bypass; user_account não tem RLS.
             var authContext = (AuthContext)scope.ServiceProvider.GetRequiredService<IAuthContext>();
-            authContext.BypassTenantFilter = false;
-            authContext.IsAuthenticated = false;
-            authContext.AllowedTenants = [];
             authContext.CorrelationId = item.CorrelationId;
 
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
@@ -136,7 +133,7 @@ public sealed class PasswordResetWorker : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning("Recuperação de senha: envio do código para {Email} falhou ({Error}), correlation_id {CorrelationId}.",
-                PasswordResetMask.Email(item.Email), ex.GetType().Name, item.CorrelationId);
+                EmailMask.Mask(item.Email), ex.GetType().Name, item.CorrelationId);
             _metrics.Email(PasswordResetEmailKind.Code, PasswordResetEmailResult.Falha);
             return;
         }
@@ -145,7 +142,7 @@ public sealed class PasswordResetWorker : BackgroundService
         if (!accepted)
         {
             _logger.LogWarning("Recuperação de senha: envio do código para {Email} não foi aceito, correlation_id {CorrelationId}.",
-                PasswordResetMask.Email(item.Email), item.CorrelationId);
+                EmailMask.Mask(item.Email), item.CorrelationId);
         }
     }
 
@@ -166,7 +163,7 @@ public sealed class PasswordResetWorker : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning("E-mail {Kind}: envio para {Email} falhou ({Error}), correlation_id {CorrelationId}.",
-                item.Kind, PasswordResetMask.Email(item.Email), ex.GetType().Name, item.CorrelationId);
+                item.Kind, EmailMask.Mask(item.Email), ex.GetType().Name, item.CorrelationId);
             _metrics.Email(metricKind, PasswordResetEmailResult.Falha);
             return;
         }
@@ -175,7 +172,7 @@ public sealed class PasswordResetWorker : BackgroundService
         if (!accepted)
         {
             _logger.LogWarning("E-mail {Kind}: envio para {Email} não foi aceito, correlation_id {CorrelationId}.",
-                item.Kind, PasswordResetMask.Email(item.Email), item.CorrelationId);
+                item.Kind, EmailMask.Mask(item.Email), item.CorrelationId);
         }
     }
 }

@@ -13,8 +13,6 @@ using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -74,7 +72,6 @@ public class TelemetryTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         if (otlpEndpoint != null)
         {
             builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = otlpEndpoint;
@@ -89,8 +86,6 @@ public class TelemetryTests
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         var app = builder.Build();
         app.UseM00Transversal();
@@ -114,30 +109,13 @@ public class TelemetryTests
     }
 
     [Fact]
-    public void CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssuedPorTipo()
+    public void CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssued()
     {
         using var recorder = new MetricRecorder();
-        var tenantId = Guid.NewGuid();
 
-        var before = recorder.Count("identity.tokens.issued", ("kind", "user"), ("view_mode", "NONE"));
-        Issue(new AccessTokenClaims(
-            Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE, ViewMode.NONE,
-            null, null, [], null, [], []));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "user"), ("view_mode", "NONE")) > before);
-
-        before = recorder.Count("identity.tokens.issued", ("kind", "impersonation"), ("view_mode", "SINGLE"));
-        Issue(new AccessTokenClaims(
-            Guid.NewGuid(), null, PlatformRole.NONE, ViewMode.SINGLE,
-            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.SUPPLIER, [], [],
-            new ActorClaim(Guid.NewGuid(), "SUP-123")));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "impersonation"), ("view_mode", "SINGLE")) > before);
-
-        before = recorder.Count("identity.tokens.issued", ("kind", "service"), ("view_mode", "SINGLE"));
-        Issue(new AccessTokenClaims(
-            Guid.NewGuid(), null, PlatformRole.NONE, ViewMode.SINGLE,
-            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.BUYER, [], [],
-            null, "svc-telemetria"));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "service"), ("view_mode", "SINGLE")) > before);
+        var before = recorder.Count("identity.tokens.issued");
+        Issue(new AccessTokenClaims(Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE));
+        Assert.True(recorder.Count("identity.tokens.issued") > before);
     }
 
     [Fact(Timeout = 60000)]
@@ -157,9 +135,7 @@ public class TelemetryTests
     [Fact(Timeout = 60000)]
     public async Task CA_NEW07_3_JtiRevogado_IncrementaDenylistHits()
     {
-        var issued = Issue(new AccessTokenClaims(
-            Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE, ViewMode.NONE,
-            null, null, [], null, [], []));
+        var issued = Issue(new AccessTokenClaims(Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE));
 
         await using var app = CreateTestApp();
         await app.StartAsync();

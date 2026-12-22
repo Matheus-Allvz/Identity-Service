@@ -26,7 +26,7 @@ public enum ReactivationPath
     /// <summary>PATCH de status global com <c>ACTIVE</c>.</summary>
     StatusPatch,
 
-    /// <summary>Reemissão de senha temporária (EP-17/EP-21).</summary>
+    /// <summary>Reemissão de senha temporária (EP-54).</summary>
     TemporaryPasswordReissue,
 
     /// <summary>Confirmação do esqueci-senha (EP-25).</summary>
@@ -71,7 +71,7 @@ public static class AccountStatusRule
     /// <summary>Linha 2, versão para gravação condicional do contador.</summary>
     public static Expression<Func<UserAccount, bool>> CountsPasswordFailureFilter() => Filter(CountsFailureStatuses);
 
-    /// <summary>Linha 3: pode renovar, trocar contexto, ser impersonada e passar no <c>CheckUserAsync</c>?</summary>
+    /// <summary>Linha 3: pode renovar a sessão e passar no <c>CheckUserAsync</c>?</summary>
     public static bool CanUseSession(UserStatus status) => In(status, SessionStatuses);
 
     /// <summary>Linha 3, versão para consulta.</summary>

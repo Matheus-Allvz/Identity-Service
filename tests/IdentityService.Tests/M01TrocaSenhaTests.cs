@@ -5,8 +5,6 @@ using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh;
-using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M08Acessos;
@@ -15,8 +13,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -51,7 +47,6 @@ public class M01TrocaSenhaTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -59,14 +54,10 @@ public class M01TrocaSenhaTests
         builder.Services.AddM00Transversal(builder.Configuration);
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
-        builder.Services.AddM03Contexto();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         configureServices?.Invoke(builder.Services);
 
@@ -74,8 +65,6 @@ public class M01TrocaSenhaTests
         app.UseM00Transversal();
         app.MapM01Login();
         app.MapM02Refresh();
-        app.MapM03Contexto();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
         return app;
@@ -180,7 +169,7 @@ public class M01TrocaSenhaTests
         using (var scope = app.Services.CreateScope())
         {
             var session = await scope.ServiceProvider.GetRequiredService<IdentityService.Modules.M02Refresh.Interface.ISessionStore>()
-                .CreateFamilyAsync(userId, CancellationToken.None, null);
+                .CreateFamilyAsync(userId, null);
             familyBefore = session.FamilyId;
             await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().SaveChangesAsync();
         }
@@ -261,7 +250,7 @@ public class M01TrocaSenhaTests
         Assert.Equal(userId, audit.UserId);
         Assert.Null(audit.ActorUserId);
         Assert.Equal("{}", audit.Metadata);
-        var all = $"{audit.Metadata}{audit.TicketId}";
+        var all = $"{audit.Metadata}";
         Assert.DoesNotContain(email, all);
         Assert.DoesNotContain(temp, all);
         Assert.DoesNotContain(NewPassword, all);

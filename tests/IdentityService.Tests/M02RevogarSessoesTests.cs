@@ -37,7 +37,6 @@ public class M02RevogarSessoesTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(_signingKey));
         });
 
@@ -59,32 +58,15 @@ public class M02RevogarSessoesTests
         return id;
     }
 
-    /// <summary>Tenant novo num grupo novo, com o usuário como membro.</summary>
-    private async Task<(Guid Group, Guid Tenant)> SeedTenantAsync(Guid memberId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await ExecAsync(
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{memberId}', false, false, 'ACTIVE', now(), now());");
-        return (groupId, tenantId);
-    }
-
     /// <summary>Família com um token ACTIVE; devolve o id da família e o refresh token em claro.</summary>
-    private async Task<(Guid Family, string Raw)> SeedSessionAsync(Guid userId, (Guid Group, Guid Tenant)? ctx = null)
+    private async Task<(Guid Family, string Raw)> SeedSessionAsync(Guid userId)
     {
         var family = Guid.NewGuid();
         var raw = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
-        var context = ctx == null
-            ? "'NONE', NULL, NULL, NULL, '{}'::uuid[]"
-            : $"'SINGLE', '{ctx.Value.Group}', '{ctx.Value.Tenant}', 'BUYER', ARRAY['{ctx.Value.Tenant}']::uuid[]";
         await ExecAsync(
-            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, view_mode, group_id, active_tenant_id, active_scope, allowed_tenants, origin_ip, expires_at, created_at, consumed_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{hash}', 'ACTIVE', {context}, NULL, now() + interval '7 days', now() - interval '1 hour', NULL)");
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, origin_ip, expires_at, created_at, consumed_at) " +
+            $"VALUES ('{Guid.NewGuid()}', '{family}', '{userId}', '{hash}', 'ACTIVE', NULL, now() + interval '7 days', now() - interval '1 hour', NULL)");
         return (family, raw);
     }
 
@@ -120,23 +102,10 @@ public class M02RevogarSessoesTests
         return await redis.GetDatabase().KeyExistsAsync($"denylist:user:{userId:D}");
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null, ActorClaim? act = null,
-        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        var scoped = adminTenant != null;
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: act == null ? familyId ?? Guid.NewGuid() : null,
-            PlatformRole: role,
-            ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
-            GroupId: scoped ? Guid.NewGuid() : null,
-            TenantId: adminTenant,
-            AllowedTenants: scoped ? [adminTenant!.Value] : [],
-            ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
-            Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static async Task<HttpResponseMessage> Delete(HttpClient client, string bearer, Guid target, Guid? session = null)
@@ -196,14 +165,14 @@ public class M02RevogarSessoesTests
     }
 
     // AC-012.4 (revogação): PLATFORM_ADMIN revoga uma e depois todas as sessões de outro usuário: 204/200, refresh 401,
-    // denylist gravada e SESSION_REVOKED com actor = admin.
+    // denylist só na revogação de todas e SESSION_REVOKED com actor = admin.
     [Fact(Timeout = 120000)]
     public async Task AC_012_4_PlatformAdminRevogaUmaETodas_Refresh401_AuditaComActorAdmin()
     {
         var alvo = await SeedUserAsync();
         var admin = await SeedUserAsync("PLATFORM_ADMIN");
         var (s1, raw1) = await SeedSessionAsync(alvo);
-        var (_, raw2) = await SeedSessionAsync(alvo);
+        var (s2, raw2) = await SeedSessionAsync(alvo);
         var (_, raw3) = await SeedSessionAsync(alvo);
         await using var factory = Criar();
         var client = factory.CreateClient();
@@ -211,13 +180,15 @@ public class M02RevogarSessoesTests
 
         Assert.Equal(HttpStatusCode.NoContent, (await Delete(client, token, alvo, s1)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw1));
-        Assert.True(await DenylistedAsync(alvo));
+        Assert.Equal("ACTIVE", await StatusOfAsync(s2));
+        Assert.False(await DenylistedAsync(alvo));
 
         var all = await Delete(client, token, alvo);
         Assert.Equal(HttpStatusCode.OK, all.StatusCode);
         Assert.Equal(2, JsonDocument.Parse(await all.Content.ReadAsStringAsync()).RootElement.GetProperty("sessions_revoked").GetInt32());
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw2));
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw3));
+        Assert.True(await DenylistedAsync(alvo));
 
         var audit = await AuditAsync(alvo);
         Assert.Equal(2, audit.Count);
@@ -226,35 +197,22 @@ public class M02RevogarSessoesTests
         Assert.Equal(("ALL", 2), (last.GetProperty("scope").GetString(), last.GetProperty("sessions_revoked").GetInt32()));
     }
 
-    // AC-012.5: TENANT_ADMIN só alcança o tenant dele: uma sessão fora do alcance → 404; "todas" derruba só as do alcance
-    // (scope TENANT); alvo fora do alcance → 404; sem membro:editar → 403.
+    // AC-012.5: conta comum que não é a titular → 403 em uma e em todas, sem revogar, auditar nem gravar a denylist.
     [Fact(Timeout = 120000)]
-    public async Task AC_012_5_TenantAdminRevogaSoNoAlcance_ForaDoAlcance404()
+    public async Task AC_012_5_ContaComumNaoRevogaSessaoDeOutro_403()
     {
         var alvo = await SeedUserAsync();
-        var tenantAdmin = await SeedUserAsync();
-        var ctx = await SeedTenantAsync(alvo);
-        var outroTenant = await SeedTenantAsync(tenantAdmin);
-        var (doTenant, _) = await SeedSessionAsync(alvo, ctx);
-        var (semContexto, _) = await SeedSessionAsync(alvo);
+        var comum = await SeedUserAsync();
+        var (sessao, _) = await SeedSessionAsync(alvo);
         await using var factory = Criar();
         var client = factory.CreateClient();
-        var editar = new[] { PermissionCatalog.MembroEditar };
-        var token = Token(tenantAdmin, adminTenant: ctx.Tenant, permissions: editar);
 
-        Assert.Equal(HttpStatusCode.NotFound, (await Delete(client, token, alvo, semContexto)).StatusCode);
-        Assert.Equal("ACTIVE", await StatusOfAsync(semContexto));
-        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, Token(tenantAdmin, adminTenant: ctx.Tenant), alvo, doTenant)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await Delete(client, Token(tenantAdmin, adminTenant: outroTenant.Tenant, permissions: editar), alvo)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, Token(comum), alvo, sessao)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, Token(comum), alvo)).StatusCode);
 
-        var all = await Delete(client, token, alvo);
-        Assert.Equal(HttpStatusCode.OK, all.StatusCode);
-        Assert.Equal(1, JsonDocument.Parse(await all.Content.ReadAsStringAsync()).RootElement.GetProperty("sessions_revoked").GetInt32());
-        Assert.Equal("REVOKED", await StatusOfAsync(doTenant));
-        Assert.Equal("ACTIVE", await StatusOfAsync(semContexto));
-        var meta = JsonDocument.Parse(Assert.Single(await AuditAsync(alvo)).Meta).RootElement;
-        Assert.Equal(("TENANT", 1), (meta.GetProperty("scope").GetString(), meta.GetProperty("sessions_revoked").GetInt32()));
+        Assert.Equal("ACTIVE", await StatusOfAsync(sessao));
+        Assert.False(await DenylistedAsync(alvo));
+        Assert.Empty(await AuditAsync(alvo));
     }
 
     // AC-012.6 e AC-012.7: o titular revogando todas derruba todas as famílias e grava a denylist; "todas" sem sessões → 0.
@@ -275,22 +233,5 @@ public class M02RevogarSessoesTests
         Assert.True(await DenylistedAsync(titular));
         var meta = JsonDocument.Parse(Assert.Single(await AuditAsync(titular)).Meta).RootElement;
         Assert.Equal(("ALL", 2), (meta.GetProperty("scope").GetString(), meta.GetProperty("sessions_revoked").GetInt32()));
-    }
-
-    // AC-012.8: com act (suporte) as duas rotas dão 403 e nada muda.
-    [Fact(Timeout = 120000)]
-    public async Task AC_012_8_ComAct_403NasDuasRotas()
-    {
-        var titular = await SeedUserAsync();
-        var admin = await SeedUserAsync("PLATFORM_ADMIN");
-        var (s, _) = await SeedSessionAsync(titular);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var act = Token(titular, act: new ActorClaim(admin, "TCK-123"));
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, act, titular, s)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, act, titular)).StatusCode);
-        Assert.Equal("ACTIVE", await StatusOfAsync(s));
-        Assert.Empty(await AuditAsync(titular));
     }
 }

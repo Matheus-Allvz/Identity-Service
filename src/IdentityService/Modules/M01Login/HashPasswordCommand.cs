@@ -1,3 +1,5 @@
+using IdentityService.Modules.M00Transversal.Errors;
+
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
@@ -9,7 +11,7 @@ public static class HashPasswordCommand
 {
     public const string Name = "hash-password";
 
-    /// <summary>Devolve o código de saída: 0 com o hash em <paramref name="output"/>; 1 sem senha.</summary>
+    /// <summary>Devolve o código de saída: 0 com o hash em <paramref name="output"/>; 1 sem senha ou com senha que o login recusaria.</summary>
     public static int Run(TextReader input, TextWriter output, TextWriter error, bool interactive, Func<string?>? readHidden = null)
     {
         string? password;
@@ -28,6 +30,16 @@ public static class HashPasswordCommand
         if (string.IsNullOrEmpty(password))
         {
             error.WriteLine("hash-password: informe a senha pela entrada padrão (uma linha, não vazia).");
+            return 1;
+        }
+
+        try
+        {
+            CredentialFormat.ValidatePasswordPolicy(password);
+        }
+        catch (ApiErrorException)
+        {
+            error.WriteLine("hash-password: senha fora da política, o login a recusaria: 12 a 128 caracteres, com maiúscula, minúscula, dígito e caractere especial.");
             return 1;
         }
 

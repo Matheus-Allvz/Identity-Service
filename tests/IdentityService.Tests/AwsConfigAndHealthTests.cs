@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit;
 
@@ -229,7 +231,6 @@ public class AwsConfigAndHealthTests
                 builder.UseEnvironment("Testing");
                 builder.UseSetting("DB_CONNECTION_STRING", "");
                 builder.UseSetting("REDIS_HOST", "localhost");
-                builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
             });
 
         using var client = factory.CreateClient();
@@ -239,6 +240,41 @@ public class AwsConfigAndHealthTests
         var body = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(body);
         Assert.Equal("UP", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task HealthReady_DependenciaFora_RespondeSoOEstado_EODetalheVaiParaOLog()
+    {
+        const string dbPassword = "senha-do-banco-de-teste";
+        const string redisPassword = "senha-do-redis-de-teste";
+        var logs = new CaptureProvider();
+        await using var factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.UseSetting("DB_CONNECTION_STRING", $"Host=127.0.0.1;Port=1;Database=x;Username=u;Password={dbPassword};Timeout=2");
+                builder.UseSetting("REDIS_CONNECTION_STRING", $"127.0.0.1:1,password={redisPassword},connectTimeout=500");
+                builder.ConfigureLogging(l => l.AddProvider(logs));
+            });
+
+        var response = await factory.CreateClient().GetAsync("/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("""{"status":"DOWN","checks":{"database":"DOWN","redis":"DOWN"}}""", await response.Content.ReadAsStringAsync());
+        Assert.Contains(logs.Lines, l => l.Contains("database indisponível ("));
+        Assert.Contains(logs.Lines, l => l.Contains("redis indisponível (Redis"));
+        Assert.DoesNotContain(logs.Lines, l => l.Contains(dbPassword) || l.Contains(redisPassword));
+    }
+
+    private sealed class CaptureProvider : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Enqueue($"{formatter(state, exception)} {exception}");
+        public void Dispose() { }
     }
 
     private sealed class StubHostEnvironment : IHostEnvironment

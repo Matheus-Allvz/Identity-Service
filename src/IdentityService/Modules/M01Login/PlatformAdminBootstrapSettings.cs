@@ -35,8 +35,6 @@ public sealed record PlatformAdminBootstrapSettings(
     public const int MinNameLength = 2;
     public const int MaxNameLength = 160;
 
-    public bool IsValid => Status == PlatformAdminBootstrapStatus.Valid;
-
     /// <summary>Texto para log ou mensagem fatal: só nomes de variáveis e regras, nunca valores.</summary>
     public string Describe() => Problems.Count == 0
         ? string.Empty
@@ -108,7 +106,7 @@ public sealed record PlatformAdminBootstrapSettings(
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
     }
 
-    // Mesma regra do EP-15 (trim, 5 a 320, endereço válido e igual ao interpretado) e minúsculas.
+    // Mesma regra do login (trim, 5 a 320, endereço válido e igual ao interpretado) e minúsculas.
     private static bool TryNormalizeEmail(string rawEmail, out string? email)
     {
         try

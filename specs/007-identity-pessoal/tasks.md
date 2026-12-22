@@ -1,0 +1,418 @@
+# Tarefas — Identity pessoal: login único dos projetos da VPS (feature `007-identity-pessoal`)
+
+**Aprovado**: sim, pela pessoa em 2026-12-22 (PRD, ADR-27 e estas tarefas; F1 autorizada)
+
+> **Origem:** `.tekumi/spec/007-identity-pessoal/prd.md` (REQ-001 a REQ-008) e `adr-027.md`. Quem executa lê os dois.
+> **Objetivo:** uma pessoa entra uma vez e abre só os projetos liberados; o administrador controla projetos, contas e acessos.
+> **Arquitetura:** `src/IdentityService` enxuto (sem Kafka e sem B2B) guarda contas, projetos e acessos. `src/AuthGateway`, novo, tem as telas, a sessão do navegador e a verificação que o Caddy chama.
+> **Stack:** .NET 10, ASP.NET Core, EF Core com PostgreSQL 17, Redis 7, xUnit com Testcontainers, Caddy 2.11.
+> **Execução por agente:** superpowers:subagent-driven-development ou superpowers:executing-plans, uma tarefa por vez.
+
+## Regras que valem para todas
+
+- Branch `ma/feat/identity-pessoal`, worktree `Identity-Service-pessoal`. Entra na `main` por PR ao fim de cada fatia, com o ok da pessoa. Commits locais autorizados na F1, um ou mais por tarefa, sem assinatura de ferramenta; push nunca sem pedido.
+- A versão da faculdade está na tag `faculdade-v1`. `Etapa1/`, `Etapa2/`, `Docs/` e `pages/` não são editadas; saem na T-021.
+- Repositório público: nenhum segredo, IP da VPS ou e-mail real em código, teste, log ou documento.
+- Escrever o teste do critério antes do código e vê-lo falhar pelo motivo certo.
+- **Teste existente:** só sai se testa um módulo removido na mesma tarefa. Se testa comportamento que continua, é adaptado sem perder asserção. Cada tarefa registra os removidos e o motivo em "Testes removidos", no fim deste arquivo.
+- **Migração:** da T-002 à T-004, quem muda o esquema acrescenta uma migração gerada pelo EF, para a suíte seguir verde. A T-005 junta tudo na `PersonalInitial`. Dali até a F6, quem muda o esquema **regenera** a `PersonalInitial`; não acrescenta outra.
+- Nenhum pacote NuGet novo no Identity. No gateway, só `StackExchange.Redis`, `Microsoft.AspNetCore.DataProtection.StackExchangeRedis` e `QRCoder`.
+- Erros seguem o `ErrorCatalog`. Código novo: só `ERR-AUTH-012` (401, "Segundo fator inválido ou expirado").
+- Nome do teste começa pelo critério: `AC_003_2_...`. Tags `[e2e]`, `[unit]` e `[manual]` como no PRD.
+- **Gate padrão:** `dotnet build IdentityService.slnx --warnaserror` com 0 avisos e `dotnet test IdentityService.slnx` verde, com `ASPNETCORE_HTTP_PORTS` vazio e Docker ativo.
+
+## Pontos que o PRD não diz e que mais podem incomodar
+
+Cada um tem teste na tarefa indicada.
+1. Enviar formulário de um projeto com a sessão vencida: resposta `401`, nunca redirecionamento que descarte os dados em silêncio (T-013).
+2. Reiniciar o gateway não desloga ninguém (T-012).
+3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012).
+4. `slug` errado no Caddy: `403` e aviso no log, não `500` nem acesso liberado (T-013).
+5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012).
+
+## Ordem
+
+```
+F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
+F2: T-021 → T-007 → T-008 → T-009
+F3: T-009 → T-010 → T-011
+F4: T-009 → T-012 → T-013 ;  T-011, T-012 → T-014
+F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
+F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
+```
+
+---
+
+## F1 — Identity enxuto
+
+### T-001 — Linha de base
+- What: rodar o gate no commit base e anotar os totais na seção "Linha de base". Apagar `deploy.yml`, `deploy-pages.yml`, `deploy-vps.yml` e `identity-bootstrap-env.yml`.
+- Where: `.github/workflows/`, este arquivo.
+- Satisfies: infra.
+- Done when: totais e hash anotados; só `secret-scan.yml` na pasta.
+- Gate: padrão.
+- Status: done
+
+### T-002 — Tirar o Kafka e a outbox
+- What: remover `M14Eventos`, a entidade `OutboxMessage`, o enum `OutboxStatus`, os interruptores `EMPRESA_EVENT_*` e `USUARIO_EVENT_*`, o pacote `Confluent.Kafka` e a exigência de `KAFKA_BOOTSTRAP_SERVERS`. Apagar as chamadas a `IEventOutbox` nos chamadores, mantendo auditoria e transação como estão.
+- Where: `Program.cs`, `IdentityService.csproj`, `M11Esquema`, chamadores em M01, M02, M04, M05, M10 e M12; `TestcontainersFixture` perde o `KafkaContainer`.
+- Satisfies: AC-001.1 `[e2e]`, AC-001.2 `[unit]`.
+- Depends on: T-001
+- Done when: o serviço sobe só com Postgres e Redis e atende o login; `git grep -i kafka -- src tests` não acha nada.
+- Tests: `PessoalSemKafkaTests.cs` — `AC_001_1_sobe_e_autentica_sem_variavel_kafka`, `AC_001_2_projeto_nao_referencia_confluent_kafka`.
+- Gate: padrão.
+- Status: done
+
+### T-003 — Tirar personificação e contas de serviço
+- What: remover M06 e M16, `IntrospectEndpoint`, a claim `act` e o papel `SUPPORT_AGENT`. `PlatformRole` fica `NONE` e `PLATFORM_ADMIN`.
+- Where: módulos citados, `AuthContextMiddleware`, `AuthContext`, `AccessTokenClaims`, `TokenIssuer`, `WriteGuard`, `ArquiteturaEscritaTests`.
+- Satisfies: ADR-27 §2.2, D-45.
+- Depends on: T-002
+- Done when: `/auth/impersonate`, `/auth/token` e `/auth/introspect` respondem `404`; token com claim `act` é recusado com `401`.
+- Tests: `PessoalRotasRemovidasTests.cs`, uma linha de `[Theory]` por rota.
+- Gate: padrão.
+- Status: done
+
+### T-022 — Contas criadas pelo administrador, sem tenant (EP-54, parte 1)
+- What: levar a criação por convite, o reenvio e a senha temporária das rotas de tenant (EP-15, EP-17, EP-43) e de plataforma (EP-20, EP-21) para rotas únicas de conta, só para `PLATFORM_ADMIN`. As cinco rotas antigas saem. A conta nasce sem vínculo a tenant.
+- Interfaces:
+  - `POST /api/v1/users` com `{ email, name, platform_role }`, `platform_role` obrigatório em `NONE | PLATFORM_ADMIN` → `201 { id, invite_sent }`. Envio de e-mail ligado: convite como hoje, fila cheia desfaz tudo com `503`. Envio desligado: a conta nasce sem senha utilizável e com troca pendente, e `invite_sent` é `false`.
+  - `POST /api/v1/users/{user_id}/invite` → `202 { invite_expires_at }`; envio desligado → `503`.
+  - `POST /api/v1/users/{user_id}/temporary-password` → `200` com o corpo de hoje e `Cache-Control: no-store`; vale para qualquer conta com troca pendente e invalida o convite em aberto.
+- Where: `Modules/M01Login/`; saem os arquivos equivalentes de M01 e M05.
+- Satisfies: AC-005.2 (API: convidar, reenviar, senha temporária).
+- Depends on: T-003
+- Reuses: `IUserAccountProvisioner`, `IUserCodeStore`, `UserCodes`, `UserCodeTtls`, `ITransactionalMail`, `WriteGuard.RequirePlatformAdmin`.
+- Done when: `" Ana@X.com "` e `ana@x.com` são a mesma conta (`409 ERR-CTX-005` na segunda); convite de ponta a ponta termina em login; conta comum recebe `403 ERR-CTX-007` nas três rotas; auditoria com ator e alvo, sem e-mail, nome, senha nem código.
+- Tests: `M01ContasPessoalTests.cs` — `AC_005_2_convite_...`, `AC_005_2_reenvio_...`, `AC_005_2_senha_temporaria_...`; os testes das rotas antigas são adaptados, não descartados.
+- Gate: padrão.
+- Status: done
+
+### T-004 — Tirar contexto, tenant, grupo, papéis e isolamento
+- What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto.
+- Interfaces (o que fica):
+  - `AccessTokenClaims(Guid Sub, Guid FamilyId, PlatformRole PlatformRole)`
+  - `ISessionStore.CreateFamilyAsync(Guid userId, string? originIp, CancellationToken)`, `RevokeFamilyAsync`, `RevokeByUserAsync`, `GetRevocableFamilyIdsAsync(Guid userId, Guid? familyId, CancellationToken)` (este saiu na T-006: `RevokeByUserAsync` devolve quantas sessões caíram)
+  - `IAccessQueries.CheckUserAsync` com a assinatura atual
+  - `IAuditLog.Append(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? projectId, object? metadata)`
+  - Filtro `RequirePlatformAdmin`, aplicado ao grupo de rotas de administração; sem o papel, `403 ERR-CTX-007`
+- Where: módulos citados; `RequireTransaction`, `LeavesNone` e `Refuse` saem de `MemberProtection` para `M10EstadoUsuario`.
+- Satisfies: ADR-27 §2.2; base do AC-005.4.
+- Depends on: T-022
+- Done when: o login responde sem `available_contexts` e recusa `tenant_id` com `400`; o token só tem as claims acima e as de protocolo; `git grep -iE "cnpj|economic_group|OperationalScope" -- src` não acha nada.
+- Tests: adaptar `M01LoginTests`, `M02RefreshTests` e `M08AcessosTests`; `PessoalAdministracaoTests.cs` — `AC_005_4_rota_de_administracao_recusa_quem_nao_e_admin`, que percorre todas as rotas do grupo.
+- Gate: padrão.
+- Status: done
+
+### T-005 — Migração única e triagem da aceitação
+- What: juntar todas as migrações na `PersonalInitial`, manter a criação do primeiro administrador e concluir a triagem de `IdentityService.Acceptance` pela regra de testes existentes (cada tarefa anterior já trata os que ela quebra). Saem os testes dos scripts de DDL da AWS, o texto do `SchemaMigrator` que aponta para eles e `seed-demo.sql`.
+- Where: `M11Esquema/Persistence/Migrations/`, `tests/IdentityService.Acceptance/`.
+- Satisfies: ADR-27 §2.3.
+- Depends on: T-004
+- Done when: banco vazio sobe com uma linha em `__EFMigrationsHistory`; subir de novo não muda nada; a lista de testes removidos está completa.
+- Tests: `M11EsquemaTests` adaptado; `M01PlatformAdminBootstrapTests` sem mudança de asserção.
+- Gate: padrão; `dotnet ef migrations has-pending-model-changes` sem pendência.
+- Status: done
+
+### T-006 — Revogação, trava e janela do refresh
+- What: aplicar a tabela da ADR-27 §2.5. Revogar uma sessão não grava `denylist:user`. Cinco senhas erradas travam o login por 15 min sem revogar sessão. `CheckUserAsync` aceita `LOCKED` para sessão aberta. Token consumido há menos de 30 s, com sucessor não usado, revoga o sucessor e emite outro; fora disso, revoga só aquela sessão e audita `TOKEN_REUSE_DETECTED`.
+- Where: `RevocationMatrix`, `CredentialCheck` (antes `CredentialFailureHandler`), `RefreshEndpoint`, `AccessQueries`.
+- Satisfies: AC-002.8 `[e2e]`, AC-004.2 `[e2e]`.
+- Depends on: T-005
+- Done when: os testes abaixo passam com duas sessões da mesma pessoa.
+- Tests: `PessoalRevogacaoTests.cs` — `AC_002_8_trava_nao_derruba_sessao_aberta`, `AC_004_2_revogar_uma_sessao_preserva_a_outra`, `Refresh_repetido_em_10s_emite_novo_par`, `Refresh_repetido_apos_31s_revoga_so_a_sessao`, `Refresh_repetido_com_sucessor_ja_usado_revoga_a_sessao`, `Dois_refresh_simultaneos_deixam_um_token_ativo`. Tempo pelo `TestTimeProvider`.
+- Gate: padrão.
+- Status: done
+
+### T-021 — Documentos da edição pessoal
+- What: apagar `Etapa1/`, `Etapa2/`, `Docs/`, `pages/`, `scripts/montar-entrega.ps1`, `deploy.sh`, `docker-compose.yml` e `docker-compose.infra.yml` (a T-017 cria o compose novo). Reescrever o `README.md`: o que é, como testar, onde estão as specs, e link para a tag `faculdade-v1`. Alinhar `.env.example` ao que o código lê e `secret-scan.yml` às pastas que existem.
+- Satisfies: infra.
+- Depends on: T-006
+- Done when: `git grep -nE "Etapa[12]|Docs/|pages/|seed-demo|deploy\.sh"` só acha `.tekumi/`, `specs/` e a menção à tag no README; toda variável do `.env.example` é lida pelo código e vice-versa.
+- Gate: padrão.
+- Status: done
+
+---
+
+## F2 — Projetos, acessos e contas
+
+### T-007 — Projetos (EP-52)
+- What: entidade `Project` e rotas `GET, POST /api/v1/projects` e `PATCH /api/v1/projects/{id}`. `slug` casa com `^[a-z0-9][a-z0-9-]{1,39}$`, é único e não muda depois de criado. `url` é `https` absoluta, sem usuário nem fragmento. `status` é `ACTIVE` ou `SUSPENDED`.
+- Interfaces: corpo `{ slug, name, url, icon, sort_order }`; resposta acrescenta `id`, `status`, `created_at` e `updated_at`. Auditoria: `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`.
+- Where: módulo novo `Modules/M04Projetos/`.
+- Satisfies: AC-005.1 `[e2e]` (API), parte do AC-005.6.
+- Depends on: T-021
+- Done when: `slug` repetido dá `409 ERR-CTX-005`; `slug` ou `url` inválidos dão `400 ERR-VAL-001`; `id` desconhecido dá `404 ERR-CTX-008`.
+- Tests: `M04ProjetosTests.cs` — `AC_005_1_...`, `AC_005_6_projeto_audita_ator_e_alvo`; `[Theory]` com `http://`, `javascript:`, `https://u:p@x`, vazio.
+- Gate: padrão.
+- Status: todo
+
+### T-008 — Acessos e lista da pessoa (EP-53, EP-51)
+- What: entidade `ProjectAccess` e as rotas de liberar, listar e remover. `GET /api/v1/auth/me/projects` devolve conta e projetos ativos; administrador recebe todos, com papel `ADMIN`. O EP-51 confere **no banco** se a família da sessão e a conta seguem ativas.
+- Interfaces:
+  - `PUT /api/v1/projects/{id}/access/{user_id}` com `{ "role": "USER" | "ADMIN" }`, idempotente; `DELETE` idempotente, `204`
+  - EP-51 → `{ user: { id, email, name, platform_role }, projects: [ { slug, name, url, icon, role } ] }`, por `sort_order` e nome
+- Where: módulo novo `Modules/M05Acessos/`; EP-51 em `M08Acessos`.
+- Satisfies: AC-003.1 e AC-005.3 (API), base do AC-004.1.
+- Depends on: T-007
+- Done when: remover acesso, suspender projeto, suspender conta ou revogar a sessão muda a resposta seguinte do EP-51, com o mesmo access token ainda válido.
+- Tests: `M05AcessosTests.cs` — `AC_003_1_...`, `AC_005_3_...`, `[Theory] AC_004_1_ep51_reflete_corte` com os quatro casos.
+- Gate: padrão.
+- Status: todo
+
+### T-009 — Lista de contas (EP-54, parte 2) e último administrador
+- What: `GET /api/v1/users` paginada e com busca. Suspender passa a usar `PlatformAdminProtection`.
+- Interfaces: item da lista `{ id, email, name, platform_role, status, pending_password_change, last_login_at, projects: [{ slug, role }] }`; omitir campo que o banco não tenha.
+- Where: `Modules/M01Login/` e `M10EstadoUsuario/UserStatusEndpoint.cs`.
+- Satisfies: AC-005.2 (API), AC-005.4, AC-005.5 e AC-005.6 `[e2e]`.
+- Depends on: T-008
+- Reuses: `PagedResult`, `PageRequest`, `SearchTerm`.
+- Done when: suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
+- Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
+- Requisito: `LockUserAccountAsync` exige transação aberta (`ProtectionRules.RequireTransaction`); os testes que revogam fora de transação são adaptados.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F3 — Segundo fator
+
+### T-010 — TOTP no login (EP-55, EP-56)
+- What: login de conta com segundo fator, ou de administrador sem ele, responde `200 { mfa_required: true, mfa_token, enroll }` sem tokens. `enroll` gera o segredo, `confirm` ativa, devolve 10 códigos e **cria a sessão**; `verify` aceita código TOTP ou de recuperação.
+- Interfaces:
+  - `static class Totp { static string Compute(ReadOnlySpan<byte> secret, long step); static long? Match(ReadOnlySpan<byte> secret, string code, DateTimeOffset now, long lastStep); }` — devolve o passo aceito em ±1, sempre maior que `lastStep`
+  - `interface ISecretProtector { byte[] Protect(byte[] plain); byte[] Unprotect(byte[] data); }` — AES-GCM, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
+  - `POST /auth/mfa/enroll { mfa_token }` → `{ secret_base32, otpauth_uri }`; `/confirm { mfa_token, code }` → sessão e `recovery_codes`; `/verify { mfa_token, code }` → sessão
+- Where: `Modules/M01Login/SegundoFator/`; colunas de `user_account` e tabela `recovery_code`.
+- Satisfies: AC-006.1 a AC-006.4 `[e2e]`, AC-006.5 (login).
+- Depends on: T-009
+- Done when: as regras da ADR-27 §2.6 valem, com `last_totp_step` atualizado por condição no banco.
+- Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
+- Gate: padrão.
+- Status: todo
+
+### T-011 — Gerir o segundo fator (EP-57, EP-58) e comando de socorro
+- What: administrador zera o de alguém; a pessoa gera novos códigos, troca de aparelho ou desliga, com senha e código atual. Comando `dotnet IdentityService.dll recuperar-conta <email>` zera o segundo fator, destrava e revoga as sessões, com auditoria.
+- Where: `SegundoFator/`, `Program.cs`, no molde do `HashPasswordCommand`.
+- Satisfies: AC-005.2 (zerar), AC-006.5, AC-006.6 `[e2e]`.
+- Depends on: T-010
+- Done when: administrador não desliga o próprio (`409 ERR-CTX-009`); gerar códigos invalida os antigos; o aparelho antigo só para de valer depois do `confirm` do novo.
+- Tests: `SegundoFatorGestaoTests.cs` — `AC_005_2_zerar_revoga_sessoes`, `AC_006_5_...`, `AC_006_6_...`, `Comando_recuperar_conta_...`.
+- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidir entre `recuperar-conta` gerar senha temporária e `change-password` aceitar conta ativa com a senha atual.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F4 — Gateway
+
+### T-012 — Projeto, sessão, login, portal e saída
+- What: criar `src/AuthGateway` (Razor Pages) e `tests/AuthGateway.Tests`. Telas `/entrar`, `/` e `POST /sair`; sessão da ADR-27 §2.7; antiforgery, conferência de `Origin`, `RateLimiter` e CSP sem script embutido.
+- Interfaces:
+  - `record GatewaySession(Guid UserId, string Email, string Name, bool IsAdmin, string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken, IReadOnlyList<ProjectView> Projects, DateTimeOffset CheckedAt, DateTimeOffset CreatedAt)`
+  - `record ProjectView(string Slug, string Name, Uri Url, string Icon, string Role)`
+  - `interface IGatewaySessions { Task<string> CreateAsync(GatewaySession s, CancellationToken ct); Task<GatewaySession?> GetAsync(string cookie, CancellationToken ct); Task SaveAsync(string cookie, GatewaySession s, CancellationToken ct); Task DeleteAsync(string cookie, CancellationToken ct); }`
+  - `interface IIdentityClient`, um método por rota usada; resultado distingue **recusado**, **indisponível** e **ok**
+  - `static Uri? ReturnUrl.Resolve(string? raw, IReadOnlyList<ProjectView> projects)` — só `https`, com host igual ao de um projeto da lista
+- Satisfies: AC-002.1 a AC-002.4 e AC-002.6 `[e2e]`, AC-003.1 (tela).
+- Depends on: T-009
+- Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
+- Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
+- Requisito (decidir aqui): a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada.
+- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
+- Gate: padrão.
+- Status: todo
+
+### T-013 — `/verificar`
+- What: implementar os 6 passos da ADR-27 §2.7. Conferência única por sessão em memória, esperada pelas outras requisições. `GET` que aceita HTML recebe `302`; **qualquer outro método** recebe `401`. Nome em `X-Auth-User` vai codificado de modo seguro para cabeçalho. `/verificar` responde `404` quando o `Host` é o endereço público.
+- Where: `src/AuthGateway/Verificacao/`.
+- Satisfies: AC-003.2 a AC-003.6, AC-004.1, AC-007.1 e AC-007.2 `[e2e]`.
+- Depends on: T-012
+- Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
+- Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
+- Gate: padrão.
+- Status: todo
+
+### T-014 — Demais telas de acesso
+- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
+- Where: `src/AuthGateway/Pages/`.
+- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas do REQ-006.
+- Depends on: T-011, T-012
+- Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
+- Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
+- Requisito, antes desta tarefa: a exportação de dados traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F5 — Painel
+
+### T-015 — Projetos
+- What: `/admin/projetos` lista, cria, edita, suspende e reativa. Mostra o trecho de Caddy pronto para copiar, com o `slug`.
+- Satisfies: AC-005.1 (tela), AC-005.4.
+- Depends on: T-013
+- Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
+- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Gate: padrão.
+- Status: todo
+
+### T-016 — Pessoas e acessos
+- What: `/admin/pessoas` com lista, convite, reenvio, senha temporária (mostrada uma vez), suspensão, sessões e segundo fator. Liberação por pessoa e por projeto, com papel.
+- Satisfies: AC-005.2, AC-005.3 (telas).
+- Depends on: T-011, T-015
+- Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
+- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
+- Gate: padrão.
+- Status: todo
+
+---
+
+## F6 — VPS
+
+> Cada tarefa desta fatia muda produção e pede confirmação da pessoa antes de começar. Conferências anotadas aqui, sem valores sensíveis.
+
+### T-017 — Subir ao lado do atual
+- What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
+- Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
+- Depends on: T-014, T-016
+- Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
+- Requisito: as imagens rodam com usuário sem root.
+- Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
+- Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
+- Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
+- Gate: padrão; conferência manual.
+- Status: todo
+
+### T-018 — Caddy e Planner
+- What: snippet `(login)` testado da ADR-27 §2.8 e remoção do cookie em **todos** os `reverse_proxy`. Migrar só o Planner. `caddy validate`, cópia do arquivo atual e `reload`.
+- Satisfies: AC-008.1, AC-003.6 `[manual]` na VPS.
+- Depends on: T-017
+- Done when: o Planner abre pelo portal; `X-Auth-Email` forjado não passa; um eco temporário não recebe o cookie; voltar ao gateway antigo e retornar foi feito uma vez; os demais sites respondem como antes.
+- Status: todo
+
+### T-019 — Grafana, Kuma e Forca
+- What: um por vez, com um dia entre eles. Grafana com `auth.proxy` restrito à rede do Caddy e leitor por padrão; promover o dono à mão. Kuma com as rotas públicas atuais intactas. Forca só em `/ops*` e `/api/admin/*`, com `/logout` apontando para o novo. `stream_timeout 1h` nos três.
+- Satisfies: AC-002.9, AC-004.3, AC-008.1, AC-008.2 `[manual]`.
+- Depends on: T-018
+- Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
+- Status: todo
+
+### T-020 — Aposentar o antigo
+- What: depois de 7 dias sem voltar atrás, desligar o login próprio do Kuma, redirecionar `auth.` para `portal.`, parar o gateway antigo com backup final e atualizar runbook, README desta branch e `STATE.md`.
+- Satisfies: AC-008.3, AC-002.9 (Kuma) `[manual]`, métricas da §7 do PRD.
+- Depends on: T-019
+- Done when: nenhum bloco do Caddy cita a porta 8099; o container antigo está parado, com volume e dump guardados; os 7 dias estão registrados.
+- Status: todo
+
+---
+
+## Linha de base
+
+- Commit base: `eda202b` (o mesmo da tag `faculdade-v1`).
+- `dotnet build IdentityService.slnx --warnaserror`: 0 avisos, 0 erros.
+- `dotnet test IdentityService.slnx`: verde. 1.011 em `IdentityService.Tests` + 211 em `IdentityService.Acceptance` = **1.222**.
+
+## Testes removidos
+
+| Tarefa | Teste ou arquivo | Módulo removido |
+|---|---|---|
+| T-002 | `F00AceitacaoTests.cs`: `CA_14_1_EnfileiramentoEPublicacaoEV01EmpresaCadastrada`, `CA_14_2_PublicacaoEV02TenantBloqueadoComPersonificacaoAtiva`, `CA_14_3_PublicacaoEV03UsuarioBloqueadoTentativasLoginIncorretas`, `CA_14_4_PublicacaoEV03UsuarioBloqueadoSuspensaoAdministrativa`, `CA_14_5_PublicacaoEV04SessaoComprometidaAFamiliContext`, `CA_14_6_LimiarTemporalPublicacaoOutboxRNF05EmLote`, `CA_14_7_CicloRetentativasETransicaoFailedApos5TentativasFalhadas`, `CA_14_8_ResilienciaWorkerSobIndisponibilidadeBrokerKafka` | M14Eventos |
+| T-002 | `AwsProntidaoTests.cs`: `Kafka_SemVariaveis_NaoAlteraAConfiguracao`, `Kafka_SaslSsl_ScramSha256_MapeiaTudo`, `Kafka_Ssl_ComCa_SemSasl`, `Kafka_ProtocoloInvalido_Falha`, `Kafka_MecanismoInvalido_Falha`, `Kafka_SaslIncompleto_FalhaSemVazarSenha`, `Kafka_VariaveisSaslSemProtocoloSasl_Falha`, `Kafka_RegistroDoModulo_FalhaCedoComConfiguracaoInvalida` | M14Eventos (`KafkaClientSettings`) |
+| T-002 | `EmpresaEstadoCargaTests.cs` (arquivo inteiro): `AC_006_1_Carga_GravaUmEv06PorTenantExistente`, `AC_006_2_CargaRepetida_NaoGravaParaOTenantComAMesmaVersao`, `AC_006_2b_UltimoEv06VeioDoEp08_CargaNaoRegrava`, `AC_006_3_DuasInstanciasJuntas_UmEventoPorTenantEVersao`, `AC_006_3_TravaOcupadaAlemDoTimeoutDeComando_CargaEsperaENaoAborta`, `AC_006_4_TenantMudaDepoisDaCarga_GravaEventoComVersaoMaior`, `AC_006_5_FalhaNumTenant_SeguePeloDemaisESemDadosDaEmpresaNoLog`, `AC_006_6_SemVariavel_CargaNaoRoda`, `AC_006_7_CargaSemToken_CabecalhosDoContrato`, `AC_007_3_CargaTerminada_LogComQuantidades`, `AC_007_4_CargaSemTenantCnpjNemRazaoSocialComoEtiqueta` | M14Eventos (carga inicial do EV-06). `AC_009_1` continua, sem a carga, em `M04TenantRoleRestritaTests.cs` |
+| T-002 | `EmpresaEstadoMetricasTests.cs` (arquivo inteiro): `AC_007_1_Ev06Confirmado_ContaPublicadoComTopicoEmpresaAtualizada`, `AC_007_2_Ev06Falha_ContaFalhaComTopicoEmpresaAtualizada` | M14Eventos (métricas da publicação) |
+| T-002 | `M01ExcluirUsuarioTests.cs`: `AC_005_8_ComOEventoDesligado_ExclusaoNaoGravaNoOutbox`, `AC_005_14_ComEventoLigado_RestauracaoGravaRestoredComOStatusRestaurado` | Outbox (evento de usuário) |
+| T-002 | `M01PlatformAdminBootstrapTests.cs`: `AC_004_4_Criacao_NaoGravaEventoNaOutbox` | Outbox (só conferia que não havia evento) |
+| T-002 | `M04EmpresaEstadoTests.cs` (arquivo inteiro): `T002_Interruptores_AusenteOuVazioDesliga_TrueFalseUmZeroAceitos`, `T002_CargaInicial_SoValeComAPublicacaoLigada`, `T002_CargaSemPublicacao_AvisaENadaRoda_SemEv06Gravado`, `AC_005_3_InterruptorInvalido_FalhaASubidaSemOValor`, `AC_001_1_Payload_TrazTodosOsCamposNasDuasGrafias`, `AC_001_2_Scopes_ListaCompletaComTenantAdminEInativos`, `AC_001_3_Evento_TopicoEChave`, `AC_001_4_Evento_MesmosCabecalhosDoEv01ComContextJwsValido`, `AC_001_5_UpdatedAtEhOValorDoBancoEOccurredAtOInstanteDaGravacao`, `AC_001_6_Payload_SemDadosDeUsuarioSenhaOuToken`, `AC_001_7_LegalName_Completo`, `AC_002_1_CadastroDeTenant_GravaEv06ActiveComEscopos`, `AC_002_4_TransacaoDesfeita_NaoDeixaEvento`, `AC_002_5_Evento_NaMesmaTransacaoDaMudanca`, `AC_003_1_Ep06_Ev01Inalterado`, `AC_003_4_Ep06_RespostaHttpInalterada`, `AC_005_1_InterruptorDesligado_NaoGravaEvento_NemComBancoSemOTopico`, `AC_002_2_Suspensao_GravaEv06Suspended`, `AC_002_3_Reativacao_GravaEv06Active`, `AC_002_6_SuspensaoEReativacao_UpdatedAtCresce`, `AC_002_7_StatusRepetido_NaoGravaEv06`, `AC_003_2_Ep08Suspensao_Ev02Inalterado`, `AC_003_3_Reativacao_NaoGravaEv01NemEv02`, `AC_003_4_Ep08_RespostaHttpInalterada`, `AC_005_2_InterruptorLigado_GravaEv06EmCadaMudancaPrevista` | M14Eventos (EV-06 `empresa_atualizada` e interruptores `EMPRESA_EVENT_*`). As asserções do formato da resposta HTTP de `AC_003_4_*` passaram para `CA_07_1` (M04TenantsTests) e `CA_09_1` (M12EstadoTenantTests) |
+| T-002 | `M04GrupoEconomicoTests.cs`: `AC_011_6_Criacao_NaoGravaEvento` | Outbox (só conferia que não havia evento) |
+| T-002 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_13_Cadastro_GravaEv05ComContextJwsSemDadosPessoais` | Outbox (EV-05) |
+| T-002 | `M11EmpresaEstadoTopicoTests.cs` (arquivo inteiro): `AC_004_1_Migracao_AceitaOTopicoNovoEOsCincoAntigos`, `AC_004_2_Migracao_AplicaEmBaseExistenteSemAlterarAsAnteriores`, `AC_004_3_TopicosAntigos_ContinuamAceitosAposAMigracao`, `AC_004_4_ScriptDba_EhIdempotente`, `AC_004_1b_Down_VoltaAosCincoEFalhaComLinhaNova` | Outbox (tópico permitido em `outbox_message` e script DDL desse tópico) |
+| T-002 | `M11GestaoUsuariosEsquemaTests.cs`: `RT_5_Outbox_AceitaUsuarioAtualizadoEMantemOsAnteriores` | Outbox (tópicos aceitos por `outbox_message`) |
+| T-002 | `M14EventoUsuarioAtualizadoTests.cs` (arquivo inteiro): `Interruptor_AusenteOuVazioDesligado_AceitaTrueFalse10`, `Interruptor_ValorInvalido_FalhaCitandoSoONome`, `AC_005_8_InterruptorDesligado_ExclusaoNaoGravaNada`, `AC_005_8_InterruptorLigado_ExclusaoGravaDeletedSemDadoPessoal`, `AC_005_14_Restored_TrazOStatusRestauradoEPayloadSemCampoPessoal`, `EnqueueUserUpdated_Desligado_DevolveNullENaoAdicionaLinha` | M14Eventos (evento de usuário e interruptor `USUARIO_EVENT_ENABLED`) |
+| T-002 | `M14EventosTests.cs` (arquivo inteiro): `CA_14_1_Borda_EnfileiramentoEPublicacao_EV01_EmpresaCadastrada`, `CA_14_2_Borda_Publicacao_EV02_TenantBloqueado_PersonificacaoAtiva`, `CA_14_3_Borda_Publicacao_EV03_UsuarioBloqueado_TentativasLogin`, `CA_14_4_Borda_Publicacao_EV03_UsuarioBloqueado_SuspensaoAdministrativa`, `CA_14_5_Borda_Publicacao_EV04_SessaoComprometida_FamilyContext`, `CA_14_6_Borda_LimiarTemporalPublicacaoOutbox_Lote`, `CA_14_7_Borda_CicloRetentativasETransicaoFailed_AposCincoFalhas`, `CA_14_8_Borda_ResilienciaWorker_IndisponibilidadeBrokerKafka` | M14Eventos (outbox e worker Kafka) |
+| T-002 | `Observabilidade09Tests.cs`: `CA_NEW09_11_ComOtlpETraceAtivo_EventoLevaTraceparentDoPedido`, `CA_NEW09_12_SemOtlp_PedidoHttpRealComTraceparent_EventoSaiSemTraceparent`, `CA_NEW09_12b_OutboxDireto_ComActivityMasSemOtlp_NaoGravaTraceparent` | Outbox (`traceparent` no evento) |
+| T-002 | `QaObservabilidadeTests.cs`: `A05_LogsDoKafka_PassamPeloILogger` | M14Eventos (log do cliente Kafka) |
+| T-002 | `QaOutboxTests.cs` (arquivo inteiro): `A01_QuedaCurtaDoBroker_NaoGastaTentativaEEntregaCadaEventoUmaVez`, `A01_QuedaLonga_RetentaSemFailedPrematuroEEntregaUmaVezAoVoltar`, `A01_Lote_ComBrokerFora_NaoSegura_N_VezesOTimeout`, `A01_TimeoutDeEntrega_PadraoEConfiguravel`, `A01_TimeoutDeEntregaInvalido_ImpedeASubida` | M14Eventos (publicador contra o broker) |
+| T-002 | `ArquiteturaStatusContaTests.cs`: linha de `[InlineData]` `message.Status = OutboxStatus.PUBLISHED` | Outbox |
+| T-002 | `M11GestaoUsuariosPedido1ScriptTests.cs`: linha de `[Theory]` `outbox` de `RT_5_VoltaPedido1_ComDadoNovo_*` | Outbox |
+| T-003 | `M06ImpersonationTests.cs` (arquivo inteiro): `CA_06_1_Borda_*`, `CA_06_2_Borda_*`, `CA_06_3_Borda_*`, `CA_06_4_Borda_*`, `CA_06_5_Borda_*`, `CA_06_6_Borda_*`, `CA_06_7_Borda_*` | M06Impersonation |
+| T-003 | `M16ContasServicoTests.cs` (arquivo inteiro): `CA_NEW06_1` a `CA_NEW06_9`, `SeedDemo_ContasDeServico_AplicamNoEsquemaEConferemComOSegredoDocumentado`, `TokenIssuer_TokenDeServico_NaoAceitaFamiliaNemImpersonation`. A prova de que o `seed-demo.sql` aplica no esquema passou para `SeedDemo_AplicaNoEsquemaMigrado` (M11EsquemaTests) | M16ContasServico |
+| T-003 | `M16ContasServicoBootstrapTests.cs` (arquivo inteiro): os 9 `T015_*` | M16ContasServico |
+| T-003 | `AuthIntrospectTests.cs` (arquivo inteiro): os 8 `Introspect_*` | `IntrospectEndpoint` |
+| T-003 | `F00AceitacaoTests.cs`: `CA_11_6_EmissaoTokenImpersonationOmissaoFidEPresencaActViaIF06` e o caso `act` + `fid` de `CA_11_7` | Claim `act` |
+| T-003 | `F01AceitacaoTests.cs`: `CA_06_1_*`, `CA_06_2_*`, `CA_06_3_*`, `CA_06_4_*`, `CA_06_5_*`, `CA_06_6_*`, `CA_06_7_*` | M06Impersonation |
+| T-003 | `F01AceitacaoTests.cs`: `CA_02_2_RejeicaoDeTokenSobImpersonation`, `CA_05_2_LogoutDeSessaoSobImpersonationComCorpoVazioETicketNoLimiteDeTamanho` | Claim `act` |
+| T-003 | `M03ContextoTests.cs`: `CA_02_2_Borda_RejeicaoDeTokenSobImpersonation`; `M09LogoutTests.cs`: `CA_05_2_Borda_LogoutDeSessaoSobImpersonationComCorpoVazioETicketNoLimite`; `M08ContaExcluidaSessaoTests.cs`: `RT_6_Impersonation_AlvoExcluido_RecusadoComoInexistente`; `M07ChavesTests.cs`: `CA_11_4_Borda_ValidacaoInvariantes_Impersonation`; `AuthMeTests.cs`: `CA_QW02_3_TokenDeImpersonation_DevolveAct` | Claim `act` e M06Impersonation |
+| T-003 | `M01AnonimizarUsuarioTests.cs`: `AC_015_13_TokenComAct_Recebe403SemAnonimizar`; `M01DesbloquearUsuarioTests.cs`: `AC_009_8_ComAct_403_ENadaMuda`; `M01ExcluirUsuarioTests.cs`: `AC_005_3_TokenComAct_Recebe403`; `M02RevogarSessoesTests.cs`: `AC_012_8_ComAct_403NasDuasRotas`; `M05PapeisMembroTests.cs`: `AC_003_13_TokenComAct_403`; e os trechos com token `act` dentro dos testes que continuam (o `401` é provado em `T003_TokenComAct_Recusado401`) | Claim `act` |
+| T-003 | `ArquiteturaEscritaTests.cs`: `Detector_de_negacao_de_act_reconhece_o_guarda` virou `Detector_reconhece_o_guarda`; `M00GestaoUsuariosGuardiaoTests.cs`: casos de `act` e a coluna `isWrite` | Claim `act` |
+| T-003 | `M01ExcluirUsuarioTests.cs`: linha `[InlineData("SUPPORT_AGENT")]` de `AC_005_2` (o caso `NONE` já existia); `AC_005_13` deixa de ser `[Theory]` e prova a conta `NONE` | Papel `SUPPORT_AGENT` |
+| T-003 | `TelemetryTests.cs`: casos de token de personificação e de serviço de `CA_NEW07_1` | M06Impersonation e M16ContasServico |
+| T-003 | `F01AceitacaoTests.cs`: `CA_Introspect_TokenValido_RetornaActiveTrueEWarningEHeader`, `CA_Introspect_TokenInvalidoOuRevogado_RetornaActiveFalse` | `IntrospectEndpoint` |
+| T-003 | `M01ContasPlataformaTests.cs`: casos `SUPPORT_AGENT` de `AC_012_1` (segunda conta do laço), `AC_012_5` (chamador), `AC_013_1` (reemissão cobre um papel) e `AC_013_2` (chamador, junto do caso `act`) | Papel `SUPPORT_AGENT` |
+| T-003 | `M04GrupoEconomicoTests.cs`: chamadores `SUPPORT_AGENT` e `act` de `AC_011_3` | Papel `SUPPORT_AGENT` e claim `act` |
+| T-003 | `M12EstadoTenantTests.cs` e `F03AceitacaoTests.cs`: linha `SUPPORT_AGENT` de `CA_09_3` trocada por conta sem papel | Papel `SUPPORT_AGENT` |
+| T-003 | `M07ChavesTests.cs`: asserção de `FamilyId` nulo em `CA_11_5` (o tipo não permite mais) | M16ContasServico |
+| T-022 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_2_UsuarioCriado_EhMembroComPapeisPedidos`, `CA_NEW08_3b_EscopoInativo_422ENenhumUsuarioCriado`, `CA_NEW08_4_PlatformAdmin_CadastraEmQualquerTenant_E404TenantInexistente`; o caso `CA_NEW08_3` de papel inexistente e, nos demais, as asserções de `member_id`, vínculo, papéis, `is_owner`, `can_view_group`, `MEMBER_ADDED` e `tenant_id`/`group_id` na auditoria. A atomicidade de `CA_NEW08_3` passou para `AC_005_2_convite_FalhaNaGravacao_500ENadaFica` | Vínculo, papel e tenant na criação (EP-15) |
+| T-022 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_20_Reemissao_PessoaComVinculoEmOutroGrupo_403ParaAdmins_200PlatformAdmin`, `CA_NEW08_21_Reemissao_ContaLockedComVinculoEmOutroGrupo_403ContinuaLocked`; os 404 de tenant inexistente e de alvo sem vínculo em `CA_NEW08_16`, o 403 de `TENANT_ADMIN` sem vínculo do alvo, e os 200 de `TENANT_ADMIN` (agora 403) | Escopo de tenant e grupo na senha temporária (EP-17, C17) |
+| T-022 | `M01ContasPlataformaTests.cs`: em `AC_013_2`, o 404 para conta com vínculo a tenant e para conta `NONE`; em `AC_012_4`, o 400 para `platform_role = NONE`; a senha temporária na resposta da criação (`AC_012_1`), provada agora na rota de senha temporária | Rotas de conta da plataforma (EP-20, EP-21): a rota nova vale para qualquer conta e a criação não devolve senha |
+| T-022 | `M05CadastroUsuarioTests.cs`: em `AC_014_6`, o `503` na criação com o envio desligado e o `credential_mode`; em `CA_NEW08_9`, os casos de `credential_mode`, `role_ids`, `is_owner` e `can_view_group` | Modo de credencial e vínculo no corpo (EP-15). O envio desligado agora cria com `invite_sent: false` (`AC_005_2_convite_EnvioDesligado_...`) |
+| T-022 | `M05CadastroUsuarioTests.cs`: os casos de 403 por permissão (`membro:vincular`), outro tenant e escopo `BUYER` de `CA_NEW08_5`, `CA_NEW08_19` e `AC_014_8`, e os de outro tenant e permissão de `AC_014_5_Reenvio_SemTrocaPendente404_ActEOutroTenant403_SemEnviar`. A recusa de quem não é `PLATFORM_ADMIN` está em `AC_005_2_convite_ContaComum403_SemToken401_NasTresRotas_SemCriarNemEnviar` | Autorização por permissão, tenant e escopo (C15): as rotas de conta só aceitam `PLATFORM_ADMIN` |
+| T-004 | `F02AceitacaoTests.cs` (arquivo inteiro): `CA_07_1_SucessoPorTenantAdminAcrescentandoEscopoAdministrativo`, `CA_07_1_Borda_SucessoPorTenantAdminAcrescentandoEscopoAdministrativo`, `CA_07_2_SucessoPorPlatformAdminSemVinculoDeMembro`, `CA_07_2_Borda_SucessoPorPlatformAdminSemVinculoDeMembro`, `CA_07_3_ConflitoDeUnicidadeAoCadastrarCnpjExistenteOuReenvio`, `CA_07_3_Borda_ConflitoDeUnicidadeAoCadastrarCnpjExistenteOuReenvio`, `CA_07_4_RejeicaoPorDadosInvalidosDeCnpjOuGeolocalizacao`, `CA_07_4_Borda_RejeicaoPorDadosInvalidosDeCnpjOuGeolocalizacao`, `CA_07_5_RollbackTotalNaCriacaoDeTenantAposFalhaSimulada`, `CA_07_5_Borda_RollbackTotalNaCriacaoDeTenantAposFalhaSimulada`, `CA_07_6_NegacaoDeAutorizacaoParaChamadoresSemPrivilegio`, `CA_07_6_Borda_NegacaoDeAutorizacaoParaChamadoresSemPrivilegio`, `CA_07_7_RejeicaoDeGrupoEconomicoInexistenteOuSuspenso`, `CA_07_7_Borda_RejeicaoDeGrupoEconomicoInexistenteOuSuspenso`, `CA_07_8_RejeicaoDeFormatoDeEntradaMalformada`, `CA_07_8_Borda_RejeicaoDeFormatoDeEntradaMalformada`, `CA_08_1_VinculacaoDeMembroComSucessoPorTenantAdmin`, `CA_08_1_Borda_VinculacaoDeMembroComSucessoPorTenantAdmin`, `CA_08_2_VinculacaoComSucessoPorPlatformAdmin`, `CA_08_2_Borda_VinculacaoComSucessoPorPlatformAdmin`, `CA_08_3_ConflitoDeUnicidadeAoVincularMembroJaExistente`, `CA_08_3_Borda_ConflitoDeUnicidadeAoVincularMembroJaExistente`, `CA_08_4_RejeicaoAoAtribuirPapelComEscopoInativoNoTenant`, `CA_08_4_Borda_RejeicaoAoAtribuirPapelComEscopoInativoNoTenant`, `CA_08_5_RollbackTotalNaVinculacaoDeMembroAposFalhaSimulada`, `CA_08_5_Borda_RollbackTotalNaVinculacaoDeMembroAposFalhaSimulada`, `CA_08_6_NegacaoDeAutorizacaoParaChamadoresSemPermissao`, `CA_08_6_Borda_NegacaoDeAutorizacaoParaChamadoresSemPermissao`, `CA_08_7_RejeicaoAoReferenciarRecursoInexistente`, `CA_08_7_Borda_RejeicaoAoReferenciarRecursoInexistente`, `CA_08_8_RejeicaoDeFormatoDeEntradaMalformada`, `CA_08_8_Borda_RejeicaoDeFormatoDeEntradaMalformada` | M04 e M05 (tenants e vínculos) |
+| T-004 | `AuthLoginAutoContextTests.cs` (arquivo inteiro): `CA_QW01_1_SemCamposNovos_MantemRespostaETokenNone`, `CA_QW01_2_AlvoExplicito_EmiteTokenSingleEPersisteContextoNaFamilia`, `CA_QW01_3_AutoContextoComUmUnicoContexto_EmiteTokenSingle`, `CA_QW01_4_AutoContextoAmbiguo_CaiNoLoginPadrao`, `CA_QW01_5_AlvoSemVinculo_Devolve403ENaoCriaSessao`, `CA_QW01_6_CamposNovosMalformados_Devolvem400`, `CA_QW01_7_PalavraPasseErradaComAlvoValido_Devolve401` | Contexto automático no login. As chaves da resposta passaram para `PessoalAdministracaoTests` |
+| T-004 | `CargaContasTesteTests.cs` (arquivo inteiro): `AC_007_2_CargaEmBaseNova_CriaTodasAsPersonasELoginFunciona`, `AC_007_3_CargaRepetida_RetomaPeloEstadoGuardadoSemDuplicar`, `AC_007_3b_CargaSemEstado_409InterrompeComMensagemSemDuplicar`, `AC_007_4_CadaTenantCriado_GravaEv01ComContextJws` | Carga de contas por tenant, papel e contexto |
+| T-004 | `M03ContextoTests.cs` (arquivo inteiro): `CA_02_1_Borda_TrocaParaSingleNoUltimoSegundoDoToken`, `CA_02_3_Borda_RejeicaoDePayloadInvalido`, `CA_02_4_Borda_InelegibilidadeEmSingle`, `CA_03_1_Borda_TrocaParaMacroGroupNoLimiteDe50Tenants`, `CA_03_2_Borda_InelegibilidadeEmMacroGroup`, `CA_03_3_Borda_Rejeicao401SemRtAtivo`, `CA_03_4_Borda_ConcorrenciaComMesmoToken` | M03 (troca de contexto) |
+| T-004 | `M04GrupoEconomicoTests.cs` (arquivo inteiro): `AC_011_1_PlatformAdmin_CriaGrupo201`, `AC_011_2_NomeRepetido_409ENadaCriado`, `AC_011_2b_DuasCriacoesSimultaneas_UmaCriaOutraRecebe409`, `AC_011_3_SemPermissao_403_SemToken_401`, `AC_011_4_CorpoInvalido_400ENadaCriado`, `AC_011_5_Criacao_GravaAuditoriaSemDadosPessoais`, `AC_008_1_GrupoCriado_EhAceitoPeloEp06`, `AC_001_6_AdminDaSubida_CriaTenantPeloEp06` | M04 (grupo econômico) |
+| T-004 | `M04TenantRoleRestritaTests.cs` (arquivo inteiro): `AC_009_1_CadastroEStatus_ComRoleSemPermissaoForaDoSchema` | M04 e RLS |
+| T-004 | `M04TenantsTests.cs` (arquivo inteiro): `CA_07_1_SucessoPorTenantAdminAcrescentandoEscopoAdministrativo`, `CA_07_2_SucessoPorPlatformAdminSemVinculoDeMembro`, `CA_07_3_ConflitoDeUnicidadeAoCadastrarCnpjExistente`, `CA_07_4_RejeicaoPorDadosInvalidosDeCnpjOuGeolocalizacao`, `CA_07_4_Borda_LimitesGeolocalizacaoValidos`, `CA_07_5_RollbackTotalNaCriacaoDeTenantAposFalhaSimulada`, `CA_07_6_NegacaoDeAutorizacaoParaChamadoresSemPrivilegio`, `CA_07_7_RejeicaoDeGrupoEconomicoInexistenteOuSuspenso`, `CA_07_8_RejeicaoDeFormatoDeEntradaMalformada`, `CA_07_8_Borda_ComprimentoLegalName`, `ITenantStatusWriter_SetStatusAsync_AlteraStatusEUpdatedAt`, `ITenantStatusWriter_SetStatusAsync_EstadoRepetidoNaoAltera`, `ITenantStatusWriter_SetStatusAsync_TenantInexistenteRetornaNull` | M04 (tenants) |
+| T-004 | `M05CatalogoPapeisTests.cs` (arquivo inteiro): `AC_008_1_Catalogo_RetornaOsPapeisGlobaisSemeados_OrdenadosPorEscopoENome`, `AC_008_2_Catalogo_ComTenantAtivo_AceitaOTenantDoToken_ESoTrazGlobaisAntesDaFase4`, `AC_008_3_Catalogo_TenantForaDoAlcance_Retorna404_EInexistenteTambem`, `AC_008_4_Catalogo_SemToken_Retorna401`, `AC_008_5_Catalogo_SemPermissaoDeLeitura_Retorna403` | M05 (papéis) |
+| T-004 | `M05DetalharMembroTests.cs` (arquivo inteiro): `AC_002_1_Detalhe_Retorna200_ComCamposDoItem_MaisTrocaDeSenha_Bloqueio_E_Atualizacao`, `AC_002_2_MemberIdInexistenteNoTenant_Retorna404`, `AC_002_3_MemberIdDeOutroTenant_Retorna404`, `AC_002_4_UsuarioComSoftDelete_Retorna404`, `AC_002_5_DetalheSemHashNemSegredo`, `AC_002_6_SemMembroListarESemSerPlatformAdmin_Retorna403` | M05 (vínculos) |
+| T-004 | `M05EditarVinculoTests.cs` (arquivo inteiro): `AC_006_1_AC_006_3_AC_006_6_IsOwner_AtualizaRevogaSessoesDoTenantEAudita`, `AC_006_2_CanViewGroup_AtualizaESemMudancaDevolve200SemRevogarNemAuditar`, `AC_006_4_CorpoInvalido_400SemGravarNada`, `AC_006_5_UltimoDono_409SemGravarNada`, `AC_006_7_AC_006_9_SemPermissaoOuComAct_403SemGravarNada`, `AC_006_8_VinculoDeOutroTenantInexistenteOuExcluido_404` | M05 (vínculos) |
+| T-004 | `M05ListarMembrosTests.cs` (arquivo inteiro): `AC_001_1_Lista_Item_ComCamposDoTdd_PapeisOrdenados_Ordenada`, `AC_001_2_Paginacao_Pagina2ETotais`, `AC_001_3_FiltroDeStatusDoVinculo_E_ValoresInvalidos`, `AC_001_4_BuscaPorNomeOuEmail_SemDiferenciarMaiusculas_Trim_E_Literais`, `AC_001_5_NenhumMembroCasa_Retorna200ComListaVazia`, `AC_001_6_TenantAlheioOuInexistente_Retorna404`, `AC_001_7_SemPermissaoOuSemToken_Retorna403Ou401`, `AC_001_8_UsuarioExcluido_NaoApareceNaLista_NemPelaBusca`, `AC_001_9_RespostaSemSegredo`, `AC_001_10_TamanhoPadrao20_LimiteMaximo100`, `Desempenho_EP26_P95Abaixo500msCom1000Membros` | M05 (vínculos) |
+| T-004 | `M05MembrosTests.cs` (arquivo inteiro): `CA_08_1_VinculacaoDeMembroComSucessoPorTenantAdmin`, `CA_08_2_VinculacaoComSucessoPorPlatformAdmin`, `RT_6_VincularContaExcluida_404ComoInexistenteENadaGravado`, `CA_08_3_ConflitoDeUnicidadeAoVincularMembroJaExistente`, `CA_08_4_RejeicaoAoAtribuirPapelComEscopoInativoNoTenant`, `CA_08_5_RollbackTotalNaVinculacaoDeMembroAposFalhaSimulada`, `CA_08_6_NegacaoDeAutorizacaoParaChamadoresSemPermissao`, `CA_08_7_RejeicaoAoReferenciarRecursoInexistente`, `CA_08_8_RejeicaoDeFormatoDeEntradaMalformada`, `CA_08_Boundary_Exatamente10PapeisDistintos_Sucesso201`, `IMembershipWriter_AddCreatorMembership_AdicionaEntidadesNoChangeTracker`, `IMembershipWriter_SetGroupMembershipsStatusAsync_AlteraApenasNaoOwnersERetornaTenantsAfetados` | M05 (vínculos) |
+| T-004 | `M05PapeisMembroTests.cs` (arquivo inteiro): `AC_003_1_TrocaDePapeis_SubstituiAListaEDevolveODetalhe`, `AC_003_2_PapelInexistente400_EscopoInativo422_SemGravarNada`, `AC_003_3_ListaVaziaRepetidaOuCorpoInvalido_400`, `AC_003_4_TrocaEncerraAsSessoesDoUsuarioNoTenant_EDerrubaOAccessTokenAntigo`, `AC_003_5_TrocaMantemAsSessoesDoUsuarioNosOutrosTenants`, `AC_003_6_RefreshAnteriorATroca_Recusado401`, `AC_003_7_NovoLoginAposATroca_TrazAsPermissoesNovas`, `AC_003_8_TrocaGravaAuditoriaComPapeisAnterioresENovos`, `AC_003_9_SemMembroEditarESemSerPlatformAdmin_403`, `AC_003_10_AntiEscalada_AdministrativoComPermissaoAMais403_OperacionalLiberado`, `AC_003_11_UltimoAdministrador_409_EDuasTrocasConcorrentes_SoUmaPassa`, `AC_003_12_MembroDeOutroTenant_TenantAlheio_OuContaExcluida_404` | M05 (papéis) |
+| T-004 | `M05RemoverMembroTests.cs` (arquivo inteiro): `AC_004_1_AC_004_2_AC_004_3_AC_004_4_RemoveVinculoEPapeis_MantemContaEOutrosTenants_EncerraSessoesNoTenant`, `AC_004_5_UltimoAdministrador_409SemGravarNada`, `AC_004_6_Auditoria_GravaAtorUsuarioTenantEMetadados`, `AC_004_7_VinculoInexistenteOuDeOutroTenant_404_ESegundoDelete404`, `AC_004_8_AC_004_10_SemPermissaoOuComAct_403SemGravarNada`, `AC_004_9_MesmoUsuarioVinculadoDeNovo_201` | M05 (vínculos) |
+| T-004 | `M05StatusMembroTests.cs` (arquivo inteiro): `AC_010_1_AC_010_2_AC_010_3_AC_010_6_Suspender_MarcaVinculoMantemOutroTenantRevogaSessoesEAudita`, `AC_010_4_AC_010_5_VinculoSuspenso_LoginNegadoEReativarLibera`, `AC_010_7_StatusInvalido_400SemGravarNada`, `AC_010_8_VinculoDeOutroTenantInexistenteOuExcluido_404`, `AC_010_9_SuspensaoGlobalManda_ReativarVinculoNaoLiberaLogin`, `AC_010_10_AC_010_11_SemPermissaoOuComAct_403SemGravarNada`, `UltimoAdministrador_Suspender_409SemGravarNada` | M05 (vínculos) |
+| T-004 | `M11GestaoUsuariosPedido1ScriptTests.cs` (arquivo inteiro): `RT_5_ScriptPedido1_IgualAMigracaoEF_EIdempotente`, `RT_5_VoltaPedido1_SemDadoNovo_DevolveOEsquemaAnteriorERemoveOHistorico`, `RT_5_VoltaPedido1_ComDadoNovo_EhRecusadaSemAlterarNada`, `REQ_015_FuncaoDoScript_SoAlteraIpEMetadata`, `REQ_015_ScriptNoSchemaUsuarios_FuncaoUsaOSchemaDoServico` | Scripts `Docs/DDL-AWS-*`. A prova de que a função usa o schema do serviço passou para `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` |
+| T-004 | `M12EstadoTenantTests.cs` (arquivo inteiro): `CA_09_1_SuspensaoTenantComSucessoPorPlatformAdmin`, `CA_09_2_SuspensaoRepetidaTenantJaSuspensoIdempotente`, `CA_09_3_ValidacaoBordasMotivoEAutorizacao`, `CA_09_4_FalhaDependenciaRedisSuspensaoAbortaOperacao`, `CA_12_1_ReativacaoTenantSuspensoComRemocaoDenylist`, `CA_12_2_ReativacaoRepetidaTenantJaAtivoNaoRemoveRedis`, `CA_12_3_TentativaComTenantInexistenteOuUuidInvalido`, `CA_09_1_Borda_SuspensaoPorTenantAdminOwnerComSucesso`, `CA_09_3_Borda_SuspensaoPorTenantAdminNaoOwnerRejeitada` | M12 (status do tenant) |
+| T-004 | `M13IsolamentoTests.cs` (arquivo inteiro): `CA_16_1_Borda_Camada2_FiltragemLeituraLinqOmiteRegistosForaDeAllowedTenants`, `CA_16_2_Borda_Camada2_LeituraComMultiplosTenantsEmVisaoMacroEModoBypass`, `CA_16_3_Borda_Camada3_InterceptorBloqueiaEscritaForaDeWriteTenantsOuGuidVazio`, `CA_16_4_Borda_Camada4_PoliticaRlsNoPostgreSqlRejeitaEscritaForaDeWriteTenants`, `CA_16_5_Borda_Camada4_AtualizacaoCruzadaAfetaZeroLinhasOuFalhaPorRls`, `CA_16_6_Borda_IF11_3_ExecucaoComBypassEReposicaoDeVariaveisNoEncerramento`, `CA_16_7_Borda_IF11_3_ReposicaoSobExcecaoEmTransacaoAbortadaSuprime25P02`, `CA_16_8_Borda_ReutilizacaoDeConexaoDoPoolOperaComIsolamentoLimpo` | M13 (RLS e filtros de tenant) |
+| T-004 | `F00AceitacaoTests.cs`: `CA_11_4_EmissaoTokenViewModeSingleEOrdenacaoColecoesViaIF06`, `CA_11_5_EmissaoTokenViewModeMacroGroupFronteirasTenantsViaIF06`, `CA_11_7_RejeicaoCombinacoesInconsistentesClaimsITokenIssuer`, `CA_18_1_ResolucaoPapeisEPermissoesProprietarioTenantSingle`, `CA_18_2_ResolucaoContextoMacroGroupIntersecaoPermissoesEBordaVazio`, `CA_18_3_ValidacaoBordasListaTenantsMacroGroup`, `CA_18_5_ConsultaFiliacaoGrupoGetGroupMembershipAsyncComBypass` | Claims de contexto e resolução de papéis |
+| T-004 | `F00AceitacaoTests.cs`: `CA_16_1_Camada2_FiltragemLeituraLinqOmiteRegistosForaAllowedTenants`, `CA_16_2_Camada2_LeituraMultiplosTenantsVisaoMacroEModoBypass`, `CA_16_3_Camada3_InterceptorBloqueiaEscritaForaWriteTenantsOuGuidVazio`, `CA_16_4_Camada4_PoliticaRlsPostgresRejeitaEscritaForaWriteTenants`, `CA_16_5_Camada4_AtualizacaoCruzadaAfetaZeroLinhasOuFalhaPorRls`, `CA_16_6_IF11_3_ExecucaoComBypassEReposicaoVariaveisEncerramento`, `CA_16_7_IF11_3_ReposicaoSobExcecaoTransacaoAbortadaSuprime25P02`; `CA_16_8` virou `CA_16_8_ReutilizacaoConexaoPool_NaoHerdaOPapelDaAplicacao` | M13 (RLS) |
+| T-004 | `F00AceitacaoTests.cs`: partes de seed de papéis, tabelas de tenant e RLS de `CA_19_1`, `CA_19_2`, `CA_19_4` e `CA_19_5`; `CA_17_2` prova a unicidade pelo e-mail em vez do CNPJ | Esquema de tenant |
+| T-004 | `F01AceitacaoTests.cs`: `CA_02_1_TrocaParaSingleNoUltimoSegundoDoToken`, `CA_02_3_RejeicaoDePayloadInvalido`, `CA_02_4_InelegibilidadeEmSingle`, `CA_03_1_TrocaParaMacroGroupNoLimiteDe50Tenants`, `CA_03_2_InelegibilidadeEmMacroGroup`, `CA_03_3_Rejeicao401SemRtAtivo`, `CA_03_4_ConcorrenciaComMesmoToken`; casos de tenant suspenso de `CA_04_4` e de denylist de tenant de `CA_05_8` | M03 e estado do tenant |
+| T-004 | `F03AceitacaoTests.cs`: `CA_09_1_SuspensaoDeTenantComSucessoPorPlatformAdmin`, `CA_09_2_SuspensaoRepetidaDeTenantJaSuspensoEIdempotenteERepeteEfeitos`, `CA_09_3_ValidacaoDeBordasDoMotivoEAutorizacaoNaSuspensao`, `CA_09_4_FalhaDeDependenciaDoRedisNaSuspensaoAbortaOperacao`, `CA_12_1_ReativacaoDeTenantSuspensoComRemocaoDaDenylist`, `CA_12_2_ReativacaoRepetidaDeTenantJaAtivoNaoRemoveNoRedis`, `CA_12_3_TentativaComTenantInexistenteOuUuidInvalido` e o par `_Borda_` de cada um | M12 |
+| T-004 | `F03AceitacaoTests.cs`: `CA_10_2_SuspensaoEmGrupoPorTenantAdminAlteraNaoDonos`, `CA_10_2_Borda_SuspensaoEmGrupoPorTenantAdminAlteraNaoDonos`, `CA_10_3_Borda_RejeicaoSeC9ForViolada`, `CA_13_2_ReativacaoEmGrupoPorTenantAdminSemAlteracao`, `CA_13_2_Borda_ReativacaoEmGrupoPorTenantAdminSemAlteracao`; `CA_10_3_RejeicaoSeC9ForViolada` virou `CA_10_3_ContaComumNaoAlteraStatus` | Admin de tenant no status da conta |
+| T-004 | `M10EstadoUsuarioTests.cs`: `CA_10_2_SuspensaoEmGrupoPorTenantAdminAlteraNaoDonos`, `CA_13_2_ReativacaoEmGrupoPorTenantAdminSemAlteracao`; `CA_10_3_RejeicaoSeC9ForViolada` virou `CA_10_3_ContaComumNaoSuspendeNinguem` | Admin de tenant no status da conta |
+| T-004 | `M05GestaoUsuariosProtecaoTests.cs` (agora `M10ProtecaoPlataformaTests.cs`): `RT_4_ChaveDaTrava_EhEstavelPorTenant`, `AC_003_11_AdministradorDoTenant_ContaSoVinculoAtivoUsuarioAtivoOuLockedComPapelAdmin`, `AC_003_11_UltimoAdministrador_Da409_EComDoisPassa`, `RT_4_TenantLegadoSemAdministrador_NaoBloqueiaOQueNaoPiora`, `AC_006_5_UltimoDono_Da409_SemDonoNaoTrava`, `RT_4_TravaDeUmTenant_NaoBloqueiaOutroTenant`; `AC_003_11_DuasTrocasSimultaneasNoUltimoAdministrador_SoUmaPassa` virou `AC_005_17_DuasMutacoesSimultaneasNosDoisUltimos_SoUmaPassa` | Último administrador e último dono do tenant |
+| T-004 | `M02AccessRevokerTests.cs`: `UserInTenants_RevogaPorTenantsEGravaDenylist`, `UserInTenants_SemTenantsNaoRevogaRefreshMasGravaDenylist`; `M02RefreshEscopoTests.cs`: `RevogacaoPorTenant_RefreshFuncionaNosOutrosTenantsEFalhaNoDoEscopo`; `M02RefreshTests.cs`: caso de tenant suspenso de `CA_04_4`; `M09LogoutTests.cs`: caso de denylist de tenant de `CA_05_8` | Revogação e denylist por tenant |
+| T-004 | `M00GestaoUsuariosGuardiaoTests.cs`: `RT_1_Matriz_AdminNoTenant`, `RT_1_PermissaoComparadaExata`, `AC_003_10_PapelAdministrativoComPermissaoAMais_Da403`, `AC_003_10_PapelAdministrativoContidoNoToken_EhLiberado`, `AC_003_10_PapelOperacional_EhLiberadoMesmoSemAsPermissoesNoToken`, `AC_013_3_PlatformAdmin_NaoTemTravaDeEscalada`; `M00GestaoUsuariosCatalogosTests.cs`: `REQ_013_CatalogoDePermissoes_IgualAoTddPorEscopo`, `REQ_013_CatalogoDePermissoes_NovasSoNoAdminEFormatoAceitoPeloBanco` | Permissões e papéis de tenant |
+| T-004 | `M07ChavesTests.cs`: `CA_11_2_Borda_EmissaoToken_RepresentacaoCanonicaListasVazias`, `CA_11_3_Borda_EmissaoTokenAcesso_MacroGrupo`, `CA_11_6_Borda_OrdenacaoDeterministica_Listas`; `AuthMeTests.cs`: `CA_QW02_2_TokenNone_DevolveNulosEListasVazias` (junto de `CA_QW02_1_DevolveClaimsDoTokenENoStore`) | Claims de contexto |
+| T-004 | `M08AcessosTests.cs`: `CA_18_1_Borda_ResolucaoPapeisEPermissoes_ProprietarioTenant_Single`, `CA_18_2_Borda_ResolucaoContextoMacroGroup_IntersecaoPermissoesEBordaVazio`, `CA_18_3_Borda_ValidacaoBordasListaTenants_MacroGroup`, `CA_18_5_Borda_ConsultaFiliacaoGrupo_GetGroupMembershipAsync_ComBypass`; `M08ContaExcluidaSessaoTests.cs`: `AC_005_6_TrocaDeContexto_TokenDeAcessoAindaValidoDeContaExcluida_Recusada` | Resolução de contexto e papéis |
+| T-004 | `M01DesbloquearUsuarioTests.cs`: `AC_009_6_TenantAdmin_NoAlcanceDesbloqueia_ForaDoAlcance404`; `M01ExcluirUsuarioTests.cs`: `AC_005_7_ContaExcluida_SomeDaListagemEDoDetalhe` e o caso `TENANT_ADMIN` de `AC_005_2`; `M01PlatformAdminBootstrapTests.cs`: `AC_001_3_ContaCriada_SemVinculoATenant` | Admin de tenant, lista de membros e vínculo |
+| T-004 | `M02ListarSessoesTests.cs`: `AC_012_4_PlatformAdminETenantAdminListam_GravaSessionsListed_TitularNao` virou `AC_012_4_PlatformAdminLista_GravaSessionsListed_TitularNao_ContaComum403`; `M02RevogarSessoesTests.cs`: `AC_012_5_TenantAdminRevogaSoNoAlcance_ForaDoAlcance404` virou `AC_012_5_ContaComumNaoRevogaSessaoDeOutro_403`; `M00AuditoriaUsuarioTests.cs` (`AC_011_3`, `AC_011_5`, `AC_011_6`) e `M00ExportarDadosTests.cs` (`AC_015_1`, `AC_015_3`): casos de admin de tenant e de vínculos | Admin de tenant |
+| T-004 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_15b_ScriptDba_EhIdempotente` e, em `CA_NEW08_15`, a permissão do papel `GROUP_MANAGER` | Script `Docs/DDL-AWS-*` e papéis |
+| T-004 | `M11EsquemaTests.cs`: `SeedDemo_AplicaNoEsquemaMigrado` e as partes de seed de papéis e RLS de `CA_19_1`, `CA_19_2`, `CA_19_4` e `CA_19_5` | `seed-demo.sql`, papéis e RLS |
+| T-004 | `M11GestaoUsuariosEsquemaTests.cs`: `RT_5_GroupManager_Ganha4PermissoesEMantemAsAtuais`; em `RT_5_IdentityApp_ApagaMembroEPapelMasNaoAuditoriaNemConta` (agora `RT_5_IdentityApp_NaoApagaAuditoriaNemConta`), a permissão de apagar vínculo e papel | Papéis e vínculos |
+| T-004 | `IdentityService.Acceptance`, renomes: `CA_11_3_EmissaoTokenViewModeNoneViaIF06` virou `CA_11_3_EmissaoTokenViaIF06`; `CA_04_1_RotacaoComSucessoERecalculoDePermissoes` virou `CA_04_1_RotacaoComSucesso`; `CA_10_1_SuspensaoGlobalPorPlatformAdmin` virou `CA_10_1_SuspensaoPorPlatformAdmin`; `CA_10_5_RepeticaoDeSuspendedEmGlobalReexecutaEfeitos` virou `CA_10_5_RepeticaoDeSuspendedReexecutaEfeitos`; `CA_13_1_ReativacaoGlobalPorPlatformAdminDesbloqueiaLocked` virou `CA_13_1_ReativacaoPorPlatformAdminDesbloqueiaLocked` (os três últimos também no par `_Borda_`) | Contexto, permissões e escopo de grupo saíram do cenário |
+| T-004 | `IdentityService.Tests`, renomes e cortes: `CA_04_1_Borda_RotacaoComSucessoERecalculoDePermissoes` virou `CA_04_1_Borda_RotacaoComSucesso_MantemAFamiliaNoToken`; `T009_RedisForaDoArDesfazASuspensaoPorGrupoCom503` virou `T009_RedisForaDoArDesfazASuspensaoCom503`; `T009_SuspensaoPorGrupoDerrubaOAccessTokenAntigoNoMe` virou `T009_SuspensaoDerrubaOAccessTokenAntigoNoMe`; `AC_007_8_TrocaDeEmail_EncerraSessoesEmTodosOsTenants` virou `AC_007_8_TrocaDeEmail_EncerraTodasAsSessoes`; `AC_005_12_AC_005_14_Restauracao_VoltaAoStatusDeAntesComVinculoEAuditoria` virou `AC_005_12_AC_005_14_Restauracao_VoltaAoStatusDeAntesComAuditoria`; `AC_009_5_RT_6_PatchDeStatusPorGrupo_ContaExcluida_403IgualAInexistenteENadaMuda` virou `AC_009_5_RT_6_PatchDeStatusPorContaComum_ContaExcluida_403IgualAInexistenteENadaMuda`; `RT_6_LoginComContextoUnico_ContaExcluida_RecusadoComoInexistenteSemSessao` virou `RT_6_Login_ContaExcluida_RecusadoComoInexistenteSemSessao`; `RT_3_RotaDeTeste_UsaOGuardiaoEResponde403E404NoFormatoDeErro` virou `RT_3_RotaDeTeste_UsaOGrupoEOGuardiaoEResponde403NoFormatoDeErro`; `RT_5_Auditoria_Aceita34TiposERecusaTipoDesconhecido` virou `RT_5_Auditoria_AceitaOsTiposDoServicoERecusaTipoDesconhecido`; `CA_QW04_2b_Contrato_RotasDeContaEGrupo_CorpoSucessoErrosECabecalhosDeSenha` virou `CA_QW04_2b_Contrato_RotasDeConta_CorpoSucessoErrosECabecalhosDeSenha`; `CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssuedPorViewMode` virou `CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssued`; `CA_11_1_Borda_EmissaoTokenAcesso_SingleTenant` virou `CA_11_1_Borda_EmissaoTokenAcesso`; `Toda_rota_de_escrita_nova_passa_pelo_C14` virou `Toda_rota_autenticada_e_de_administracao_ou_do_titular`. Cortes: caso `UserInTenants` de `T009_RevogadorContaFamiliasEmVezDeLinhas`; em `GestaoUsuariosMetricasTests.cs`, os eventos `MEMBER_ROLES_CHANGED` e `MEMBER_REMOVED` com a métrica `identity.member_change`; em `M15DocsTests.cs`, a rota `POST /api/v1/economic-groups` e a checagem de que a descrição dos erros de conta não cita tenant ou grupo | Contexto, permissões, grupo e vínculos saíram do cenário |
+| T-004 | `AC_005_2_convite_201ComIdEInviteSent_ContaSemTenantEPrazoDeConvite` virou `AC_005_2_convite_201ComIdEInviteSent_ContaEPrazoDeConvite` | Tenants |
+| T-004 | `CA_18_4_Borda_VerificacaoUtilizadorSuspenso_CheckUserAsync` virou `CA_18_4_Borda_VerificacaoUtilizadorSuspensoOuExcluido_CheckUserAsync` | Escopo de tenant |
+| T-004 | Em `CA_10_4`, o caso `TENANT_ADMIN` virou `NONE` | Admin de tenant |
+| T-005 | `M11MigracaoSomenteLeituraTests.cs`: `Migracao_Padrao_MigraComoAntes_EPulaQuandoJaMigrado` virou `T005_BancoVazio_SobeComUmaMigracao_ESubirDeNovoNaoMudaNada`; o caso de base parcial (migrar só a pendente) e, em `Migracao_AutoMigrateFalse_ComPendente_FalhaClaraSemAplicar`, a lista só com as pendentes | Migrações antigas: não há mais caminho de upgrade |
+| T-005 | `M05CadastroUsuarioTests.cs`: `CA_NEW08_15_Migracao_AplicaEmBaseExistente` virou `CA_NEW08_15_Migracao_SenhaTemporariaEAuditoria`; saem o upgrade de base com dados e a contagem de 16 tipos de auditoria (a lista completa segue em `RT_5_Auditoria_AceitaOsTiposDoServicoERecusaTipoDesconhecido`) | `AddUserProvisioning` |
+| T-005 | `M11GestaoUsuariosEsquemaTests.cs`: em `RT_5_Migracao_AplicaEDesfazNoBancoDeTeste`, a comparação da volta com a migração anterior (a volta agora é para o banco sem tabelas) | `AddUserManagement` |
+| T-006 | `M01LoginTests.cs` (`CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas`) e `F01AceitacaoTests.cs` (`CA_01_4_BloqueioDaContaApos5TentativasFalhadasConsecutivas`): `denylist:user` passa de presente a ausente e, no segundo, a sessão aberta passa de `REVOKED` a `ACTIVE` | A trava não derruba sessão (ADR-27 §2.5) |
+| T-006 | `M02RefreshTests.cs`: `CA_04_3_Borda_ReusoDeTokenConsumidoRevogaFamiliaAcionaDenylistEEmiteEV04` virou `CA_04_3_Borda_ReusoDeTokenConsumidoRevogaSoAFamiliaEEmiteEV04`; `F01AceitacaoTests.cs`: `CA_04_3_ReusoDeTokenConsumidoRevogaFamiliaEAcionaDenylist` virou `CA_04_3_ReusoDeTokenConsumidoRevogaSoAFamilia_SemDenylist`. As duas afirmam a ausência da denylist | O reuso derruba só a sessão |
+| T-006 | `M02RefreshTests.cs`: `CA_04_6_Borda_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso` virou `CA_04_6_Borda_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo`; `F01AceitacaoTests.cs`: `CA_04_6_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso` virou `CA_04_6_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo`. Sai o `ERR-AUTH-006` do perdedor; entra a prova de um só token `ACTIVE` | Quem perde a corrida cai na janela de 30 s |
+| T-006 | `M02AccessRevokerTests.cs`: `FamilyByAdmin_RevogaAFamiliaEGravaDenylist` virou `FamilyByAdmin_RevogaAFamiliaSemDenylist`, e a linha dela na matriz; `M02RefreshEscopoTests.cs`: `RevogacaoTotal_TodasAsFamiliasContinuamCaindo` virou `Revogacao_TotalDerrubaTodasAsFamilias_DeUmaSoPreservaAOutra`; `M02RevogarSessoesTests.cs`: `AC_012_4_PlatformAdminRevogaUmaETodas_Refresh401_AuditaComActorAdmin` só espera a denylist depois de revogar todas | Revogar uma sessão não grava `denylist:user` |
+| T-006 | `M08AcessosTests.cs`: `CA_18_4_Borda_VerificacaoUtilizadorSuspensoOuExcluido_CheckUserAsync` ganhou o caso `LOCKED`, aceito | Acréscimo, nada saiu |
+| T-006 | `M02AccessRevokerTests.cs`: o `FakeStore` perde `GetRevocableFamilyIdsAsync` e a lista `Families`; as contagens esperadas (2 sessões ao revogar todas, 1 ao revogar uma) não mudam | A contagem passou para depois da trava, dentro de `RevokeByUserAsync` |
+| T-006 | `ArquiteturaStatusContaTests.cs`: na lista fechada, `LoginEndpoint.cs`, `ChangePasswordEndpoint.cs` e `CredentialFailureHandler.cs` dão lugar a `CredentialCheck.cs` | Login e EP-16 decidem o status em um ponto só; a lista ficou menor |
+| T-021 | Nenhum removido. `AwsProntidaoTests` virou `SslModeESchemaTests`; `Schema_Inexistente_FalhaClaraSemDdl` confere a mensagem nova. Os assuntos de e-mail esperados em 5 arquivos trocaram "Portal B2B" por "Identity" | Adaptação |
+| Revisão da F1 | `Observabilidade09Tests.cs`: `CA_NEW09_16_ComOtlp_IdsDeTraceTemCarimboDoXRay` | O formato de ID do X-Ray e o pacote `OpenTelemetry.Extensions.AWS` saíram |
+| Revisão da F1 | `Observabilidade09Tests.cs`: o rótulo esperado passa de `usuarios-service` a `identity-service`; `CA_NEW09_9c_EtiquetaService_SegueOtelServiceNameComPadraoUsuariosService` virou `CA_NEW09_9c_EtiquetaService_SegueOtelServiceName` | Nome do serviço único |
+| Revisão da F1 | `M00TransversalTests.cs`: em `CA_15_3_Borda_TratamentoGlobalExcecoes_RFC9457`, a rota inexistente do `404` sai de `/api/v1`; o par `401` sem token e `404` com token está em `Rota_desconhecida_da_api_nega_sem_token_e_da_404_com_token` | A API nega por padrão |
+| Revisão da F1 | `M01PlatformAdminBootstrapTests.cs`: as asserções de `IsValid` passam a olhar `Status`; a de `NotConfigured` já existia | `IsValid` só tinha chamador em teste |
+| Revisão da F1 | `PasswordResetPedidoTests.cs` usa `EmailMask`; `M10EstadoUsuarioTests.cs` perde a chamada a `AddM10EstadoUsuario`; `ArquiteturaStatusContaTests.cs` ganha `AcceptInviteEndpoint.cs` na lista fechada | Uma máscara de e-mail só, registro vazio e aceite que destrava a conta |
+| Revisão da F1 | `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` não concede mais o `USAGE`; `CA_01_4_Borda_...` virou `[Theory]` com 4 e 5 falhas anteriores; `AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_...` espera `503 ERR-SYS-002` exatos | Acréscimo ou aperto, nada saiu |
+| Revisão da F1 | `M09LogoutTests.cs`, `PessoalRotasRemovidasTests.cs`, `F03AceitacaoTests.cs` e `TokenHelper.cs`: `aud` passa de `b2b-platform` a `identity` | Público padrão novo |

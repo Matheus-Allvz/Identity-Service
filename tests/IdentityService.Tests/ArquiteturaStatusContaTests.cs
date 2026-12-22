@@ -17,8 +17,8 @@ public class ArquiteturaStatusContaTests
     private const string M11 = "src/IdentityService/Modules/M11Esquema/Persistence/";
 
     /// <summary>
-    /// Lista fechada (TDD §4.6.1): C1, C2, gravador do PATCH global, criação de conta, mapeamento do esquema e texto
-    /// dos eventos. Além deles, os pontos do inventário da RFC-001 que já gravam a trava de senha (ACTIVE ↔ LOCKED)
+    /// Lista fechada (TDD §4.6.1): C1, C2, gravador do PATCH global, criação de conta e mapeamento do esquema.
+    /// Além deles, os pontos do inventário da RFC-001 que já gravam a trava de senha (ACTIVE ↔ LOCKED)
     /// e decidem antes pela C1 (T-006), cada um com teste de conta DELETED.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> AllowedFiles = new Dictionary<string, string>
@@ -37,20 +37,14 @@ public class ArquiteturaStatusContaTests
         [M11 + "IdentityDbContext.cs"] = "mapeamento do esquema",
         [M11 + "Entities/UserAccount.cs"] = "mapeamento do esquema",
         [M11 + "Enums/UserStatus.cs"] = "definição do enum",
-        // Texto dos eventos (status como texto no payload).
-        ["src/IdentityService/Modules/M14Eventos/EventOutbox.cs"] = "texto dos eventos",
         // Trava de senha (ACTIVE ↔ LOCKED): pontos 1 a 7 do inventário, decididos antes pela C1 (T-006).
-        [M01 + "LoginEndpoint.cs"] = "destrava LOCKED vencido; DELETED barrado antes pela C1",
-        [M01 + "ChangePasswordEndpoint.cs"] = "destrava LOCKED vencido; DELETED barrado antes pela C1",
-        [M01 + "CredentialFailureHandler.cs"] = "5ª falha grava LOCKED; só conta falha se a C1 permitir",
+        [M01 + "CredentialCheck.cs"] = "login e EP-16: destrava LOCKED vencido e grava a 5ª falha, com DELETED e SUSPENDED barradas antes pela C1",
         [M01 + "PasswordReset/ConfirmPasswordResetEndpoint.cs"] = "reset destrava LOCKED; filtro da C1 na mesma gravação",
-        // PATCH por grupo: compara o status pedido na requisição (não o da conta) para decidir a revogação.
+        [M01 + "PasswordReset/AcceptInviteEndpoint.cs"] = "aceite do convite destrava LOCKED; filtro da C1 na mesma gravação",
+        // Compara o status pedido na requisição (não o da conta) para decidir a revogação.
         ["src/IdentityService/Modules/M10EstadoUsuario/UserStatusEndpoint.cs"] = "compara o status pedido, não o gravado",
         // Vieram das trilhas A/C (T-012 a T-014), escritos sem este teste no tronco. Só leem; trocar pelos filtros da C1
         // fica como sugestão para a integração da fase.
-        ["src/IdentityService/Modules/M05Membros/ListMembersEndpoint.cs"] = "EP-26: filtro fixo status <> DELETED (AC-001.8), só leitura",
-        ["src/IdentityService/Modules/M05Membros/GetMemberEndpoint.cs"] = "EP-27: DELETED responde 404 (AC-002.4), só leitura",
-        ["src/IdentityService/Modules/M05Membros/MemberProtection.cs"] = "contagem de admin do tenant: usuário ACTIVE/LOCKED (§4.6.3), só leitura",
         ["src/IdentityService/Modules/M10EstadoUsuario/PlatformAdminProtection.cs"] = "contagem de PLATFORM_ADMIN ativo ACTIVE/LOCKED (§4.6.3), só leitura",
     };
 
@@ -62,9 +56,9 @@ public class ArquiteturaStatusContaTests
         @"\.Status\s*(==|!=|=(?![=>]))|\.Status\s+(is|switch)\b|switch\s*\(\s*[\w.]*\.Status\s*\)|=>\s*\w+\.Status\s*,",
         RegexOptions.Compiled);
 
-    // Status de outras entidades (tenant, grupo, vínculo, refresh, outbox, configurações) não entra na regra.
+    // Status de outras entidades (projeto, refresh, configurações) não entra na regra.
     private static readonly Regex OtherStatusEnum = new(
-        @"\b(EntityStatus|RefreshTokenStatus|OutboxStatus|PersistenceStatus|\w+BootstrapStatus)\.",
+        @"\b(ProjectStatus|RefreshTokenStatus|PersistenceStatus|\w+BootstrapStatus)\.",
         RegexOptions.Compiled);
 
     // SQL escrito à mão sobre o status de user_account.
@@ -126,11 +120,10 @@ public class ArquiteturaStatusContaTests
 
     [Theory]
     [InlineData("if (!AccountStatusRule.CanUseSession(user.Status)) return;")]
-    [InlineData("UserAccount a; if (tenant.Status == EntityStatus.SUSPENDED) { }")]
+    [InlineData("UserAccount a; if (project.Status == ProjectStatus.SUSPENDED) { }")]
     [InlineData("UserAccount a; .Where(r => r.Status == RefreshTokenStatus.ACTIVE)")]
-    [InlineData("UserAccount a; message.Status = OutboxStatus.PUBLISHED;")]
     [InlineData("UserAccount a; if (settings.Status == PlatformAdminBootstrapStatus.Invalid) { }")]
-    [InlineData("tenant.Status = status;")]
+    [InlineData("project.Status = status;")]
     [InlineData("// user.Status = UserStatus.ACTIVE; (comentário)")]
     [InlineData("/// <c>UserStatus.DELETED</c> na documentação")]
     [InlineData("\"SELECT * FROM refresh_token WHERE status = 'ACTIVE'\"")]
@@ -141,7 +134,7 @@ public class ArquiteturaStatusContaTests
 
     private static IReadOnlyList<(int Line, string Text)> FindStatusDecisions(string source)
     {
-        // As regras sem literal só valem em arquivos que lidam com a conta; evita falso positivo em tenant, refresh etc.
+        // As regras sem literal só valem em arquivos que lidam com a conta; evita falso positivo em projeto, refresh etc.
         var touchesAccount = source.Contains("UserAccount", StringComparison.Ordinal);
         var hits = new List<(int, string)>();
         var lines = source.Split('\n');

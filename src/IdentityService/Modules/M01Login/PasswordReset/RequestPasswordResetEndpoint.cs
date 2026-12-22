@@ -1,6 +1,7 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using Microsoft.AspNetCore.Http;
 
 namespace IdentityService.Modules.M01Login.PasswordReset;
@@ -46,7 +47,7 @@ public static class RequestPasswordResetEndpoint
             metrics.Email(PasswordResetEmailKind.Code, PasswordResetEmailResult.Falha);
             loggerFactory.CreateLogger(typeof(RequestPasswordResetEndpoint))
                 .LogWarning("Recuperação de senha: fila cheia; pedido de {Email} descartado, correlation_id {CorrelationId}.",
-                    PasswordResetMask.Email(email), authContext.CorrelationId);
+                    EmailMask.Mask(email), authContext.CorrelationId);
         }
 
         return Results.Json(new { message = FixedMessage }, statusCode: StatusCodes.Status202Accepted);

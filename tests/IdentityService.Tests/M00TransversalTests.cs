@@ -7,6 +7,7 @@ using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M00Transversal.Middleware;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
@@ -18,6 +19,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 using StackExchange.Redis;
 using Xunit;
 
@@ -192,8 +195,8 @@ public class M00TransversalTests
         Assert.True(Guid.TryParse(returnedCorr, out _));
         Assert.Equal(returnedCorr.ToLowerInvariant(), returnedCorr);
 
-        // 1. Rota inexistente -> 404 ERR-REQ-001
-        var res404 = await client.GetAsync("/api/v1/rota-totalmente-inexistente");
+        // 1. Rota inexistente -> 404 ERR-REQ-001 (dentro de /api/v1 só com token: ArquiteturaEscritaTests)
+        var res404 = await client.GetAsync("/rota-totalmente-inexistente");
         Assert.Equal(HttpStatusCode.NotFound, res404.StatusCode);
         var json404 = await res404.Content.ReadAsStringAsync();
         using var doc404 = JsonDocument.Parse(json404);
@@ -225,6 +228,40 @@ public class M00TransversalTests
         Assert.Equal(500, doc500.RootElement.GetProperty("status").GetInt32());
     }
 
+    [Fact]
+    public async Task T004_ErroDoBanco42501_Responde500SemRevelarNada_ELogaSoOSqlState()
+    {
+        var error = new DbUpdateException("gravação recusada", new PostgresException(
+            "permission denied for table segredo_x", "ERROR", "ERROR", "42501", detail: "detalhe_x", tableName: "segredo_x"));
+        var logger = new CaptureLogger();
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        await new GlobalExceptionHandlerMiddleware(_ => throw error, logger).InvokeAsync(context, new AuthContext());
+
+        Assert.Equal(500, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        Assert.Contains("ERR-SYS-001", body);
+        var log = Assert.Single(logger.Lines);
+        Assert.Contains("42501", log);
+        Assert.DoesNotContain("42501", body);
+        foreach (var leak in new[] { "segredo_x", "detalhe_x", "permission denied", "gravação recusada" })
+        {
+            Assert.DoesNotContain(leak, body);
+            Assert.DoesNotContain(leak, log);
+        }
+    }
+
+    private sealed class CaptureLogger : ILogger<GlobalExceptionHandlerMiddleware>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception) + exception);
+    }
+
     [Fact(Timeout = 60000)]
     public async Task CA_17_1_Borda_InspecaoDenylistRedis_SemTocarBaseDados()
     {
@@ -241,22 +278,10 @@ public class M00TransversalTests
         await app.StartAsync();
 
         var issuer = new TokenIssuer(_signingKey, _timeProvider, builder.Configuration);
-        var tenantId = Guid.NewGuid();
         var sub = Guid.NewGuid();
         var familyId = Guid.NewGuid();
 
-        var claims = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: familyId,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "BUYER_OPERATOR" },
-            Permissions: new[] { "orders:read" }
-        );
+        var claims = new AccessTokenClaims(Sub: sub, FamilyId: familyId, PlatformRole: PlatformRole.NONE);
 
         var token = issuer.Issue(claims);
         var client = app.GetTestClient();
@@ -303,13 +328,11 @@ public class M00TransversalTests
         var authContext = new AuthContext
         {
             UserId = null,
-            ActorUserId = null,
-            ActiveTenantId = null,
             IpAddress = "198.51.100.42",
             CorrelationId = Guid.CreateVersion7()
         };
 
-        await using var dbContext = _fixture.CreateDbContext(authContext);
+        await using var dbContext = _fixture.CreateDbContext();
         var auditLog = new AuditLog(dbContext, authContext, _timeProvider);
 
         var details = new Dictionary<string, object?>
@@ -318,13 +341,12 @@ public class M00TransversalTests
             ["tentativas"] = 3
         };
 
+        var projectId = Guid.NewGuid();
         auditLog.Append(
             AuditEventType.LOGIN_SUCCESS,
             authContext.UserId,
-            authContext.ActorUserId,
-            authContext.ActiveTenantId,
-            authContext.GroupId,
-            "TICKET-9999",
+            null,
+            projectId,
             details);
 
         await dbContext.SaveChangesAsync();
@@ -337,7 +359,7 @@ public class M00TransversalTests
         Assert.Equal(AuditEventType.LOGIN_SUCCESS, savedLog.EventType);
         Assert.Null(savedLog.UserId);
         Assert.Null(savedLog.ActorUserId);
-        Assert.Null(savedLog.TenantId);
+        Assert.Equal(projectId, savedLog.ProjectId);
         Assert.Equal("198.51.100.42", savedLog.IpAddress);
         Assert.Equal(authContext.CorrelationId, savedLog.CorrelationId);
         Assert.Contains("Teste de auditoria estruturada", savedLog.Metadata);
@@ -356,19 +378,7 @@ public class M00TransversalTests
         await app.StartAsync();
 
         var issuer = new TokenIssuer(_signingKey, _timeProvider, builder.Configuration);
-        var tenantId = Guid.NewGuid();
-        var claims = new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "BUYER_OPERATOR" },
-            Permissions: new[] { "orders:read" }
-        );
+        var claims = new AccessTokenClaims(Sub: Guid.NewGuid(), FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE);
 
         var token = issuer.Issue(claims);
         var parts = token.AccessToken.Split('.');

@@ -1,14 +1,12 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
+using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -23,8 +21,6 @@ public static class ChangePasswordEndpoint
         IPasswordHasher passwordHasher,
         ISessionStore sessionStore,
         IAuditLog auditLog,
-        IDenylist denylist,
-        IEventOutbox eventOutbox,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -41,92 +37,35 @@ public static class ChangePasswordEndpoint
         }
 
         var normalizedEmail = email.ToLowerInvariant();
+
+        // Passos 5 a 8: conta, trava e senha atual, com a mesma rotina do login. Os dois Argon2 rodam antes da transação;
+        // o da senha nova, só quando a troca tem chance de valer.
+        var attempt = await CredentialCheck.VerifyPasswordAsync(
+            normalizedEmail, currentPassword, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+        var newHash = attempt.PasswordMatched && HasPendingChange(attempt.Account, timeProvider.GetUtcNow())
+            ? passwordHasher.HashPassword(newPassword)
+            : null;
+
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
         var now = timeProvider.GetUtcNow();
-
-        // Passo 5: busca; inexistente → hash fictício, LOGIN_FAILED, 401.
-        var user = await dbContext.UserAccounts
-            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
-
-        // C1 (TDD §4.6.1): conta DELETED responde como inexistente, antes do bloco LOCKED e da senha, sem contador.
-        var treatment = user == null
-            ? LoginAttemptTreatment.TreatAsNonexistent
-            : AccountStatusRule.LoginAttempt(user.Status);
-
-        if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
-        {
-            passwordHasher.VerifyPasswordDummy(currentPassword);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw InvalidCredentials();
-        }
-
-        // Passo 6: LOCKED no prazo → 401; vencido → desbloqueio automático (como no login).
-        if (treatment == LoginAttemptTreatment.CheckLock)
-        {
-            if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
-            {
-                passwordHasher.VerifyPasswordDummy(currentPassword);
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw InvalidCredentials();
-            }
-
-            user.Status = UserStatus.ACTIVE;
-            user.FailedLoginAttempts = 0;
-            user.LockedUntil = null;
-            user.UpdatedAt = now;
-        }
-
-        // Passo 7: senha atual errada → rotina de falha compartilhada com o login.
-        var readHash = user.PasswordHash;
-        if (!passwordHasher.VerifyPassword(currentPassword, readHash))
-        {
-            await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
-        }
-
-        // Passo 8: senha certa e conta SUSPENDED (sem alterar o banco).
-        if (treatment == LoginAttemptTreatment.RejectAsSuspended)
-        {
-            throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
-        }
 
         // Passos 9 e 10: sem troca pendente ou senha temporária vencida → 401, sem incrementar o contador
         // (a senha está certa; o EP-16 não pode virar caminho de bloqueio).
-        if (!user.MustChangePassword ||
-            user.TemporaryPasswordExpiresAt is not { } expiresAt ||
-            expiresAt <= now)
+        if (newHash == null || !HasPendingChange(user, now))
         {
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw InvalidCredentials();
+            throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
         }
 
-        // Passo 11: transação com atualização condicional pelo id e pelo mesmo hash lido.
-        var newHash = passwordHasher.HashPassword(newPassword);
-        var userId = user.Id;
+        // Passo 11: a conta está travada e o hash é o mesmo que foi conferido.
+        user.PasswordHash = newHash;
+        user.MustChangePassword = false;
+        user.TemporaryPasswordExpiresAt = null;
+        user.FailedLoginAttempts = 0;
+        user.UpdatedAt = now;
 
-        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-
-        var updated = await dbContext.UserAccounts
-            .Where(u => u.Id == userId && u.MustChangePassword && u.PasswordHash == readHash)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(u => u.PasswordHash, newHash)
-                .SetProperty(u => u.MustChangePassword, false)
-                .SetProperty(u => u.TemporaryPasswordExpiresAt, (DateTimeOffset?)null)
-                .SetProperty(u => u.FailedLoginAttempts, 0)
-                .SetProperty(u => u.UpdatedAt, now),
-                cancellationToken);
-
-        if (updated == 0)
-        {
-            // Uma reemissão aconteceu no meio do caminho.
-            await tx.RollbackAsync(cancellationToken);
-            throw InvalidCredentials();
-        }
-
-        await sessionStore.RevokeByUserAsync(userId, cancellationToken);
-        auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, null, null, null);
+        await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
+        auditLog.Append(AuditEventType.PASSWORD_CHANGED, user.Id, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -135,7 +74,8 @@ public static class ChangePasswordEndpoint
         return Results.NoContent();
     }
 
-    private static ApiErrorException InvalidCredentials() => new("ERR-AUTH-001", "Credenciais inválidas");
+    private static bool HasPendingChange(UserAccount account, DateTimeOffset now) =>
+        account.MustChangePassword && account.TemporaryPasswordExpiresAt > now;
 
     private static async Task<JsonElement> ReadStrictBodyAsync(HttpRequest request)
     {

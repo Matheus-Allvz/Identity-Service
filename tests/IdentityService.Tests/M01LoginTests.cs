@@ -7,8 +7,6 @@ using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh;
-using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
@@ -16,8 +14,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -50,7 +46,6 @@ public class M01LoginTests
 
         builder.Configuration["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         builder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        builder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         builder.Services.AddSingleton<ISigningKey>(_signingKey);
         builder.Services.AddSingleton<TimeProvider>(_timeProvider);
@@ -58,21 +53,15 @@ public class M01LoginTests
         builder.Services.AddM00Transversal(builder.Configuration);
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
-        builder.Services.AddM03Contexto();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
         builder.Services.AddM11Esquema(builder.Configuration);
-        builder.Services.AddM13Isolamento();
-        builder.Services.AddM14Eventos(builder.Configuration);
 
         var app = builder.Build();
         app.UseM00Transversal();
         app.MapM01Login();
         app.MapM02Refresh();
-        app.MapM03Contexto();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
 
@@ -223,9 +212,11 @@ public class M01LoginTests
         }
     }
 
-    [Fact(Timeout = 60000)]
+    [Theory(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    public async Task CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas()
+    [InlineData(4)]
+    [InlineData(5)] // ACTIVE já com 5 falhas: só nasce de um UPDATE manual, e trava do mesmo jeito
+    public async Task CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas(int falhasAnteriores)
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -241,7 +232,7 @@ public class M01LoginTests
                 Name = "Utilizador Teste 01",
                 Status = UserStatus.ACTIVE,
                 PlatformRole = PlatformRole.NONE,
-                FailedLoginAttempts = 4,
+                FailedLoginAttempts = falhasAnteriores,
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -274,16 +265,13 @@ public class M01LoginTests
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(l => l.UserId == userId && l.EventType == AuditEventType.USER_LOCKED);
             Assert.NotNull(audit);
-
-            var outbox = await db.OutboxMessages.FirstOrDefaultAsync(o => o.Topic == "usuario_bloqueado" && o.PartitionKey == userId.ToString("D"));
-            Assert.NotNull(outbox);
         }
 
-        // Verificar denylist no Redis
+        // A trava não grava a denylist: as sessões abertas continuam (ADR-27 §2.5)
         var redis = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
         var redisDb = redis.GetDatabase();
         var denylistVal = await redisDb.StringGetAsync($"denylist:user:{userId:D}");
-        Assert.True(denylistVal.HasValue);
+        Assert.False(denylistVal.HasValue);
     }
 
     [Fact(Timeout = 60000)]

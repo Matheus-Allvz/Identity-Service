@@ -7,7 +7,7 @@ namespace IdentityService.Modules.M00Transversal.Telemetry;
 /// <summary>
 /// NEW-09: uma linha JSON por registro, objeto plano com timestamp, level, service, category, message,
 /// correlationId (do escopo correlation_id; omitido fora de pedido) e exception (tipo e mensagem).
-/// Não despeja os demais valores do escopo (user_id, tenant_id...) nem corpos de pedido/resposta (RN-NEW09.4).
+/// Não despeja os demais valores do escopo (user_id...) nem corpos de pedido/resposta (RN-NEW09.4).
 /// </summary>
 public sealed class JsonLogFormatter : ConsoleFormatter
 {

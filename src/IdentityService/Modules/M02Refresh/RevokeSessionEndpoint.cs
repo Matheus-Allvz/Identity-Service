@@ -11,10 +11,9 @@ namespace IdentityService.Modules.M02Refresh;
 
 /// <summary>
 /// EP-41 e EP-42 (REQ-012, TDD §4.4): <c>DELETE /api/v1/users/{user_id}/sessions/{session_id}</c> (204) e
-/// <c>DELETE /api/v1/users/{user_id}/sessions</c> (200 <c>{sessions_revoked}</c>). Autorização do EP-40: titular,
-/// PLATFORM_ADMIN ou TENANT_ADMIN com <c>membro:editar</c> e alvo no alcance; <c>act</c> → 403. A sessão é conferida
-/// contra o alvo (e o alcance do TENANT_ADMIN) <b>antes</b> do revogador: sessão inexistente, de outro usuário ou fora
-/// do alcance → 404. Admin também derruba a denylist do usuário (matriz do C4); o titular, numa só sessão, não.
+/// <c>DELETE /api/v1/users/{user_id}/sessions</c> (200 <c>{sessions_revoked}</c>). Autorização do EP-40: titular ou
+/// PLATFORM_ADMIN. A sessão é conferida contra o alvo <b>antes</b> do revogador: sessão inexistente ou de outro
+/// usuário → 404. Revogar uma só sessão não grava a denylist do usuário, que derrubaria as outras (ADR-27 §2.5).
 /// </summary>
 public static class RevokeSessionEndpoint
 {
@@ -37,31 +36,23 @@ public static class RevokeSessionEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 antes de tudo.
-        WriteGuard.DenyImpersonatedWrite(authContext);
-        var (isSelf, allowed) = await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, cancellationToken);
+        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
 
         // Dono da família: o revogador não confere isso; sem esta checagem outra sessão seria derrubada.
         var now = timeProvider.GetUtcNow();
         var family = dbContext.RefreshTokens.AsNoTracking()
             .Where(r => r.FamilyId == familyId && r.UserId == targetUserId &&
                         r.Status == RefreshTokenStatus.ACTIVE && r.ExpiresAt > now);
-        if (allowed is not null)
-        {
-            family = family.Where(r => (r.ActiveTenantId.HasValue && allowed.Contains(r.ActiveTenantId.Value)) ||
-                                       r.AllowedTenants.Any(t => allowed.Contains(t)));
-        }
-
         if (!await family.AnyAsync(cancellationToken))
         {
-            throw RevokeSessionsAuth.NotFound();
+            throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
         }
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         await revoker.RevokeAsync(
             isSelf ? RevocationOperation.OwnFamily : RevocationOperation.FamilyByAdmin,
             targetUserId, familyId: familyId, cancellationToken: cancellationToken);
-        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null, null, null,
+        auditLog.Append(AuditEventType.SESSION_REVOKED, targetUserId, authContext.UserId, null,
             new { session_id = familyId.ToString("D"), scope = "ONE" });
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
@@ -69,5 +60,4 @@ public static class RevokeSessionEndpoint
         httpContext.Response.Headers.CacheControl = "no-store";
         return Results.NoContent();
     }
-
 }

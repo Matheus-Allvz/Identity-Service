@@ -8,7 +8,6 @@ using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -16,8 +15,8 @@ using Npgsql;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-35 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change/confirm</c>. Só o titular; <c>act</c> → 403.
-/// Com o código certo troca o e-mail, revoga todas as sessões (C4), audita, publica EV-07 e avisa o endereço antigo.
+/// EP-35 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change/confirm</c>. Só o titular.
+/// Com o código certo troca o e-mail, revoga todas as sessões (C4), audita e avisa o endereço antigo.
 /// </summary>
 public static class ConfirmEmailChangeEndpoint
 {
@@ -34,7 +33,6 @@ public static class ConfirmEmailChangeEndpoint
         IUserCodeStore codeStore,
         UserCodes.UserCodes userCodes,
         IAccessRevoker accessRevoker,
-        IEventOutbox eventOutbox,
         ITransactionalMail mail,
         IAuditLog auditLog,
         TimeProvider timeProvider,
@@ -47,8 +45,8 @@ public static class ConfirmEmailChangeEndpoint
 
         var codeInput = await ReadCodeAsync(httpContext.Request, cancellationToken);
 
-        // C14: só o titular (o código prova a posse do novo endereço); act → 403.
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false, isWrite: true);
+        // C14: só o titular (o código prova a posse do novo endereço).
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)
@@ -121,13 +119,8 @@ public static class ConfirmEmailChangeEndpoint
             AuditEventType.USER_UPDATED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { field = "email", old_email = oldEmail, new_email = newEmail });
-
-        // C12 (EV-07): sem dado pessoal (ADR-24).
-        eventOutbox.EnqueueUserUpdated(targetUserId, user.Status.ToString(), "PROFILE_UPDATED");
 
         try
         {
@@ -138,7 +131,7 @@ public static class ConfirmEmailChangeEndpoint
             throw Conflict();
         }
 
-        // C4 em todos os tenants (AC-007.8), depois da gravação do e-mail e antes do commit: Redis fora → 503 e desfaz.
+        // C4 em todas as sessões (AC-007.8), depois da gravação do e-mail e antes do commit: Redis fora → 503 e desfaz.
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
 
         await tx.CommitAsync(cancellationToken);

@@ -4,14 +4,13 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-33 (REQ-007, TDD §4.4): <c>PATCH /api/v1/users/{user_id}</c> edita o nome. Titular ou PLATFORM_ADMIN; <c>act</c> → 403.
+/// EP-33 (REQ-007, TDD §4.4): <c>PATCH /api/v1/users/{user_id}</c> edita o nome. Titular ou PLATFORM_ADMIN.
 /// Não revoga sessões (o nome não é claim de acesso).
 /// </summary>
 public static class UpdateUserEndpoint
@@ -24,7 +23,6 @@ public static class UpdateUserEndpoint
         HttpContext httpContext,
         IdentityDbContext dbContext,
         IAuthContext authContext,
-        IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -36,8 +34,8 @@ public static class UpdateUserEndpoint
 
         var name = await ReadNameAsync(httpContext.Request, cancellationToken);
 
-        // C14: act → 403 (AC-007.12); nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true, isWrite: true);
+        // C14: nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
@@ -56,17 +54,13 @@ public static class UpdateUserEndpoint
             user.Name = name;
             user.UpdatedAt = timeProvider.GetUtcNow();
 
-            // AC-007.10: valores anterior e novo; evento sem dado pessoal (ADR-24).
+            // AC-007.10: valores anterior e novo.
             auditLog.Append(
                 AuditEventType.USER_UPDATED,
                 userId: targetUserId,
                 actorUserId: authContext.UserId,
-                tenantId: null,
-                groupId: null,
-                ticketId: null,
+                projectId: null,
                 metadata: new { field = "name", old_name = oldName, new_name = name });
-
-            eventOutbox.EnqueueUserUpdated(targetUserId, user.Status.ToString(), "PROFILE_UPDATED");
 
             await dbContext.SaveChangesAsync(cancellationToken);
         }

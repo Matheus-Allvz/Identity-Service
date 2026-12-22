@@ -106,7 +106,6 @@ public class M01ContaExcluidaAutenticacaoTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
@@ -385,13 +384,11 @@ public class M01ContaExcluidaAutenticacaoTests
     {
         await using var amb = Criar();
         var admin = await SeedAsync("ACTIVE", platformRole: "PLATFORM_ADMIN");
-        var conta = await SeedAsync("DELETED", mustChange: true, platformRole: "SUPPORT_AGENT");
+        var conta = await SeedAsync("DELETED", mustChange: true, platformRole: "PLATFORM_ADMIN");
         var antes = await EstadoAsync(conta.Id);
 
-        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
-            Sub: admin.Id, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
-            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/platform/users/{conta.Id:D}/temporary-password") { Content = Json(new { }) };
+        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(Sub: admin.Id, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN)).AccessToken;
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{conta.Id:D}/temporary-password") { Content = Json(new { }) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await amb.Client.SendAsync(request);

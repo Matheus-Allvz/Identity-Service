@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -8,14 +7,13 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-30 (REQ-005): <c>DELETE /api/v1/users/{user_id}</c>. Exclusão lógica global, só por PLATFORM_ADMIN sem
-/// impersonation. Corpo opcional <c>{ "reason": 1..500 }</c>. A gravação é da C2; a revogação, da C4.
+/// EP-30 (REQ-005): <c>DELETE /api/v1/users/{user_id}</c>. Exclusão lógica global, só por PLATFORM_ADMIN.
+/// Corpo opcional <c>{ "reason": 1..500 }</c>. A gravação é da C2; a revogação, da C4.
 /// </summary>
 public static class DeleteUserEndpoint
 {
@@ -32,7 +30,6 @@ public static class DeleteUserEndpoint
         IUserPendingCodes pendingCodes,
         IAccessRevoker accessRevoker,
         IAuditLog auditLog,
-        IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
@@ -40,8 +37,6 @@ public static class DeleteUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 (AC-005.3); só PLATFORM_ADMIN → senão 403 (AC-005.2).
-        WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);
         var actorUserId = authContext.UserId!.Value;
 
         var reason = await ReadReasonAsync(httpContext.Request, cancellationToken);
@@ -54,7 +49,7 @@ public static class DeleteUserEndpoint
         // AC-005.15: excluir a si mesmo.
         if (targetUserId == actorUserId)
         {
-            throw MemberProtection.Refuse("self_target");
+            throw ProtectionRules.Refuse("self_target");
         }
 
         // AC-005.17: último PLATFORM_ADMIN ativo. Conta inexistente ou já excluída não conta e passa direto.
@@ -66,7 +61,7 @@ public static class DeleteUserEndpoint
             case AccountDeleteOutcome.NotFound:
                 throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
             case AccountDeleteOutcome.AlreadyDeleted:
-                // AC-005.18: idempotente, sem auditoria nem evento.
+                // AC-005.18: idempotente, sem auditoria.
                 return Results.NoContent();
         }
 
@@ -81,17 +76,12 @@ public static class DeleteUserEndpoint
             AuditEventType.USER_DELETED,
             userId: targetUserId,
             actorUserId: actorUserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new
             {
                 reason,
                 previous_status = result.PreviousStatus!.Value.ToString()
             });
-
-        // C12 (EV-07, AC-005.8): na mesma transação; com o interruptor desligado nada é gravado.
-        eventOutbox.EnqueueUserUpdated(targetUserId, "DELETED", "DELETED");
 
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

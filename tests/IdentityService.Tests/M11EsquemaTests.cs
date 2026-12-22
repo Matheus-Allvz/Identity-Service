@@ -9,10 +9,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M13Isolamento;
-using IdentityService.Modules.M13Isolamento.Interceptors;
-using IdentityService.Modules.M13Isolamento.Interface;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -40,7 +36,7 @@ public class M11EsquemaTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_19_1_Borda_MigracaoESeedNumaBaseDeDadosVazia()
+    public async Task CA_19_1_Borda_MigracaoNumaBaseDeDadosVazia()
     {
         // 1. Criar uma base de dados limpa temporária no PostgreSQL
         var masterConnStr = _fixture.GetConnectionString();
@@ -65,84 +61,39 @@ public class M11EsquemaTests
             // 2. Quando arranque invoca Database.MigrateAsync()
             await M11Module.MigrateDatabaseAsync(tempConnStr);
 
-            // 3. Então tabelas ENT-01 a ENT-10 são criadas
-            var expectedTables = new[]
-            {
-                "economic_group",
-                "tenant",
-                "tenant_scope",
-                "user_account",
-                "tenant_member",
-                "role",
-                "member_role",
-                "refresh_token",
-                "auth_audit_log",
-                "outbox_message"
-            };
-
+            // 3. Então só existem as tabelas do serviço (e o histórico de migrações), sem RLS nem política
             await using (var conn = new NpgsqlConnection(tempConnStr))
             {
                 await conn.OpenAsync();
 
-                // Verificar existência de cada uma das 10 tabelas
-                foreach (var tableName in expectedTables)
+                async Task<string> ScalarAsync(string sql)
                 {
                     await using var cmd = conn.CreateCommand();
-                    cmd.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = @name;";
-                    cmd.Parameters.AddWithValue("name", tableName);
-                    var count = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-                    Assert.True(count == 1, $"Tabela esperada {tableName} não encontrada na base migrada.");
+                    cmd.CommandText = sql;
+                    return Convert.ToString(await cmd.ExecuteScalarAsync())!;
                 }
 
-                // Verificar papel identity_app existe
-                await using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = "SELECT COUNT(*) FROM pg_roles WHERE rolname = 'identity_app';";
-                    var roleCount = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-                    Assert.True(roleCount == 1, "Papel identity_app não foi criado.");
-                }
+                Assert.Equal("__EFMigrationsHistory,auth_audit_log,refresh_token,user_account", await ScalarAsync(
+                    "SELECT string_agg(tablename, ',' ORDER BY tablename COLLATE \"C\") FROM pg_tables WHERE schemaname = 'public'"));
+                Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_policies"));
+                Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_class WHERE relrowsecurity OR relforcerowsecurity"));
 
-                // Verificar tabelas ITenantScoped têm RLS forçado (tenant_scope, tenant_member, member_role)
-                var rlsTables = new[] { "tenant_scope", "tenant_member", "member_role" };
-                foreach (var rlsTable in rlsTables)
-                {
-                    await using var cmd = conn.CreateCommand();
-                    cmd.CommandText = "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = @name;";
-                    cmd.Parameters.AddWithValue("name", rlsTable);
-                    await using var reader = await cmd.ExecuteReaderAsync();
-                    Assert.True(await reader.ReadAsync(), $"Tabela {rlsTable} não encontrada em pg_class.");
-                    var rowSecurity = reader.GetBoolean(0);
-                    var forceRowSecurity = reader.GetBoolean(1);
-                    Assert.True(rowSecurity, $"Tabela {rlsTable} deve ter relrowsecurity = true.");
-                    Assert.True(forceRowSecurity, $"Tabela {rlsTable} deve ter relforcerowsecurity = true.");
-                }
+                // Sessão sem campos de contexto; auditoria com o projeto (sem chave estrangeira) no lugar de tenant e grupo
+                const string Colunas = "SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ";
+                Assert.Equal("consumed_at,created_at,expires_at,family_id,id,origin_ip,replaced_by_id,revoked_at,status,token_hash,user_id",
+                    await ScalarAsync(Colunas + "'refresh_token'"));
+                Assert.Equal("actor_user_id,correlation_id,created_at,event_type,id,ip_address,metadata,project_id,user_id",
+                    await ScalarAsync(Colunas + "'auth_audit_log'"));
+                Assert.Equal("uuid|YES", await ScalarAsync(
+                    "SELECT data_type || '|' || is_nullable FROM information_schema.columns WHERE table_name = 'auth_audit_log' AND column_name = 'project_id'"));
+                Assert.Equal("fk_auth_audit_log_actor_user_id,fk_auth_audit_log_user_id", await ScalarAsync(
+                    "SELECT string_agg(conname, ',' ORDER BY conname) FROM pg_constraint WHERE contype = 'f' AND conrelid = 'auth_audit_log'::regclass"));
 
-                // Verificar tabela role contém os 4 papéis com 22 permissões (17 + usuario:criar, NEW-08, + membro:editar,
-                // membro:remover, auditoria:ler e papel:gerenciar, gestão de usuários T-002)
-                await using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = "SELECT name, permissions FROM role ORDER BY name;";
-                    await using var reader = await cmd.ExecuteReaderAsync();
-                    var roles = new Dictionary<string, string[]>();
-                    var allPermissions = new HashSet<string>();
-                    while (await reader.ReadAsync())
-                    {
-                        var name = reader.GetString(0);
-                        var perms = (string[])reader.GetValue(1);
-                        roles[name] = perms;
-                        foreach (var p in perms)
-                        {
-                            allPermissions.Add(p);
-                        }
-                    }
-
-                    Assert.Equal(4, roles.Count);
-                    Assert.Contains("BUYER_OPERATOR", roles.Keys);
-                    Assert.Contains("SUPPLIER_SALES", roles.Keys);
-                    Assert.Contains("CARRIER_DISPATCHER", roles.Keys);
-                    Assert.Contains("GROUP_MANAGER", roles.Keys);
-                    Assert.Equal(22, allPermissions.Count);
-                }
+                // Papel da aplicação: existe, sem DELETE em tabela nenhuma e sem UPDATE na auditoria
+                Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM pg_roles WHERE rolname = 'identity_app'"));
+                Assert.Equal(
+                    "auth_audit_log:INSERT,auth_audit_log:SELECT,refresh_token:INSERT,refresh_token:SELECT,refresh_token:UPDATE,user_account:INSERT,user_account:SELECT,user_account:UPDATE",
+                    await ScalarAsync("SELECT string_agg(table_name || ':' || privilege_type, ',' ORDER BY table_name, privilege_type) FROM information_schema.role_table_grants WHERE grantee = 'identity_app'"));
             }
 
             // 4. E arranque conclui com 200 em GET /.well-known/jwks.json
@@ -153,14 +104,11 @@ public class M11EsquemaTests
             appBuilder.WebHost.UseTestServer();
             appBuilder.Configuration["DB_CONNECTION_STRING"] = tempConnStr;
             appBuilder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-            appBuilder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
             appBuilder.Services.AddM00Transversal(appBuilder.Configuration);
             appBuilder.Services.AddM07Chaves();
             appBuilder.Services.AddM08Acessos();
             appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
-            appBuilder.Services.AddM13Isolamento();
-            appBuilder.Services.AddM14Eventos(appBuilder.Configuration);
 
             var app = appBuilder.Build();
             app.UseM00Transversal();
@@ -185,34 +133,26 @@ public class M11EsquemaTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_19_2_Borda_IdempotenciaDaMigracaoESeedEmReinicio()
+    public async Task CA_19_2_Borda_IdempotenciaDaMigracaoEmReinicio()
     {
         var connStr = _fixture.GetConnectionString();
 
-        // 1. Base já migrada com os 4 papéis em "role"
-        await using (var conn = new NpgsqlConnection(connStr))
+        async Task<long> MigracoesAsync()
         {
+            await using var conn = new NpgsqlConnection(connStr);
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM role;";
-            var initialCount = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.Equal(4, initialCount);
+            cmd.CommandText = "SELECT COUNT(*) FROM \"__EFMigrationsHistory\";";
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync());
         }
 
-        // 2. Quando serviço reinicia e executa Database.MigrateAsync() novamente
+        // Quando o serviço reinicia e migra de novo uma base já migrada, nenhuma migração nova é aplicada
+        var antes = await MigracoesAsync();
+        Assert.True(antes >= 1);
         await M11Module.MigrateDatabaseAsync(connStr);
+        Assert.Equal(antes, await MigracoesAsync());
 
-        // 3. Então nenhuma nova migração é aplicada e "role" mantém exatamente 4 registos
-        await using (var conn = new NpgsqlConnection(connStr))
-        {
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM role;";
-            var countAfter = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            Assert.Equal(4, countAfter);
-        }
-
-        // 4. E arranque conclui com 200 em GET /.well-known/jwks.json
+        // E arranque conclui com 200 em GET /.well-known/jwks.json
         var appBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             EnvironmentName = "Testing"
@@ -220,14 +160,11 @@ public class M11EsquemaTests
         appBuilder.WebHost.UseTestServer();
         appBuilder.Configuration["DB_CONNECTION_STRING"] = connStr;
         appBuilder.Configuration["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        appBuilder.Configuration["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
 
         appBuilder.Services.AddM00Transversal(appBuilder.Configuration);
         appBuilder.Services.AddM07Chaves();
         appBuilder.Services.AddM08Acessos();
         appBuilder.Services.AddM11Esquema(appBuilder.Configuration);
-        appBuilder.Services.AddM13Isolamento();
-        appBuilder.Services.AddM14Eventos(appBuilder.Configuration);
 
         var app = appBuilder.Build();
         app.UseM00Transversal();
@@ -267,7 +204,6 @@ public class M11EsquemaTests
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         psi.Environment["DB_CONNECTION_STRING"] = configuracao;
         psi.Environment["REDIS_CONNECTION_STRING"] = "127.0.0.1:6379";
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = "127.0.0.1:9092";
 
         using var owned = OwnedProcess.Start(psi);
         var process = owned.Process;
@@ -284,72 +220,39 @@ public class M11EsquemaTests
     {
         await _fixture.CleanDatabaseAsync();
 
-        var groupId = Guid.Parse("01900000-0000-7000-8000-000000000001");
-        var tenantId = Guid.Parse("01900000-0000-7000-8000-000000000010");
         var userId = Guid.Parse("01900000-0000-7000-8000-000000000020");
-        var memberId = Guid.Parse("01900000-0000-7000-8000-000000000030");
         var now = DateTimeOffset.UtcNow;
 
-        var authContext = new AuthContext { BypassTenantFilter = true };
-        await using (var db = _fixture.CreateDbContext(authContext))
+        await using (var db = _fixture.CreateDbContext())
         {
-            var group = new EconomicGroup
-            {
-                Id = groupId,
-                Name = "Grupo Teste Restrict",
-                Status = EntityStatus.ACTIVE,
-                CreatedAt = now,
-                UpdatedAt = now
-            };
-            var tenant = new Tenant
-            {
-                Id = tenantId,
-                GroupId = groupId,
-                Cnpj = "99000001000101",
-                LegalName = "Empresa Teste Restrict",
-                BranchType = BranchType.HQ,
-                GeoLat = -23.5505m,
-                GeoLng = -46.6333m,
-                Status = EntityStatus.ACTIVE,
-                CreatedAt = now,
-                UpdatedAt = now
-            };
-            var user = new UserAccount
+            db.UserAccounts.Add(new UserAccount
             {
                 Id = userId,
                 Email = "user.restrict@example.test",
                 PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g",
                 Name = "Utilizador Teste Restrict",
-                Status = UserStatus.ACTIVE,
-                PlatformRole = PlatformRole.NONE,
                 CreatedAt = now,
                 UpdatedAt = now
-            };
-            var member = new TenantMember
+            });
+            db.RefreshTokens.Add(new RefreshToken
             {
-                Id = memberId,
-                TenantId = tenantId,
+                Id = Guid.NewGuid(),
+                FamilyId = Guid.NewGuid(),
                 UserId = userId,
-                IsOwner = true,
-                CanViewGroup = false,
-                Status = EntityStatus.ACTIVE,
-                CreatedAt = now
-            };
-
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.UserAccounts.Add(user);
-            db.TenantMembers.Add(member);
+                TokenHash = new string('a', 64),
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7)
+            });
             await db.SaveChangesAsync();
         }
 
-        // Tentativa de DELETE direto em tenant deve falhar com violação de chave estrangeira (SQLSTATE 23503)
+        // DELETE direto numa conta com sessão falha com violação de chave estrangeira (SQLSTATE 23503)
         await using (var conn = new NpgsqlConnection(_fixture.GetConnectionString()))
         {
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM tenant WHERE id = @id;";
-            cmd.Parameters.AddWithValue("id", tenantId);
+            cmd.CommandText = "DELETE FROM user_account WHERE id = @id;";
+            cmd.Parameters.AddWithValue("id", userId);
 
             var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
             Assert.Equal("23503", ex.SqlState);
@@ -357,27 +260,14 @@ public class M11EsquemaTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_19_5_Borda_RlsForcadoEPrivilegiosRestritosIdentityApp()
+    public async Task CA_19_5_Borda_PrivilegiosRestritosIdentityApp()
     {
         var connStr = _fixture.GetConnectionString();
 
         await using var conn = new NpgsqlConnection(connStr);
         await conn.OpenAsync();
 
-        // 1. Verificar FORCE RLS nas tabelas ITenantScoped
-        var rlsTables = new[] { "tenant_scope", "tenant_member", "member_role" };
-        foreach (var table in rlsTables)
-        {
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = @name;";
-            cmd.Parameters.AddWithValue("name", table);
-            await using var reader = await cmd.ExecuteReaderAsync();
-            Assert.True(await reader.ReadAsync());
-            Assert.True(reader.GetBoolean(0), $"Tabela {table} sem RLS ativo.");
-            Assert.True(reader.GetBoolean(1), $"Tabela {table} sem FORCE RLS.");
-        }
-
-        // 2. Verificar que identity_app não possui privilégios de DDL
+        // Verificar que identity_app não possui privilégios de DDL
         await using (var setRoleCmd = conn.CreateCommand())
         {
             setRoleCmd.CommandText = "SET ROLE identity_app;";
@@ -407,7 +297,6 @@ public class M11EsquemaTests
         {
             ["DB_CONNECTION_STRING"] = _fixture.GetConnectionString(),
             ["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString(),
-            ["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers(),
             ["ASPNETCORE_ENVIRONMENT"] = "Testing"
         };
 
@@ -419,8 +308,6 @@ public class M11EsquemaTests
         services.AddM07Chaves();
         services.AddM08Acessos();
         services.AddM11Esquema(config);
-        services.AddM13Isolamento();
-        services.AddM14Eventos(config);
 
         var sp = services.BuildServiceProvider();
 
@@ -433,7 +320,7 @@ public class M11EsquemaTests
             db1 = scope1.ServiceProvider.GetRequiredService<IdentityDbContext>();
             Assert.NotNull(db1);
 
-            // Verificar interceptores de IF-11.2 associados
+            // Verificar interceptores associados
             var interceptorAggregator = ((IInfrastructure<IServiceProvider>)db1).Instance.GetService<IInterceptors>();
             Assert.NotNull(interceptorAggregator);
 

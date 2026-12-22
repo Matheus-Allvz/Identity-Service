@@ -5,7 +5,7 @@ namespace IdentityService.Tests.Fixtures;
 /// <summary>
 /// Processo real iniciado por um teste (o serviço ou o subcomando). No descarte, se ainda estiver rodando (prazo
 /// estourado, asserção que falhou antes do fim), mata a árvore inteira: sem isso, um órfão continuaria ligado ao
-/// Postgres, ao Redis e ao Kafka de teste, com o worker da outbox ativo, e contaminaria os testes seguintes (C-046).
+/// Postgres e ao Redis de teste e contaminaria os testes seguintes (C-046).
 /// </summary>
 public sealed class OwnedProcess : IDisposable
 {

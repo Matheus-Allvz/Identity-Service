@@ -70,10 +70,7 @@ public class PasswordResetConfirmaTests
         public Task RevokeJtiAsync(string jti, long exp, CancellationToken cancellationToken = default) => inner.RevokeJtiAsync(jti, exp, cancellationToken);
         public Task<bool> IsJtiRevokedAsync(string jti, CancellationToken cancellationToken = default) => inner.IsJtiRevokedAsync(jti, cancellationToken);
         public Task<long> BlockUserAsync(Guid userId, CancellationToken cancellationToken = default) => throw new InvalidOperationException("denylist fora");
-        public Task BlockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default) => inner.BlockTenantAsync(tenantId, cancellationToken);
-        public Task UnblockTenantAsync(Guid tenantId, CancellationToken cancellationToken = default) => inner.UnblockTenantAsync(tenantId, cancellationToken);
         public Task<long?> GetUserRevokedAtAsync(Guid userId, CancellationToken cancellationToken = default) => inner.GetUserRevokedAtAsync(userId, cancellationToken);
-        public Task<IReadOnlySet<Guid>> GetBlockedTenantsAsync(IReadOnlyList<Guid> tenantIds, CancellationToken cancellationToken = default) => inner.GetBlockedTenantsAsync(tenantIds, cancellationToken);
     }
 
     private sealed record Ambiente(WebApplicationFactory<Program> Factory, HttpClient Client, FakeNotifier Notifier, FakeMetrics Metrics) : IAsyncDisposable
@@ -98,7 +95,6 @@ public class PasswordResetConfirmaTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings ?? Ligada)
             {
                 builder.UseSetting(key, value);

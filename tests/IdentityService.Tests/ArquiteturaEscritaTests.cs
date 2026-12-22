@@ -1,100 +1,142 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-021: teste de arquitetura (b) do TDD §7 (RT-3, RT-8). Toda rota de escrita (POST, PUT, PATCH,
-/// DELETE) registrada num <c>ModuleRegistration</c> tem de estar na lista das rotas novas da gestão de usuários, e então
-/// o handler precisa passar pelo C14 e negar <c>act</c> (<c>WriteGuard.Require*(..., isWrite: true)</c> ou
-/// <c>WriteGuard.DenyImpersonatedWrite</c>), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
-/// nova que não esteja em nenhuma das duas listas, ou que esteja na lista nova sem o guarda, quebra este teste.
+/// Teste de arquitetura da autorização (ADR-27 §2.2): toda rota registrada no serviço, de leitura ou de escrita, está
+/// no grupo de administração, ou o handler chama <c>WriteGuard.RequireSelf</c>, ou está na lista fechada das anônimas e
+/// das que agem só sobre a própria sessão. Rota nova fora disso quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
-public class ArquiteturaEscritaTests
+[Collection("SharedContainers")]
+public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
 {
-    // Rotas novas da gestão de usuários: handlers de EP-28 a EP-35, EP-37 e EP-38.
-    private static readonly HashSet<string> GuardedHandlers = new(StringComparer.Ordinal)
+    private static readonly string[] AnonymousRoutes =
+    [
+        "GET /.well-known/jwks.json", "GET /health", "GET /health/live", "GET /health/ready", "GET /metrics",
+        "GET /openapi.json", "GET /swagger",
+        // A credencial (senha, código ou refresh token) vem no corpo.
+        "POST /api/v1/auth/change-password", "POST /api/v1/auth/invite/accept", "POST /api/v1/auth/login",
+        "POST /api/v1/auth/password-reset/confirm", "POST /api/v1/auth/password-reset/request", "POST /api/v1/auth/refresh",
+    ];
+
+    // Exigem token e agem só sobre ele ou sobre a sessão dele: não há alvo a autorizar.
+    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "POST /api/v1/auth/logout"];
+
+    private static readonly string[] OwnerRoutes =
+    [
+        "DELETE /api/v1/users/{user_id}/sessions", "DELETE /api/v1/users/{user_id}/sessions/{session_id}",
+        "GET /api/v1/users/{user_id}/data-export", "GET /api/v1/users/{user_id}/sessions",
+        "PATCH /api/v1/users/{user_id}", "POST /api/v1/users/{user_id}/anonymization-request",
+        "POST /api/v1/users/{user_id}/email-change", "POST /api/v1/users/{user_id}/email-change/confirm",
+    ];
+
+    private static readonly Regex CallsRequireSelf = new(@"WriteGuard\.RequireSelf\(", RegexOptions.Compiled);
+
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+
+    private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
-        "SetMemberRolesEndpoint",   // EP-28
-        "RemoveMemberEndpoint",     // EP-29
-        "DeleteUserEndpoint",       // EP-30
-        "RestoreUserEndpoint",      // EP-31
-        "UpdateMemberEndpoint",     // EP-32
-        "UpdateUserEndpoint",       // EP-33
-        "RequestEmailChangeEndpoint", // EP-34
-        "ConfirmEmailChangeEndpoint", // EP-35
-        "RevokeSessionEndpoint",    // EP-41
-        "RevokeAllSessionsEndpoint", // EP-42
-        "UnlockUserEndpoint",       // EP-37
-        "SetMemberStatusEndpoint",  // EP-38
-        "AnonymizationRequestEndpoint", // EP-46
-        "AnonymizeUserEndpoint",    // EP-47
-        "ResendInviteEndpoint",     // EP-43
-    };
+        builder.UseEnvironment("Testing");
+        builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
+        builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+        builder.UseSetting("METRICS_ENABLED", "true"); // sem isso a rota /metrics não existe
+        builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(_signingKey));
+    });
 
-    // Rotas de escrita que já existiam antes da gestão de usuários (fora do escopo do C14 desta fase) ou que são
-    // autenticação/sessão do próprio usuário. Handler novo de escrita não entra aqui: entra em GuardedHandlers.
-    private static readonly HashSet<string> LegacyHandlers = new(StringComparer.Ordinal)
+    private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string route, string? bearer)
     {
-        "LoginEndpoint", "ChangePasswordEndpoint", "IntrospectEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
-        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
-        "CreatePlatformUserEndpoint", "ReissuePlatformUserPasswordEndpoint",
-        "CreateTenantEndpoint", "CreateEconomicGroupEndpoint", "TenantStatusEndpoint", "UserStatusEndpoint",
-        "AddMemberEndpoint", "CreateUserEndpoint", "ReissueTemporaryPasswordEndpoint",
-    };
-
-    private static readonly Regex WriteRoute = new(
-        @"\.Map(?:Post|Put|Patch|Delete)\(\s*[^,]+,\s*(\w+)\.HandleAsync", RegexOptions.Compiled);
-
-    private static readonly Regex DeniesAct = new(
-        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin|Self)\([^;]*isWrite:\s*true|DenyImpersonatedWrite\()", RegexOptions.Compiled);
+        var parts = route.Replace("{user_id}", Guid.NewGuid().ToString()).Replace("{session_id}", Guid.NewGuid().ToString()).Split(' ');
+        var request = new HttpRequestMessage(new HttpMethod(parts[0]), parts[1]);
+        if (parts[0] is "POST" or "PATCH") request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        var response = await client.SendAsync(request);
+        if (response.Content.Headers.ContentType?.MediaType != "application/problem+json") return (response.StatusCode, null);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return (response.StatusCode, doc.RootElement.GetProperty("code").GetString());
+    }
 
     [Fact]
-    public void Toda_rota_de_escrita_nova_passa_pelo_C14_e_nega_act()
+    public async Task Rota_anonima_ignora_o_Authorization_e_as_demais_exigem_token()
     {
-        var root = FindRepoRoot();
-        var modules = Path.Combine(root, "src", "IdentityService", "Modules");
-        var handlersFound = new HashSet<string>(StringComparer.Ordinal);
-        var violations = new List<string>();
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
 
-        var registrations = Directory.EnumerateFiles(modules, "*Registration.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar));
-        foreach (var registration in registrations)
+        foreach (var route in AnonymousRoutes.Append("POST /api/v1/auth/login/")) // a rota aceita a barra final
         {
-            foreach (Match m in WriteRoute.Matches(File.ReadAllText(registration)))
-            {
-                var handler = m.Groups[1].Value;
-                handlersFound.Add(handler);
-                if (LegacyHandlers.Contains(handler))
-                    continue;
-                if (!GuardedHandlers.Contains(handler))
-                {
-                    violations.Add($"{handler}: rota de escrita fora das listas (nova rota sem C14/act?)");
-                    continue;
-                }
-
-                var file = Directory.EnumerateFiles(modules, handler + ".cs", SearchOption.AllDirectories).SingleOrDefault();
-                if (file is null || !DeniesAct.IsMatch(File.ReadAllText(file)))
-                    violations.Add($"{handler}: não chama WriteGuard com isWrite: true nem DenyImpersonatedWrite");
-            }
+            Assert.NotEqual("ERR-AUTH-002", (await SendAsync(client, route, null)).Code);
+            Assert.NotEqual("ERR-AUTH-002", (await SendAsync(client, route, "vencido.ou.invalido")).Code);
         }
 
-        // Toda rota nova da lista tem de estar mesmo registrada (evita lista velha ou regex que não acha nada).
-        var notRegistered = GuardedHandlers.Where(h => !handlersFound.Contains(h)).ToList();
-        violations.AddRange(notRegistered.Select(h => $"{h}: está na lista mas não é registrado como rota de escrita"));
-
-        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+        foreach (var route in OwnSessionRoutes.Concat(OwnerRoutes))
+        {
+            Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-002"), await SendAsync(client, route, null));
+        }
     }
 
     [Theory]
-    [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar, isWrite: true);", true)]
-    [InlineData("WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);", true)]
-    [InlineData("WriteGuard.DenyImpersonatedWrite(authContext);", true)]
-    [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar, isWrite: false);", false)]
-    [InlineData("authContext.AuthorizeTenantWrite(tenantId);", false)]
-    public void Detector_de_negacao_de_act_reconhece_o_guarda(string code, bool expected) =>
-        Assert.Equal(expected, DeniesAct.IsMatch(code));
+    [InlineData("GET /api/v1/rota-nova")]
+    [InlineData("POST /API/V1/rota-nova")]
+    [InlineData("GET /api/v1/auth/login/rota-nova")]
+    public async Task Rota_desconhecida_da_api_nega_sem_token_e_da_404_com_token(string route)
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<ITokenIssuer>()
+            .Issue(new AccessTokenClaims(Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE)).AccessToken;
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-002"), await SendAsync(client, route, null));
+        Assert.Equal((HttpStatusCode.NotFound, "ERR-REQ-001"), await SendAsync(client, route, token));
+        Assert.Equal((HttpStatusCode.NotFound, "ERR-REQ-001"), await SendAsync(client, "GET /fora-da-api", null));
+    }
+
+    [Fact]
+    public async Task Toda_rota_autenticada_e_de_administracao_ou_do_titular()
+    {
+        await using var factory = CreateFactory();
+        var modules = Path.Combine(FindRepoRoot(), "src", "IdentityService", "Modules");
+
+        var unguarded = new List<string>();
+        var owner = new List<string>();
+        foreach (var endpoint in factory.Services.GetRequiredService<EndpointDataSource>().Endpoints)
+        {
+            if (endpoint.Metadata.GetMetadata<RequirePlatformAdmin>() is not null)
+                continue;
+
+            // Sem HttpMethodMetadata a rota aceita qualquer método: aparece como "*" e não casa com as listas.
+            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"];
+            var path = (endpoint as RouteEndpoint)?.RoutePattern.RawText ?? endpoint.DisplayName;
+            var handler = endpoint.Metadata.GetMetadata<MethodInfo>()?.DeclaringType?.Name;
+            var file = Directory.EnumerateFiles(modules, "*.cs", SearchOption.AllDirectories)
+                .SingleOrDefault(f => Path.GetFileNameWithoutExtension(f) == handler);
+            var guarded = file is not null && CallsRequireSelf.IsMatch(File.ReadAllText(file));
+            (guarded ? owner : unguarded).AddRange(methods.Select(m => $"{m} {path}"));
+        }
+
+        Assert.Equal(AnonymousRoutes.Concat(OwnSessionRoutes).Order(StringComparer.Ordinal), unguarded.Order(StringComparer.Ordinal));
+        Assert.Equal(OwnerRoutes, owner.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("var isSelf = WriteGuard.RequireSelf(authContext, userId, allowPlatformAdmin: true);", true)]
+    [InlineData("var isSelf = authContext.UserId == userId;", false)]
+    public void Detector_reconhece_o_guarda(string code, bool expected) =>
+        Assert.Equal(expected, CallsRequireSelf.IsMatch(code));
 
     private static string FindRepoRoot()
     {

@@ -14,9 +14,8 @@ public sealed class RedisUserPendingCodes : IUserPendingCodes
     }
 
     /// <summary>
-    /// Chaves por usuário do TDD §4.5. <c>invite:*</c> e <c>email-change:*</c> ainda não são gravadas (T-027, T-028, T-036),
-    /// mas já entram aqui para a exclusão não depender da ordem das fases. Os limitadores do esqueci-senha
-    /// (<c>pwreset:rl:*</c>) são por e-mail/IP, não por usuário, e ficam.
+    /// Chaves por usuário do TDD §4.5. Os limitadores do esqueci-senha (<c>pwreset:rl:*</c>) são por e-mail/IP, não por
+    /// usuário, e ficam.
     /// </summary>
     public static RedisKey[] Keys(Guid userId) =>
     [

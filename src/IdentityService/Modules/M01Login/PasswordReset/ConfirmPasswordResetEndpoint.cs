@@ -3,6 +3,7 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -154,7 +155,7 @@ public static class ConfirmPasswordResetEndpoint
                 }
 
                 await sessionStore.RevokeByUserAsync(userId, cancellationToken);
-                auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, null, null, ResetOrigin);
+                auditLog.Append(AuditEventType.PASSWORD_CHANGED, userId, null, null, ResetOrigin);
                 await dbContext.SaveChangesAsync(cancellationToken);
 
                 // Antes do commit: se a denylist falhar, a transação desfaz tudo (AC-005.12).
@@ -174,7 +175,7 @@ public static class ConfirmPasswordResetEndpoint
             catch (Exception ex)
             {
                 logger.LogWarning("Recuperação de senha: aviso de senha alterada para {Email} não enfileirado ({Error}), correlation_id {CorrelationId}.",
-                    PasswordResetMask.Email(email), ex.GetType().Name, authContext.CorrelationId);
+                    EmailMask.Mask(email), ex.GetType().Name, authContext.CorrelationId);
             }
 
             httpContext.Response.Headers.CacheControl = "no-store";
@@ -200,7 +201,7 @@ public static class ConfirmPasswordResetEndpoint
     private static async Task<ApiErrorException> RejectedAsync(
         Guid userId, IAuditLog auditLog, IdentityDbContext dbContext, IPasswordResetMetrics metrics, CancellationToken cancellationToken)
     {
-        auditLog.Append(AuditEventType.LOGIN_FAILED, userId, null, null, null, null, ResetOrigin);
+        auditLog.Append(AuditEventType.LOGIN_FAILED, userId, null, null, ResetOrigin);
         await dbContext.SaveChangesAsync(cancellationToken);
         return Invalid(metrics);
     }

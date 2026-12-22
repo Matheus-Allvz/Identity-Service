@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +16,7 @@ public static class PlatformAdminProtection
     /// <summary>Trava de transação com chave fixa: serializa as mutações que podem tirar um PLATFORM_ADMIN. Exige transação.</summary>
     public static async Task LockPlatformAsync(IdentityDbContext db, CancellationToken cancellationToken)
     {
-        MemberProtection.RequireTransaction(db);
+        ProtectionRules.RequireTransaction(db);
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [PlatformLockKey], cancellationToken);
     }
 
@@ -34,7 +33,7 @@ public static class PlatformAdminProtection
     public static async Task EnsurePlatformKeepsAdminAsync(IdentityDbContext db, Guid userId, bool remainsActiveAdmin,
         CancellationToken cancellationToken)
     {
-        MemberProtection.RequireTransaction(db);
+        ProtectionRules.RequireTransaction(db);
         if (remainsActiveAdmin)
             return;
         var counts = await db.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == userId
@@ -43,7 +42,7 @@ public static class PlatformAdminProtection
         if (!counts)
             return;
         var before = await CountActivePlatformAdminsAsync(db, cancellationToken);
-        if (MemberProtection.LeavesNone(before, before - 1))
-            throw MemberProtection.Refuse("last_platform_admin");
+        if (ProtectionRules.LeavesNone(before, before - 1))
+            throw ProtectionRules.Refuse("last_platform_admin");
     }
 }

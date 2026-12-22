@@ -1,5 +1,4 @@
 using System.Globalization;
-using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Paging;
 using IdentityService.Modules.M11Esquema.Persistence;
@@ -9,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M00Transversal.Audit;
 
-/// <summary>EP-39 — auditoria do usuário (REQ-011, TDD §4.4, C10).</summary>
+/// <summary>EP-39 — auditoria do usuário (REQ-011, TDD §4.4, C10). Só PLATFORM_ADMIN.</summary>
 public static class UserAuditEventsEndpoint
 {
     private const int MaxWindowDays = 366;
@@ -18,7 +17,6 @@ public static class UserAuditEventsEndpoint
         string user_id,
         HttpContext httpContext,
         IdentityDbContext dbContext,
-        IAuthContext authContext,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetId))
@@ -29,26 +27,11 @@ public static class UserAuditEventsEndpoint
         var types = ReadTypes(query);
         var (from, to) = ReadWindow(query);
 
-        // C14 (leitura; aceita act): PLATFORM_ADMIN, ou TENANT_ADMIN com auditoria:ler → senão 403.
-        var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
-        if (!isPlatformAdmin &&
-            (authContext.ActiveScope != OperationalScope.TENANT_ADMIN ||
-             !authContext.Permissions.Contains(PermissionCatalog.AuditoriaLer, StringComparer.Ordinal)))
-        {
-            throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
-        }
-
-        var allowed = authContext.AllowedTenants.ToList();
-        var exists = isPlatformAdmin
-            ? await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetId, cancellationToken)
-            : await dbContext.TenantMembers.AsNoTracking().AnyAsync(m => m.UserId == targetId && allowed.Contains(m.TenantId), cancellationToken);
-        if (!exists)
+        if (!await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetId, cancellationToken))
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
 
         var events = dbContext.AuthAuditLogs.AsNoTracking()
             .Where(a => a.UserId == targetId || a.ActorUserId == targetId);
-        if (!isPlatformAdmin)
-            events = events.Where(a => a.TenantId != null && allowed.Contains(a.TenantId.Value));
         if (types is not null)
             events = events.Where(a => types.Contains(a.EventType));
         if (from.HasValue)
@@ -62,23 +45,16 @@ public static class UserAuditEventsEndpoint
             .Skip((int)page.Offset).Take(page.PageSize)
             .ToListAsync(cancellationToken);
 
-        var items = rows.Select(a =>
+        var items = rows.Select(a => (object)new Dictionary<string, object?>
         {
-            var item = new Dictionary<string, object?>
-            {
-                ["event_id"] = a.Id.ToString("D"),
-                ["event_type"] = a.EventType.ToString(),
-                ["user_id"] = a.UserId?.ToString("D"),
-                ["actor_user_id"] = a.ActorUserId?.ToString("D"),
-                ["tenant_id"] = a.TenantId?.ToString("D"),
-                ["group_id"] = a.GroupId?.ToString("D"),
-                ["ticket_id"] = a.TicketId,
-                ["created_at"] = a.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-            };
-            if (isPlatformAdmin)
-                item["ip_address"] = a.IpAddress;
-            item["metadata"] = AuditMetadataKeys.FilterForRead(a.EventType, a.Metadata);
-            return (object)item;
+            ["event_id"] = a.Id.ToString("D"),
+            ["event_type"] = a.EventType.ToString(),
+            ["user_id"] = a.UserId?.ToString("D"),
+            ["actor_user_id"] = a.ActorUserId?.ToString("D"),
+            ["project_id"] = a.ProjectId?.ToString("D"),
+            ["created_at"] = a.CreatedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            ["ip_address"] = a.IpAddress,
+            ["metadata"] = AuditMetadataKeys.FilterForRead(a.EventType, a.Metadata),
         }).ToList();
 
         httpContext.Response.Headers.CacheControl = "no-store";

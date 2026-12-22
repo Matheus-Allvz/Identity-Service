@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,14 +9,13 @@ using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-47 (REQ-015, C11, ADR-25): <c>POST /api/v1/users/{user_id}/anonymize</c>. Só PLATFORM_ADMIN sem <c>act</c>; corpo
+/// EP-47 (REQ-015, C11, ADR-25): <c>POST /api/v1/users/{user_id}/anonymize</c>. Só PLATFORM_ADMIN; corpo
 /// opcional <c>{ "ticket_id" }</c>. Roda só quando o admin chama (nenhuma rotina agenda). Uma transação, na ordem do
 /// TDD §4.6.8. A gravação da conta é da C2; a revogação, da C4; a limpeza da auditoria, da função de banco.
 /// </summary>
@@ -38,14 +36,11 @@ public static partial class AnonymizeUserEndpoint
         IAccessRevoker accessRevoker,
         IPasswordHasher passwordHasher,
         IAuditLog auditLog,
-        IEventOutbox eventOutbox,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
             throw Invalid();
 
-        // C14: act → 403 (AC-015.13); só PLATFORM_ADMIN → senão 403 (AC-015.11).
-        WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);
         var actorUserId = authContext.UserId!.Value;
 
         var ticketId = await ReadTicketAsync(httpContext.Request, cancellationToken);
@@ -56,7 +51,7 @@ public static partial class AnonymizeUserEndpoint
         await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
 
         if (targetUserId == actorUserId)
-            throw MemberProtection.Refuse("self_target");
+            throw ProtectionRules.Refuse("self_target");
 
         var exists = await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken);
         if (!exists)
@@ -84,7 +79,7 @@ public static partial class AnonymizeUserEndpoint
                 return Results.NoContent();
         }
 
-        // Passo 4: IP de origem das famílias e revogação em todos os tenants (C4).
+        // Passo 4: IP de origem das famílias e revogação de todas (C4).
         await dbContext.RefreshTokens.Where(r => r.UserId == targetUserId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.OriginIp, (string?)null), cancellationToken);
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
@@ -97,13 +92,8 @@ public static partial class AnonymizeUserEndpoint
             AuditEventType.USER_ANONYMIZED,
             userId: targetUserId,
             actorUserId: actorUserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: ticketId,
-            metadata: new { request_found = requestFound, previously_deleted = result.PreviouslyDeleted });
-
-        // Passo 7: EV-07 (só com o interruptor ligado).
-        eventOutbox.EnqueueUserUpdated(targetUserId, "ANONYMIZED", "ANONYMIZED");
+            projectId: null,
+            metadata: new { request_found = requestFound, previously_deleted = result.PreviouslyDeleted, ticket_id = ticketId });
 
         // Passo 8: códigos do Redis antes do commit; falha → 503 e a transação desfaz.
         await pendingCodes.DeleteAllAsync(targetUserId, cancellationToken);

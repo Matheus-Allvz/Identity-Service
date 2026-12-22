@@ -1,4 +1,3 @@
-using IdentityService.Modules.M05Membros;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
@@ -8,13 +7,12 @@ using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN sem impersonation, corpo
+/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN, corpo
 /// vazio (ou <c>{}</c>). A conta volta ao status de antes da exclusão; a gravação é da C2. Não revoga nem cria sessão.
 /// </summary>
 public static class RestoreUserEndpoint
@@ -27,7 +25,6 @@ public static class RestoreUserEndpoint
         IdentityDbContext dbContext,
         IAuthContext authContext,
         IUserAccountLifecycleWriter lifecycleWriter,
-        IEventOutbox eventOutbox,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -36,9 +33,6 @@ public static class RestoreUserEndpoint
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
-
-        // C14: act → 403; só PLATFORM_ADMIN → senão 403 (AC-005.13).
-        WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);
 
         await EnsureEmptyBodyAsync(httpContext.Request, cancellationToken);
 
@@ -53,9 +47,9 @@ public static class RestoreUserEndpoint
             case AccountRestoreOutcome.NotFound:
                 throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
             case AccountRestoreOutcome.Anonymized:
-                throw MemberProtection.Refuse("anonymized_account");
+                throw ProtectionRules.Refuse("anonymized_account");
             case AccountRestoreOutcome.NotDeleted:
-                // Idempotente: estado atual, sem auditoria nem evento.
+                // Idempotente: estado atual, sem auditoria.
                 return Results.Ok(Response(result.User!, restoredAt: null));
         }
 
@@ -67,13 +61,8 @@ public static class RestoreUserEndpoint
             AuditEventType.USER_RESTORED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { restored_status = restoredStatus });
-
-        // C12 (EV-07): status = o restaurado, não DELETED; com o interruptor desligado nada é gravado.
-        eventOutbox.EnqueueUserUpdated(targetUserId, restoredStatus, "RESTORED");
 
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

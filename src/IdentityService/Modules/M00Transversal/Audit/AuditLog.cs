@@ -37,14 +37,9 @@ public class AuditLog : IAuditLog
         AuditEventType eventType,
         Guid? userId,
         Guid? actorUserId,
-        Guid? tenantId,
-        Guid? groupId,
-        string? ticketId,
+        Guid? projectId,
         object? metadata)
     {
-        var finalActorUserId = _authContext.ActorUserId ?? actorUserId;
-        var finalTicketId = _authContext.ActorUserId != null ? _authContext.TicketId : ticketId;
-
         var metadataJson = metadata != null
             ? JsonSerializer.Serialize(metadata, JsonOptions)
             : "{}";
@@ -54,10 +49,8 @@ public class AuditLog : IAuditLog
             Id = Guid.CreateVersion7(_timeProvider.GetUtcNow()),
             EventType = eventType,
             UserId = userId,
-            ActorUserId = finalActorUserId,
-            TenantId = tenantId,
-            GroupId = groupId,
-            TicketId = finalTicketId,
+            ActorUserId = actorUserId,
+            ProjectId = projectId,
             IpAddress = _authContext.IpAddress,
             CorrelationId = _authContext.CorrelationId,
             Metadata = metadataJson,
@@ -66,12 +59,12 @@ public class AuditLog : IAuditLog
 
         _dbContext.AuthAuditLogs.Add(logEntry);
 
-        RecordMutation(eventType, userId, finalActorUserId, tenantId);
+        RecordMutation(eventType, userId, actorUserId, projectId);
     }
 
     // T-049: toda mutação da gestão de usuários passa por aqui; uma métrica e uma linha de log por evento.
     // O log leva só identificadores e a operação: nunca e-mail, nome nem metadata (que pode ter dado pessoal).
-    private void RecordMutation(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? tenantId)
+    private void RecordMutation(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? projectId)
     {
         var (family, op) = MutationOp(eventType);
         if (family is null)
@@ -79,28 +72,19 @@ public class AuditLog : IAuditLog
             return;
         }
 
-        if (family == "member")
-        {
-            IdentityTelemetry.MemberChange(op);
-        }
-        else if (family == "lifecycle")
+        if (family == "lifecycle")
         {
             IdentityTelemetry.UserLifecycle(op);
         }
 
         _logger?.LogInformation(
-            "Mutação {Operation}: correlation_id {CorrelationId}, ator {ActorUserId}, alvo {TargetUserId}, tenant {TenantId}.",
-            eventType, _authContext.CorrelationId, actorUserId, userId, tenantId);
+            "Mutação {Operation}: correlation_id {CorrelationId}, ator {ActorUserId}, alvo {TargetUserId}, projeto {ProjectId}.",
+            eventType, _authContext.CorrelationId, actorUserId, userId, projectId);
     }
 
-    /// <summary>Classifica o evento: "member" e "lifecycle" também viram métrica; "other" só gera o log; leituras e login ficam fora.</summary>
+    /// <summary>Classifica o evento: "lifecycle" também vira métrica; "other" só gera o log; leituras e login ficam fora.</summary>
     internal static (string? Family, string Op) MutationOp(AuditEventType eventType) => eventType switch
     {
-        AuditEventType.MEMBER_ADDED => ("member", "add"),
-        AuditEventType.MEMBER_ROLES_CHANGED => ("member", "roles"),
-        AuditEventType.MEMBER_UPDATED => ("member", "update"),
-        AuditEventType.MEMBER_STATUS_CHANGED => ("member", "status"),
-        AuditEventType.MEMBER_REMOVED => ("member", "remove"),
         AuditEventType.USER_DELETED => ("lifecycle", "delete"),
         AuditEventType.USER_RESTORED => ("lifecycle", "restore"),
         AuditEventType.USER_ANONYMIZED => ("lifecycle", "anonymize"),
@@ -109,7 +93,7 @@ public class AuditLog : IAuditLog
         AuditEventType.USER_CREATED => ("lifecycle", "create"),
         AuditEventType.INVITE_ACCEPTED => ("lifecycle", "invite_accept"),
         AuditEventType.USER_UPDATED or AuditEventType.EMAIL_CHANGE_REQUESTED or AuditEventType.SESSION_REVOKED
-            or AuditEventType.MEMBER_SESSIONS_REVOKED or AuditEventType.INVITE_SENT or AuditEventType.USER_STATUS_CHANGED
+            or AuditEventType.INVITE_SENT or AuditEventType.USER_STATUS_CHANGED
             or AuditEventType.TEMP_PASSWORD_REISSUED or AuditEventType.PASSWORD_CHANGED => ("other", eventType.ToString()),
         _ => (null, "")
     };

@@ -49,7 +49,6 @@ public class QaObservabilidadeTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
@@ -88,7 +87,7 @@ public class QaObservabilidadeTests
     [Theory]
     [InlineData("identity.tokens.issued", "identity_tokens_issued_total")]
     [InlineData("identity.denylist.hits", "identity_denylist_hits_total")]
-    [InlineData("identity.outbox.failures", "identity_outbox_failures_total")]
+    [InlineData("identity.jwks.requests", "identity_jwks_requests_total")]
     [InlineData("identity.x_total", "identity_x_total")]
     public void A04_NomePrometheus_DoContadorDoNew07(string instrument, string expected)
     {
@@ -131,23 +130,6 @@ public class QaObservabilidadeTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task A05_LogsDoKafka_PassamPeloILogger()
-    {
-        // Broker inacessível: o librdkafka reporta a falha, que agora entra no ILogger (e portanto no JSON).
-        var capture = new CaptureProvider();
-        await using var factory = CreateFactory(capture, ("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:1"), ("LOG_FORMAT", "json"));
-        _ = factory.CreateClient();
-
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < deadline && !capture.Entries.Any(e => e.Category == "Confluent.Kafka"))
-        {
-            await Task.Delay(250);
-        }
-
-        Assert.Contains(capture.Entries, e => e.Category == "Confluent.Kafka");
-    }
-
-    [Fact(Timeout = 60000)]
     public async Task A06_ComandosDoEf_FicamEmWarningPorPadrao_EAjustaveisPorConfiguracao()
     {
         var quiet = new CaptureProvider();
@@ -155,13 +137,10 @@ public class QaObservabilidadeTests
         {
             var client = factory.CreateClient();
             await client.GetAsync("/health/ready"); // usa o banco
-            await Task.Delay(2500); // vários ciclos de polling da outbox (500 ms)
         }
 
         Assert.DoesNotContain(quiet.Entries, e =>
             e.Category == "Microsoft.EntityFrameworkCore.Database.Command" && e.Level < LogLevel.Warning);
-        Assert.DoesNotContain(quiet.Entries, e =>
-            e.Category.EndsWith("OutboxPublisherWorker") && e.Level < LogLevel.Warning);
 
         // Ajustável: a configuração Logging:LogLevel prevalece sobre o padrão.
         var verbose = new CaptureProvider();

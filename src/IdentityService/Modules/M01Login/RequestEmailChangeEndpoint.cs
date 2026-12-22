@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-34 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change</c>. Titular ou PLATFORM_ADMIN; <c>act</c> → 403.
+/// EP-34 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change</c>. Titular ou PLATFORM_ADMIN.
 /// Guarda o hash do código + o novo e-mail (C7) e enfileira o código para o <b>novo</b> endereço (C6). Resposta 202 sem corpo.
 /// </summary>
 public static class RequestEmailChangeEndpoint
@@ -45,8 +45,8 @@ public static class RequestEmailChangeEndpoint
         var rawEmail = await ReadNewEmailAsync(httpContext.Request, cancellationToken);
         var newEmail = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
 
-        // C14: act → 403; nem titular nem PLATFORM_ADMIN → 403.
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true, isWrite: true);
+        // C14: nem titular nem PLATFORM_ADMIN → 403.
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
 
         // Envio desligado → 503, sem gravar nada (§4.6.6).
         if (!mail.SendingEnabled)
@@ -92,9 +92,7 @@ public static class RequestEmailChangeEndpoint
             AuditEventType.EMAIL_CHANGE_REQUESTED,
             userId: targetUserId,
             actorUserId: authContext.UserId,
-            tenantId: null,
-            groupId: null,
-            ticketId: null,
+            projectId: null,
             metadata: new { new_email = newEmail });
         await dbContext.SaveChangesAsync(cancellationToken);
 

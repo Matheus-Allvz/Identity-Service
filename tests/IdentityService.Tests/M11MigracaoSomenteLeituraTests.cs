@@ -2,8 +2,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Tests.Fixtures;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Xunit;
@@ -18,8 +16,6 @@ namespace IdentityService.Tests;
 [Collection("SharedContainers")]
 public class M11MigracaoSomenteLeituraTests
 {
-    private const string LastBeforeUserProvisioning = "20261117001520_AddServiceAccount";
-
     private readonly TestcontainersFixture _fixture;
 
     public M11MigracaoSomenteLeituraTests(TestcontainersFixture fixture)
@@ -64,52 +60,37 @@ public class M11MigracaoSomenteLeituraTests
     [Fact(Timeout = 120000)]
     public async Task Migracao_AutoMigrateFalse_ComPendente_FalhaClaraSemAplicar()
     {
-        var connStr = await CreateDatabaseAsync();
-        await MigrateToAsync(connStr, LastBeforeUserProvisioning);
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaMigrator.MigrateAsync(connStr, autoMigrate: false));
-        Assert.Contains("AUTO_MIGRATE=false", ex.Message);
-        Assert.Contains("AddUserProvisioning", ex.Message);
-        Assert.DoesNotContain("AddServiceAccount", ex.Message); // só as pendentes são listadas
-        Assert.DoesNotContain("Password", ex.Message, StringComparison.OrdinalIgnoreCase);
-
-        // Nada foi aplicado.
-        Assert.Equal("0", await ScalarAsync(connStr,
-            "SELECT count(*)::text FROM information_schema.columns WHERE table_name = 'user_account' AND column_name = 'must_change_password'"));
-        Assert.Equal(LastBeforeUserProvisioning, await ScalarAsync(connStr,
-            "SELECT migration_id FROM \"__EFMigrationsHistory\" ORDER BY migration_id DESC LIMIT 1"));
-
-        // Banco vazio (sem histórico): falha listando tudo e sem criar o histórico.
+        // Banco vazio (sem histórico): falha listando a pendente, sem aplicar nada e sem criar o histórico.
         var empty = await CreateDatabaseAsync();
-        var exEmpty = await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaMigrator.MigrateAsync(empty, autoMigrate: false));
-        Assert.Contains("InitialCreate", exEmpty.Message);
-        Assert.Contains("AddUserProvisioning", exEmpty.Message);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaMigrator.MigrateAsync(empty, autoMigrate: false));
+        Assert.Contains("AUTO_MIGRATE=false", ex.Message);
+        Assert.Contains("PersonalInitial", ex.Message);
+        Assert.DoesNotContain("Password", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("", await ScalarAsync(empty, "SELECT coalesce(to_regclass('\"__EFMigrationsHistory\"')::text, '')"));
         Assert.Equal("0", await ScalarAsync(empty, "SELECT count(*)::text FROM information_schema.tables WHERE table_schema = 'public'"));
     }
 
     [Fact(Timeout = 120000)]
-    public async Task Migracao_Padrao_MigraComoAntes_EPulaQuandoJaMigrado()
+    public async Task T005_BancoVazio_SobeComUmaMigracao_ESubirDeNovoNaoMudaNada()
     {
         var connStr = await CreateDatabaseAsync();
 
         // Padrão (AUTO_MIGRATE ausente → true): banco vazio é migrado por completo.
         Assert.True(SchemaMigrator.ResolveAutoMigrate(new ConfigurationBuilder().Build()));
         await M11Module_MigrateDatabase(connStr);
-        var known = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>().UseNpgsql(connStr).Options)
-            .Database.GetMigrations().Count();
-        Assert.Equal(known.ToString(), await ScalarAsync(connStr, "SELECT count(*)::text FROM \"__EFMigrationsHistory\""));
+        Assert.Equal("1", await ScalarAsync(connStr, "SELECT count(*)::text FROM \"__EFMigrationsHistory\""));
+        Assert.EndsWith("_PersonalInitial", await ScalarAsync(connStr, "SELECT migration_id FROM \"__EFMigrationsHistory\""));
 
-        // Base com a migração mais recente pendente: migra só ela.
-        var partial = await CreateDatabaseAsync();
-        await MigrateToAsync(partial, LastBeforeUserProvisioning);
-        await M11Module_MigrateDatabase(partial);
-        Assert.Equal(known.ToString(), await ScalarAsync(partial, "SELECT count(*)::text FROM \"__EFMigrationsHistory\""));
-        Assert.Equal("1", await ScalarAsync(partial,
-            "SELECT count(*)::text FROM information_schema.columns WHERE table_name = 'user_account' AND column_name = 'must_change_password'"));
-
-        // Segunda subida: nada a fazer.
-        await M11Module_MigrateDatabase(partial);
+        // Segunda subida: nenhum objeto do catálogo nem linha do histórico é criado, recriado ou reescrito (oid e xmin).
+        const string Estado =
+            "SELECT string_agg(item, ',' ORDER BY item) FROM (" +
+            "SELECT 'c' || oid::text || ':' || xmin::text AS item FROM pg_class " +
+            "UNION ALL SELECT 'p' || oid::text || ':' || xmin::text FROM pg_proc " +
+            "UNION ALL SELECT 'k' || oid::text || ':' || xmin::text FROM pg_constraint " +
+            "UNION ALL SELECT 'h' || migration_id || ':' || xmin::text FROM \"__EFMigrationsHistory\") t";
+        var antes = await ScalarAsync(connStr, Estado);
+        await M11Module_MigrateDatabase(connStr);
+        Assert.Equal(antes, await ScalarAsync(connStr, Estado));
     }
 
     [Theory]
@@ -152,13 +133,6 @@ public class M11MigracaoSomenteLeituraTests
         var name = $"identity_test_ro_{Guid.NewGuid():N}";
         await ExecAsync(master, $"CREATE DATABASE \"{name}\"");
         return new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
-    }
-
-    private static async Task MigrateToAsync(string connStr, string migrationId)
-    {
-        var options = new DbContextOptionsBuilder<IdentityDbContext>().UseNpgsql(connStr).UseSnakeCaseNamingConvention().Options;
-        await using var db = new IdentityDbContext(options);
-        await db.GetService<IMigrator>().MigrateAsync(migrationId);
     }
 
     private static async Task ExecAsync(string connStr, string sql)

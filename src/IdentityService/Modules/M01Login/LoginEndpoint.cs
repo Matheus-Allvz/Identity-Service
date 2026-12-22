@@ -2,15 +2,11 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
-using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M07Chaves.Interface;
-using IdentityService.Modules.M08Acessos.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos.Interface;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,71 +20,23 @@ public static class LoginEndpoint
         IPasswordHasher passwordHasher,
         ISessionStore sessionStore,
         ITokenIssuer tokenIssuer,
-        IAccessQueries accessQueries,
         IAuditLog auditLog,
-        IDenylist denylist,
-        IEventOutbox eventOutbox,
         TimeProvider timeProvider,
         IAuthContext authContext,
         CancellationToken cancellationToken)
     {
         // 1. Read body and validate JSON
         var body = await ReadAndValidateJsonAsync(httpContext.Request);
-        var contextRequest = ParseContextRequest(body);
-
         var (email, password) = ValidateFormat(body);
 
         var normalizedEmail = email.ToLowerInvariant();
+
+        var attempt = await CredentialCheck.VerifyPasswordAsync(
+            normalizedEmail, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
         var now = timeProvider.GetUtcNow();
-
-        var user = await dbContext.UserAccounts
-            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
-
-        // C1 (TDD §4.6.1): conta DELETED é tratada como inexistente, conferida antes do bloco LOCKED e da senha,
-        // sem passar pelo contador de falhas (AC-005.4, RT-6).
-        var treatment = user == null
-            ? LoginAttemptTreatment.TreatAsNonexistent
-            : AccountStatusRule.LoginAttempt(user.Status);
-
-        if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
-        {
-            passwordHasher.VerifyPasswordDummy(password);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null, null, null);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-        }
-
-        if (treatment == LoginAttemptTreatment.CheckLock)
-        {
-            if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
-            {
-                passwordHasher.VerifyPasswordDummy(password);
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            // Lock expired -> Automatic unlock (RN-31, D-08)
-            user.Status = UserStatus.ACTIVE;
-            user.FailedLoginAttempts = 0;
-            user.LockedUntil = null;
-            user.UpdatedAt = now;
-        }
-
-        var isPasswordValid = passwordHasher.VerifyPassword(password, user.PasswordHash);
-
-        if (!isPasswordValid)
-        {
-            await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, eventOutbox, cancellationToken);
-        }
-
-        // Password is valid
-        if (treatment == LoginAttemptTreatment.RejectAsSuspended)
-        {
-            // RN-33, RG-05: sem alterar BD
-            throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
-        }
 
         // NEW-08 (RN-NEW08.9): conta com troca de senha pendente não recebe sessão nem token.
         if (user.MustChangePassword)
@@ -96,17 +44,16 @@ public static class LoginEndpoint
             if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
             {
                 // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
             }
 
             // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
             user.FailedLoginAttempts = 0;
             user.LockedUntil = null;
             user.UpdatedAt = now;
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
         }
 
@@ -115,118 +62,15 @@ public static class LoginEndpoint
         user.LockedUntil = null;
         user.UpdatedAt = now;
 
-        var contextsResult = await accessQueries.ListContextsAsync(user.Id, cancellationToken);
-        var availableContexts = contextsResult.Ok && contextsResult.Value != null
-            ? contextsResult.Value
-            : Array.Empty<AvailableContext>();
+        var newSession = await sessionStore.CreateFamilyAsync(user.Id, authContext.IpAddress, cancellationToken);
+        var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(user.Id, newSession.FamilyId, user.PlatformRole));
 
-        // QW-01: contexto SINGLE opcional. Resolve-se ANTES de criar a sessão: um alvo explícito
-        // inválido lança ERR-CTX-* e nada é persistido (RN-QW01.5).
-        ResolvedSingleContext? resolved = null;
-        OperationalScope? activeScope = null;
-        if (contextRequest.TenantId is { } targetTenantId)
-        {
-            activeScope = contextRequest.Scope!.Value;
-            resolved = await SingleContextResolver.ResolveAsync(
-                accessQueries, user.Id, targetTenantId, activeScope.Value, cancellationToken);
-        }
-        else if (contextRequest.Auto &&
-                 availableContexts.Count == 1 &&
-                 availableContexts[0].AvailableScopes.Count == 1)
-        {
-            try
-            {
-                activeScope = availableContexts[0].AvailableScopes[0];
-                resolved = await SingleContextResolver.ResolveAsync(
-                    accessQueries, user.Id, availableContexts[0].TenantId, activeScope.Value, cancellationToken);
-            }
-            catch (ApiErrorException)
-            {
-                // RN-QW01.6: sem contexto inequívoco e válido, cai no login padrão (NONE).
-                resolved = null;
-                activeScope = null;
-            }
-        }
-
-        var newSession = await sessionStore.CreateFamilyAsync(
-            user.Id,
-            cancellationToken,
-            resolved == null ? null : new InitialSingleContext(resolved.GroupId, resolved.TenantId, activeScope!.Value),
-            authContext.IpAddress);
-
-        var claims = new AccessTokenClaims(
-            Sub: user.Id,
-            FamilyId: newSession.FamilyId,
-            PlatformRole: user.PlatformRole,
-            ViewMode: resolved == null ? ViewMode.NONE : ViewMode.SINGLE,
-            GroupId: resolved?.GroupId,
-            TenantId: resolved?.TenantId,
-            AllowedTenants: resolved == null ? Array.Empty<Guid>() : [resolved.TenantId],
-            ActiveScope: activeScope,
-            Roles: resolved?.Roles ?? Array.Empty<string>(),
-            Permissions: resolved?.Permissions ?? Array.Empty<string>(),
-            Act: null
-        );
-
-        var issuedToken = tokenIssuer.Issue(claims);
-
-        auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null, null, null);
-        if (resolved != null)
-        {
-            auditLog.Append(
-                AuditEventType.CONTEXT_SWITCHED,
-                user.Id,
-                null,
-                resolved.TenantId,
-                resolved.GroupId,
-                null,
-                new
-                {
-                    view_mode = ViewMode.SINGLE.ToString(),
-                    active_scope = activeScope!.Value.ToString()
-                });
-        }
-
+        auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
-
-        var userPayload = new
-        {
-            id = user.Id.ToString("D"),
-            email = user.Email,
-            name = user.Name,
-            platform_role = user.PlatformRole.ToString()
-        };
-        var contextsPayload = availableContexts.Select(c => new
-        {
-            group_id = c.GroupId.ToString("D"),
-            group_name = c.GroupName,
-            tenant_id = c.TenantId.ToString("D"),
-            cnpj = c.Cnpj,
-            legal_name = c.LegalName,
-            branch_type = c.BranchType.ToString(),
-            is_owner = c.IsOwner,
-            can_view_group = c.CanViewGroup,
-            available_scopes = c.AvailableScopes.Select(s => s.ToString()).ToArray(),
-            roles = c.Roles
-        }).ToArray();
-
-        if (resolved == null)
-        {
-            // RN-QW01.1: resposta idêntica à anterior à QW-01 (sem a chave "context").
-            return Results.Ok(new
-            {
-                access_token = issuedToken.AccessToken,
-                token_type = "Bearer",
-                expires_in = 900,
-                refresh_token = newSession.RefreshToken,
-                refresh_expires_in = 604800,
-                user = userPayload,
-                available_contexts = contextsPayload
-            });
-        }
 
         return Results.Ok(new
         {
@@ -235,18 +79,12 @@ public static class LoginEndpoint
             expires_in = 900,
             refresh_token = newSession.RefreshToken,
             refresh_expires_in = 604800,
-            user = userPayload,
-            available_contexts = contextsPayload,
-            context = new
+            user = new
             {
-                sub = user.Id.ToString("D"),
-                group_id = resolved.GroupId.ToString("D"),
-                tenant_id = resolved.TenantId.ToString("D"),
-                allowed_tenants = new[] { resolved.TenantId.ToString("D") },
-                view_mode = ViewMode.SINGLE.ToString(),
-                active_scope = activeScope!.Value.ToString(),
-                roles = issuedToken.Claims.Roles,
-                permissions = issuedToken.Claims.Permissions
+                id = user.Id.ToString("D"),
+                email = user.Email,
+                name = user.Name,
+                platform_role = user.PlatformRole.ToString()
             }
         });
     }
@@ -287,18 +125,7 @@ public static class LoginEndpoint
                 throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
             }
 
-            // QW-01: auto_context (boolean), target_tenant_id e target_scope (strings) são opcionais.
-            if (prop.Name is "auto_context")
-            {
-                if (prop.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                {
-                    throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-                }
-
-                continue;
-            }
-
-            if (prop.Name is not ("email" or "password" or "target_tenant_id" or "target_scope"))
+            if (prop.Name is not ("email" or "password"))
             {
                 throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
             }
@@ -320,30 +147,6 @@ public static class LoginEndpoint
         }
 
         return root;
-    }
-
-    // RN-QW01.2: alvo explícito vem completo (tenant + escopo) ou não vem.
-    private static (bool Auto, Guid? TenantId, OperationalScope? Scope) ParseContextRequest(JsonElement root)
-    {
-        var auto = root.TryGetProperty("auto_context", out var autoProp) && autoProp.ValueKind == JsonValueKind.True;
-        var hasTenant = root.TryGetProperty("target_tenant_id", out var tenantProp);
-        var hasScope = root.TryGetProperty("target_scope", out var scopeProp);
-
-        if (!hasTenant && !hasScope)
-        {
-            return (auto, null, null);
-        }
-
-        var scopeStr = hasScope ? scopeProp.GetString()! : string.Empty;
-        if (!hasTenant || !hasScope ||
-            !Guid.TryParseExact(tenantProp.GetString(), "D", out var tenantId) ||
-            scopeStr.Length == 0 || !char.IsLetter(scopeStr[0]) ||
-            !Enum.TryParse<OperationalScope>(scopeStr, false, out var scope))
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        return (auto, tenantId, scope);
     }
 
     private static (string Email, string Password) ValidateFormat(JsonElement root)

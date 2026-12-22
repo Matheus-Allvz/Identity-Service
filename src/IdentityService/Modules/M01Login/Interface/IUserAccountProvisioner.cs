@@ -16,14 +16,14 @@ public enum ReissueOutcome
 /// <summary>Resultado da reemissão (IF-02.3). Senha e validade só vêm preenchidas em <see cref="ReissueOutcome.Ok"/>.</summary>
 public sealed record ReissueResult(ReissueOutcome Outcome, string? TemporaryPassword, DateTimeOffset? TemporaryPasswordExpiresAt);
 
-/// <summary>M-01 é o único escritor de user_account (ADR-10); o M-05 chama estas operações pela interface.</summary>
+/// <summary>M-01 é o único escritor de user_account (ADR-10).</summary>
 public interface IUserAccountProvisioner
 {
     /// <summary>
     /// IF-02.2: adiciona um user_account ao contexto da transação do chamador, sem gravar nem fazer commit.
     /// E-mail já normalizado e nome já aparado. <paramref name="credentialMode"/> desconhecido lança <see cref="ArgumentException"/>.
     /// </summary>
-    /// <param name="platformRole">Papel de plataforma da conta (NEW-10, EP-20). O cadastro em tenant (EP-15) segue com <see cref="PlatformRole.NONE"/>.</param>
+    /// <param name="platformRole">Papel de plataforma da conta (EP-54).</param>
     CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode, PlatformRole platformRole = PlatformRole.NONE);
 
     /// <summary>

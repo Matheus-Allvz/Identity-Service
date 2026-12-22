@@ -9,7 +9,6 @@ using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using IdentityService.Modules.M14Eventos;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -36,19 +35,12 @@ public class M01AnonimizarUsuarioTests
         _fixture = fixture;
     }
 
-    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null,
-        bool eventoLigado = false) =>
+    private WebApplicationFactory<Program> Criar(string? connectionString = null, Action<IServiceCollection>? services = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
-            if (eventoLigado)
-            {
-                builder.UseSetting(UsuarioEventSettings.EnabledVariable, "true");
-            }
-
             builder.UseSetting("DB_CONNECTION_STRING", connectionString ?? _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<ISigningKey>(_signingKey);
@@ -86,20 +78,6 @@ public class M01AnonimizarUsuarioTests
     /// <summary>Ator da rota: precisa existir no banco (FK de <c>deleted_by</c>).</summary>
     private Task<Conta> SeedAdminAsync(string? connectionString = null) =>
         SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: connectionString);
-
-    private async Task<Guid> SeedTenantComMembroAsync(Guid userId)
-    {
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        await ExecAsync(_fixture.GetConnectionString(),
-            $"INSERT INTO economic_group (id, name, status, created_at, updated_at) VALUES ('{groupId}', 'Grupo Teste', 'ACTIVE', now(), now());" +
-            "INSERT INTO tenant (id, group_id, cnpj, legal_name, branch_type, geo_lat, geo_lng, status, created_at, updated_at) " +
-            $"VALUES ('{tenantId}', '{groupId}', '{Random.Shared.NextInt64(10_000_000_000_000, 99_999_999_999_999)}', 'Empresa Teste', 'HQ', 0, 0, 'ACTIVE', now(), now());" +
-            $"INSERT INTO tenant_scope (id, tenant_id, scope, is_active, created_at) VALUES ('{Guid.NewGuid()}', '{tenantId}', 'BUYER', true, now());" +
-            "INSERT INTO tenant_member (id, tenant_id, user_id, is_owner, can_view_group, status, created_at, updated_at) " +
-            $"VALUES ('{Guid.NewGuid()}', '{tenantId}', '{userId}', true, true, 'ACTIVE', now(), now());");
-        return tenantId;
-    }
 
     private static async Task ExecAsync(string cs, string sql)
     {
@@ -149,32 +127,15 @@ public class M01AnonimizarUsuarioTests
     private Task<long> CountAuditAsync(Guid userId, string eventType) =>
         ScalarAsync($"SELECT count(*) FROM auth_audit_log WHERE user_id = @id AND event_type::text = '{eventType}'", userId);
 
-    private Task<long> CountOutboxAsync(Guid userId) =>
-        ScalarAsync("SELECT count(*) FROM outbox_message WHERE partition_key = @id::text OR payload::text LIKE '%' || @id::text || '%'", userId);
-
     private Task<long> CountActiveRefreshAsync(Guid userId) =>
         ScalarAsync("SELECT count(*) FROM refresh_token WHERE user_id = @id AND status::text = 'ACTIVE'", userId);
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, ActorClaim? act = null,
-        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        // Invariantes do emissor (RN-95/RN-96): escopo só com contexto SINGLE; token com act não leva family_id.
-        var tenantId = scope == null ? (Guid?)null : Guid.NewGuid();
-        return issuer.Issue(new AccessTokenClaims(
-            Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
-            PlatformRole: role,
-            ViewMode: scope == null ? ViewMode.NONE : ViewMode.SINGLE,
-            GroupId: scope == null ? null : Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: tenantId == null ? [] : [tenantId.Value],
-            ActiveScope: scope,
-            Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -224,7 +185,6 @@ public class M01AnonimizarUsuarioTests
             Assert.Equal(code, await ErrorCode(response));
         }
     }
-
 
     private static Task<HttpResponseMessage> Anonymize(HttpClient client, string bearer, Guid target, string? rawBody = null)
     {
@@ -317,10 +277,10 @@ public class M01AnonimizarUsuarioTests
         var outro = await SeedAsync();
         var (a, b, c, d) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await InsertAuditAsync(a, "LOGIN_SUCCESS", alvo.Id, null, "198.51.100.1", "{\"email\":\"x@y\",\"reason\":\"r\"}");
-        await InsertAuditAsync(b, "MEMBER_UPDATED", alvo.Id, admin.Id, "203.0.113.5", "{\"old_name\":\"n\",\"new_email\":\"e\",\"note\":\"n\",\"status\":\"s\"}");
-        await InsertAuditAsync(c, "MEMBER_UPDATED", outro.Id, alvo.Id, "198.51.100.2", "{\"name\":\"n\",\"status\":\"s\"}");
+        await InsertAuditAsync(b, "USER_UPDATED", alvo.Id, admin.Id, "203.0.113.5", "{\"old_name\":\"n\",\"new_email\":\"e\",\"note\":\"n\",\"status\":\"s\"}");
+        await InsertAuditAsync(c, "USER_UPDATED", outro.Id, alvo.Id, "198.51.100.2", "{\"name\":\"n\",\"status\":\"s\"}");
         await InsertAuditAsync(d, "LOGIN_SUCCESS", outro.Id, null, "198.51.100.3", "{\"email\":\"keep@y\"}");
-        const string Resto = "SELECT md5(string_agg(concat_ws('|', id, event_type, user_id, actor_user_id, tenant_id, group_id, ticket_id, correlation_id, created_at), ',' ORDER BY id)) FROM auth_audit_log";
+        const string Resto = "SELECT md5(string_agg(concat_ws('|', id, event_type, user_id, actor_user_id, project_id, correlation_id, created_at), ',' ORDER BY id)) FROM auth_audit_log";
         var restoAntes = await TextAsync(Resto + " WHERE @id IS NOT NULL", alvo.Id);
         var totalAntes = await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE @id IS NOT NULL", alvo.Id);
         await using var factory = Criar();
@@ -362,14 +322,14 @@ public class M01AnonimizarUsuarioTests
         Assert.Equal("DELETED", (await EstadoAsync(alvo.Id)).Status);
     }
 
-    // ---- AC-015.10: auditoria e evento; conta já excluída mantém os dados da exclusão ----
+    // ---- AC-015.10: auditoria; conta já excluída mantém os dados da exclusão ----
 
     [Fact(Timeout = 120000)]
-    public async Task AC_015_10_ContaJaExcluida_GravaAuditoriaComTicketEEventoAnonymized()
+    public async Task AC_015_10_ContaJaExcluida_GravaAuditoriaComTicket()
     {
         var admin = await SeedAdminAsync();
         var alvo = await SeedAsync("SUSPENDED");
-        await using var factory = Criar(eventoLigado: true);
+        await using var factory = Criar();
         var client = factory.CreateClient();
         await Is(await DeleteUser(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
         var antes = await EstadoAsync(alvo.Id);
@@ -381,18 +341,14 @@ public class M01AnonimizarUsuarioTests
         Assert.Equal("SUSPENDED", depois.StatusBeforeDelete);
         Assert.Equal(antes.DeletedAt, depois.DeletedAt);
         Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_ANONYMIZED"));
-        Assert.Equal("TCK-77", await TextAsync("SELECT ticket_id FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id));
+        Assert.Equal("TCK-77", await TextAsync("SELECT metadata->>'ticket_id' FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id));
         var meta = await TextAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id);
+        Assert.DoesNotContain("@", meta);
         using (var doc = JsonDocument.Parse(meta))
         {
             Assert.True(doc.RootElement.GetProperty("request_found").GetBoolean());
             Assert.True(doc.RootElement.GetProperty("previously_deleted").GetBoolean());
         }
-
-        var payload = await TextAsync("SELECT payload::text FROM outbox_message WHERE topic = 'usuario_atualizado' AND partition_key = @id::text AND payload::text LIKE '%ANONYMIZED%'", alvo.Id);
-        Assert.DoesNotContain("@", payload);
-        Assert.Contains("\"change\":\"ANONYMIZED\"", payload.Replace(" ", ""));
-        Assert.Contains("\"status\":\"ANONYMIZED\"", payload.Replace(" ", ""));
     }
 
     // ---- AC-015.11: só PLATFORM_ADMIN ----
@@ -405,8 +361,7 @@ public class M01AnonimizarUsuarioTests
         await using var factory = Criar();
         var client = factory.CreateClient();
 
-        var tenantAdmin = Token(comum.Id, PlatformRole.NONE, scope: OperationalScope.TENANT_ADMIN, permissions: ["membro:editar", "auditoria:ler"]);
-        await Is(await Anonymize(client, tenantAdmin, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Anonymize(client, Token(comum.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         await Is(await Anonymize(client, Token(alvo.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         await Is(await client.PostAsync($"/api/v1/users/{alvo.Id:D}/anonymize", null), HttpStatusCode.Unauthorized);
         Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
@@ -431,20 +386,6 @@ public class M01AnonimizarUsuarioTests
         Assert.Empty(users);
     }
 
-    // ---- AC-015.13: act → 403 ----
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_015_13_TokenComAct_Recebe403SemAnonimizar()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync();
-        await using var factory = Criar();
-
-        await Is(await Anonymize(factory.CreateClient(), Token(admin.Id, act: new ActorClaim(admin.Id, "TCK-015")), alvo.Id),
-            HttpStatusCode.Forbidden, "ERR-CTX-007");
-        Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
-    }
-
     // ---- Regras do EP-47: corpo, inexistente, a si mesmo, repetição ----
 
     [Fact(Timeout = 120000)]
@@ -465,10 +406,8 @@ public class M01AnonimizarUsuarioTests
 
         await Is(await Anonymize(client, bearer, alvo.Id, "{}"), HttpStatusCode.NoContent);
         var audits = await CountAuditAsync(alvo.Id, "USER_ANONYMIZED");
-        var outbox = await CountOutboxAsync(alvo.Id);
         await Is(await Anonymize(client, bearer, alvo.Id), HttpStatusCode.NoContent);
         Assert.Equal(audits, await CountAuditAsync(alvo.Id, "USER_ANONYMIZED"));
-        Assert.Equal(outbox, await CountOutboxAsync(alvo.Id));
     }
 
     [Fact(Timeout = 120000)]

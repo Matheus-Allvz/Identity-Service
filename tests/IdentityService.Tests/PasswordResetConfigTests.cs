@@ -140,7 +140,6 @@ public class PasswordResetConfigTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", connectionString);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
@@ -276,7 +275,6 @@ public class PasswordResetConfigTests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         foreach (var (key, value) in settings)
         {
             psi.Environment[key] = value;

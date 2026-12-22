@@ -16,7 +16,7 @@ namespace IdentityService.Modules.M01Login.PasswordReset;
 /// <c>{ "email", "code", "new_password" }</c>, mesma ordem de validação, mesma verificação fictícia e mesmo limitador
 /// por IP. Código errado, vencido, esgotado, conta inexistente, sem convite ou <c>DELETED</c>: sempre o mesmo
 /// <c>401 ERR-AUTH-001</c>. Sucesso: grava a senha só se ainda há troca pendente e a C1 permite o status, limpa
-/// <c>must_change_password</c> e o prazo, apaga o código e grava <c>INVITE_ACCEPTED</c>; <c>204</c>.
+/// <c>must_change_password</c> e o prazo, destrava a conta, apaga o código e grava <c>INVITE_ACCEPTED</c>; <c>204</c>.
 /// </summary>
 public static class AcceptInviteEndpoint
 {
@@ -120,6 +120,8 @@ public static class AcceptInviteEndpoint
                     .SetProperty(u => u.MustChangePassword, false)
                     .SetProperty(u => u.TemporaryPasswordExpiresAt, (DateTimeOffset?)null)
                     .SetProperty(u => u.FailedLoginAttempts, 0)
+                    .SetProperty(u => u.LockedUntil, (DateTimeOffset?)null)
+                    .SetProperty(u => u.Status, u => u.Status == UserStatus.LOCKED ? UserStatus.ACTIVE : u.Status)
                     .SetProperty(u => u.UpdatedAt, now),
                     cancellationToken);
 
@@ -129,7 +131,7 @@ public static class AcceptInviteEndpoint
                 throw Invalid();
             }
 
-            auditLog.Append(AuditEventType.INVITE_ACCEPTED, userId, userId, null, null, null, new { });
+            auditLog.Append(AuditEventType.INVITE_ACCEPTED, userId, userId, null, new { });
             await dbContext.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
 

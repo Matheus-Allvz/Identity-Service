@@ -167,7 +167,7 @@ public static class EnvironmentConfigResolver
         }
 
         throw new FormatException(
-            "DB_SSLMODE/PGSSLMODE inválida: use disable, allow, prefer, require, verify-ca ou verify-full.");
+            "DB_SSLMODE, PGSSLMODE ou sslmode de DATABASE_URL com valor inválido: use disable, allow, prefer, require, verify-ca ou verify-full.");
     }
 
     private static string ParsePostgresUri(string databaseUrl, string? schema)
@@ -205,10 +205,9 @@ public static class EnvironmentConfigResolver
                 var key = Uri.UnescapeDataString(kv[0]);
                 var val = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : string.Empty;
 
-                if (key.Equals("sslmode", StringComparison.OrdinalIgnoreCase) &&
-                    Enum.TryParse<SslMode>(val, ignoreCase: true, out var sslMode))
+                if (key.Equals("sslmode", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
                 {
-                    builder.SslMode = sslMode;
+                    builder.SslMode = ParseSslMode(val.Trim());
                 }
             }
         }

@@ -21,16 +21,8 @@ public static class TokenHelper
         long iat,
         long exp,
         string platformRole = "NONE",
-        string viewMode = "NONE",
-        string? groupId = null,
-        string? tenantId = null,
-        IEnumerable<string>? allowedTenants = null,
-        string? activeScope = null,
-        IEnumerable<string>? roles = null,
-        IEnumerable<string>? permissions = null,
-        object? act = null,
         string issuer = "identity-service",
-        string audience = "b2b-platform")
+        string audience = "identity")
     {
         var dict = new Dictionary<string, object?>
         {
@@ -40,24 +32,12 @@ public static class TokenHelper
             ["exp"] = exp,
             ["iss"] = issuer,
             ["aud"] = audience,
-            ["platform_role"] = platformRole,
-            ["view_mode"] = viewMode,
-            ["group_id"] = groupId,
-            ["tenant_id"] = tenantId,
-            ["allowed_tenants"] = (allowedTenants ?? Array.Empty<string>()).ToArray(),
-            ["active_scope"] = activeScope,
-            ["roles"] = (roles ?? Array.Empty<string>()).ToArray(),
-            ["permissions"] = (permissions ?? Array.Empty<string>()).ToArray()
+            ["platform_role"] = platformRole
         };
 
         if (fid != null)
         {
             dict["fid"] = fid;
-        }
-
-        if (act != null)
-        {
-            dict["act"] = act;
         }
 
         var payloadJson = JsonSerializer.Serialize(dict, JsonOptions);

@@ -161,7 +161,6 @@ public class QaRobustezTests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = "SEGREDO-NAO-E-UMA-CHAVE-PEM";
 
         using var owned = OwnedProcess.Start(psi);
@@ -190,7 +189,6 @@ public class QaRobustezTests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = _fixture.GetConnectionString();
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = "SEGREDO-NAO-E-UMA-CHAVE-PEM";
         psi.Environment["LOG_FORMAT"] = "json";
 
@@ -256,7 +254,6 @@ public class QaRobustezTests
             builder.UseSetting("DB_CONNECTION_STRING", "Host=10.255.255.1;Port=5432;Database=x;Username=x;Password=x");
             builder.UseSetting("DB_CONNECT_TIMEOUT_SECONDS", "2");
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
         });
         var client = factory.CreateClient();
 

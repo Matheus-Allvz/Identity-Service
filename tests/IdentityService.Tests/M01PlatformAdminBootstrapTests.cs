@@ -123,6 +123,25 @@ public class M01PlatformAdminBootstrapTests
         Assert.DoesNotContain(password, ttyErr.ToString());
     }
 
+    // O login recusa essas senhas com 422 antes de conferir o hash: aceitá-las aqui trancaria o primeiro administrador.
+    [Theory]
+    [InlineData("Curta#1a")]
+    [InlineData("sem-maiuscula-1")]
+    [InlineData("SEM-MINUSCULA-1")]
+    [InlineData("Sem-Digito-Algum")]
+    [InlineData("SemEspecial12345")]
+    public void T002_HashPassword_SenhaForaDaPolitica_SaiComErroEARegraSemHashNemSenha(string weak)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        Assert.Equal(1, HashPasswordCommand.Run(new StringReader(weak), output, error, interactive: false));
+
+        Assert.Equal(string.Empty, output.ToString());
+        Assert.Contains("12 a 128 caracteres", error.ToString());
+        Assert.DoesNotContain(weak, error.ToString());
+    }
+
     [Fact(Timeout = 60000)]
     public async Task T002_HashPassword_ProcessoReal_PorPipe_NaoSobeOServidor()
     {
@@ -193,7 +212,6 @@ public class M01PlatformAdminBootstrapTests
             var result = PlatformAdminBootstrapSettings.Resolve(config);
             Assert.Equal(PlatformAdminBootstrapStatus.NotConfigured, result.Status);
             Assert.Empty(result.Problems);
-            Assert.False(result.IsValid);
         }
 
         // Válida, com nome informado (trim aplicado).
@@ -201,11 +219,10 @@ public class M01PlatformAdminBootstrapTests
         Assert.Equal(PlatformAdminBootstrapStatus.Valid, valid.Status);
         Assert.Equal("Fulana de Tal", valid.Name);
         Assert.Equal(hash, valid.PasswordHash);
-        Assert.True(valid.IsValid);
 
         // Nome nos limites (2 e 160 após o trim) é aceito.
-        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, " ab "))).IsValid);
-        Assert.True(PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, new string('x', 160)))).IsValid);
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, " ab "))).Status);
+        Assert.Equal(PlatformAdminBootstrapStatus.Valid, PlatformAdminBootstrapSettings.Resolve(Config((E, "a@b.co"), (H, hash), (N, new string('x', 160)))).Status);
 
         // Inválidas: cada caso cita o NOME da variável e nunca o valor.
         const string secretEmail = "pessoa.sigilosa@exemplo.test";
@@ -292,7 +309,6 @@ public class M01PlatformAdminBootstrapE2ETests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", connectionString);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             foreach (var (key, value) in settings)
             {
                 if (value is not null)
@@ -346,14 +362,19 @@ public class M01PlatformAdminBootstrapE2ETests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_001_3_ContaCriada_SemVinculoATenant()
+    public async Task AC_001_2_SchemaProprio_SobeCriaOAdminEOLoginFunciona()
     {
-        var cs = await NewDatabaseAsync();
-        await using var factory = CreateFactory(cs, (E, "sem.tenant@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
-        _ = factory.CreateClient();
+        // Como com DB_SCHEMA: quem prepara o banco só cria o schema, sem GRANT à mão.
+        var master = _fixture.GetConnectionString();
+        var name = $"identity_boot_{Guid.NewGuid():N}";
+        await ExecAsync(master, $"CREATE DATABASE \"{name}\"");
+        var cs = new NpgsqlConnectionStringBuilder(master) { Database = name, SearchPath = "identidade,public", Pooling = false }.ConnectionString;
+        await ExecAsync(cs, "CREATE SCHEMA identidade");
+        var password = NewPassword();
+        await using var factory = CreateFactory(cs, (E, "schema.admin@exemplo.test"), (H, new PasswordHasher().HashPassword(password)));
 
-        Assert.Equal("1", await AdminCount(cs));
-        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM tenant_member"));
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(factory.CreateClient(), "schema.admin@exemplo.test", password)).StatusCode);
+        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"));
     }
 
     [Fact(Timeout = 120000)]
@@ -469,9 +490,9 @@ public class M01PlatformAdminBootstrapE2ETests
         var userId = await ScalarAsync(cs, "SELECT id::text FROM user_account WHERE platform_role = 'PLATFORM_ADMIN'");
         Assert.Equal("1", await ScalarAsync(cs, "SELECT count(*) FROM auth_audit_log WHERE event_type = 'USER_CREATED'"));
         var audit = await ScalarAsync(cs,
-            "SELECT (user_id::text)||'|'||coalesce(actor_user_id::text,'null')||'|'||coalesce(tenant_id::text,'null')||'|'||coalesce(group_id::text,'null')||'|'||ip_address::text||'|'||(correlation_id <> '00000000-0000-0000-0000-000000000000')::text " +
+            "SELECT (user_id::text)||'|'||coalesce(actor_user_id::text,'null')||'|'||coalesce(project_id::text,'null')||'|'||ip_address::text||'|'||(correlation_id <> '00000000-0000-0000-0000-000000000000')::text " +
             "FROM auth_audit_log WHERE event_type = 'USER_CREATED'");
-        Assert.Equal($"{userId}|null|null|null|0.0.0.0|true", audit);
+        Assert.Equal($"{userId}|null|null|0.0.0.0|true", audit);
 
         var everything = await ScalarAsync(cs, "SELECT row_to_json(a)::text FROM auth_audit_log a WHERE event_type = 'USER_CREATED'");
         Assert.DoesNotContain(email, everything);
@@ -493,17 +514,6 @@ public class M01PlatformAdminBootstrapE2ETests
         Assert.Single(doc.RootElement.EnumerateObject());
         // Criada pela subida, e não por um administrador: sem ator.
         Assert.Equal("null", await ScalarAsync(cs, "SELECT coalesce(actor_user_id::text,'null') FROM auth_audit_log WHERE event_type = 'USER_CREATED'"));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_004_4_Criacao_NaoGravaEventoNaOutbox()
-    {
-        var cs = await NewDatabaseAsync();
-        await using var factory = CreateFactory(cs, (E, "sem.evento@exemplo.test"), (H, new PasswordHasher().HashPassword(NewPassword())));
-        _ = factory.CreateClient();
-
-        Assert.Equal("1", await AdminCount(cs));
-        Assert.Equal("0", await ScalarAsync(cs, "SELECT count(*) FROM outbox_message"));
     }
 
     // Usuário de aplicação sem privilégio próprio nas tabelas (só membro de identity_app, sem herdar os privilégios, como o svc_usuarios na AWS),
@@ -596,7 +606,6 @@ public class M01PlatformAdminBootstrapE2ETests
         psi.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         psi.Environment["DB_CONNECTION_STRING"] = connectionString;
         psi.Environment["REDIS_CONNECTION_STRING"] = _fixture.GetRedisConnectionString();
-        psi.Environment["KAFKA_BOOTSTRAP_SERVERS"] = _fixture.GetKafkaBootstrapServers();
         psi.Environment["JWT_RSA_PRIVATE_KEY_PEM"] = rsa.ExportPkcs8PrivateKeyPem();
         foreach (var (key, value) in settings)
         {
@@ -800,7 +809,7 @@ public class M01PlatformAdminBootstrapE2ETests
         => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
             .AddInMemoryCollection(values.ToDictionary(v => v.Key, v => v.Value)).Build();
 
-    // Provedor mínimo, igual ao do serviço no que o bootstrapper usa: contexto de autorização, auditoria e o DbContext com RLS.
+    // Provedor mínimo, igual ao do serviço no que o bootstrapper usa: contexto de autorização, auditoria e o DbContext.
     private IServiceProvider BuildServices(string connectionString)
     {
         var services = new ServiceCollection();
@@ -808,14 +817,7 @@ public class M01PlatformAdminBootstrapE2ETests
         services.AddLogging();
         services.AddScoped<IAuthContext, AuthContext>();
         services.AddScoped<IdentityService.Modules.M00Transversal.Audit.IAuditLog, IdentityService.Modules.M00Transversal.Audit.AuditLog>();
-        services.AddSingleton<IdentityService.Modules.M13Isolamento.Interface.ITenantIsolation, IdentityService.Modules.M13Isolamento.TenantIsolation>();
-        services.AddDbContext<IdentityService.Modules.M11Esquema.Persistence.IdentityDbContext>((sp, options) =>
-        {
-            var isolation = sp.GetRequiredService<IdentityService.Modules.M13Isolamento.Interface.ITenantIsolation>();
-            options.UseNpgsql(connectionString)
-                .UseSnakeCaseNamingConvention()
-                .AddInterceptors(isolation.CreateInterceptors(sp));
-        });
+        services.AddM11Esquema(Configuration(("DB_CONNECTION_STRING", connectionString)));
         return services.BuildServiceProvider();
     }
 }

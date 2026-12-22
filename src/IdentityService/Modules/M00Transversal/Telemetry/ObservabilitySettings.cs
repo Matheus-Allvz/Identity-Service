@@ -8,8 +8,7 @@ public static class ObservabilitySettings
 {
     public const string MetricsEnabledVariable = "METRICS_ENABLED";
     public const string LogFormatVariable = "LOG_FORMAT";
-    public const string DefaultServiceLabel = "usuarios-service";
-    public const string DefaultOtelServiceName = "identity-service";
+    public const string DefaultServiceLabel = "identity-service";
 
     public static bool IsMetricsEnabled(IConfiguration configuration)
     {
@@ -43,17 +42,10 @@ public static class ObservabilitySettings
         };
     }
 
-    /// <summary>Etiqueta <c>service</c> das métricas HTTP e campo service dos logs JSON: OTEL_SERVICE_NAME (a infraestrutura injeta usuarios-service) ou, sem ele, usuarios-service.</summary>
+    /// <summary>Nome do serviço nas métricas HTTP, nos logs JSON e no OTel: OTEL_SERVICE_NAME ou, sem ele, identity-service.</summary>
     public static string ServiceLabel(IConfiguration configuration)
     {
         var name = configuration["OTEL_SERVICE_NAME"];
         return string.IsNullOrWhiteSpace(name) ? DefaultServiceLabel : name.Trim();
-    }
-
-    /// <summary>service.name do OTel: OTEL_SERVICE_NAME quando definido; senão identity-service.</summary>
-    public static string OtelServiceName(IConfiguration configuration)
-    {
-        var name = configuration["OTEL_SERVICE_NAME"];
-        return string.IsNullOrWhiteSpace(name) ? DefaultOtelServiceName : name.Trim();
     }
 }

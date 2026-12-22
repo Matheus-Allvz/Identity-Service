@@ -6,7 +6,6 @@ using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
-using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
@@ -20,8 +19,7 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-007: a C1 em refresh, troca de contexto, impersonation e PATCH de status (pontos 8 a 12 do
-/// inventário da RFC-001, TDD §7). A conta entra com sessão válida enquanto <c>ACTIVE</c> e depois é gravada
+/// Gestão de usuários, T-007: a C1 em refresh, login e PATCH de status (inventário da RFC-001, TDD §7). A conta entra com sessão válida enquanto <c>ACTIVE</c> e depois é gravada
 /// <c>DELETED</c> direto no banco (com <c>deleted_at</c> e <c>status_before_delete</c>, como os checks exigem), sem
 /// passar por denylist: o que recusa é só a regra de status.
 /// </summary>
@@ -43,7 +41,6 @@ public class M08ContaExcluidaSessaoTests
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
-            builder.UseSetting("KAFKA_BOOTSTRAP_SERVERS", _fixture.GetKafkaBootstrapServers());
             builder.ConfigureTestServices(services => services.AddSingleton<ISigningKey>(_signingKey));
         });
 
@@ -86,21 +83,6 @@ public class M08ContaExcluidaSessaoTests
             "UPDATE user_account SET status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now() WHERE id = @id", c);
         cmd.Parameters.AddWithValue("id", id);
         Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
-    }
-
-    private async Task<(Guid GroupId, Guid TenantId)> SeedTenantComMembroAsync(Guid userId, bool isOwner = true)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-        var cnpj = string.Concat(Enumerable.Range(0, 14).Select(_ => (char)('0' + Random.Shared.Next(10))));
-        await using var db = _fixture.CreateDbContext();
-        db.EconomicGroups.Add(new EconomicGroup { Id = groupId, Name = "Grupo Teste", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
-        db.Tenants.Add(new Tenant { Id = tenantId, GroupId = groupId, Cnpj = cnpj, LegalName = "Tenant Teste", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
-        db.TenantScopes.Add(new TenantScope { Id = Guid.NewGuid(), TenantId = tenantId, Scope = OperationalScope.BUYER, IsActive = true, CreatedAt = now });
-        db.TenantMembers.Add(new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = userId, IsOwner = isOwner, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now });
-        await db.SaveChangesAsync();
-        return (groupId, tenantId);
     }
 
     private sealed record Estado(string Status, int FailedAttempts, bool HasLockedUntil, bool HasDeletedAt);
@@ -208,103 +190,24 @@ public class M08ContaExcluidaSessaoTests
         Assert.NotEqual(HttpStatusCode.OK, again.StatusCode);
     }
 
-    // ---- AC-005.6: token de acesso ainda válido e troca de contexto ----
+    // ---- RT-6: login ----
 
     [Fact(Timeout = 120000)]
-    public async Task AC_005_6_TrocaDeContexto_TokenDeAcessoAindaValidoDeContaExcluida_Recusada()
+    public async Task RT_6_Login_ContaExcluida_RecusadoComoInexistenteSemSessao()
     {
         var conta = await SeedAsync("ACTIVE");
-        var (groupId, tenantId) = await SeedTenantComMembroAsync(conta.Id);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var (access, _) = await LoginAsync(client, conta);
-
-        await ExcluirNoBancoAsync(conta.Id);
-
-        // Contexto único (SINGLE) e grupo (MACRO_GROUP): a regra de status recusa antes de olhar o alvo.
-        var single = await Send(client, HttpMethod.Post, "/api/v1/auth/switch-context", access,
-            new { view_mode = "SINGLE", target_scope = "BUYER", target_tenant_id = tenantId.ToString("D") });
-        Assert.Equal(HttpStatusCode.Forbidden, single.StatusCode);
-        Assert.Equal("ERR-AUTH-004", await ErrorCode(single));
-
-        var macro = await Send(client, HttpMethod.Post, "/api/v1/auth/switch-context", access,
-            new { view_mode = "MACRO_GROUP", target_scope = "BUYER", target_group_id = groupId.ToString("D"), target_tenants = new[] { tenantId.ToString("D") } });
-        Assert.Equal(HttpStatusCode.Forbidden, macro.StatusCode);
-        Assert.Equal("ERR-AUTH-004", await ErrorCode(macro));
-
-        Assert.Equal(0, await CountAuditAsync(conta.Id, "CONTEXT_SWITCHED"));
-        ContinuaExcluida(await EstadoAsync(conta.Id));
-    }
-
-    // ---- RT-6: contexto único (login com contexto SINGLE, explícito ou automático) ----
-
-    /// <summary>
-    /// O login com contexto único não chama o <c>CheckUserAsync</c>: a conta <c>DELETED</c> é recusada antes, pela C1
-    /// do login (<c>LoginEndpoint</c>, "TreatAsNonexistent"), antes do <c>SingleContextResolver</c>. A troca de
-    /// contexto SINGLE com token já emitido, que passa pelo <c>CheckUserAsync</c>, está no teste AC_005_6_.
-    /// </summary>
-    [Fact(Timeout = 120000)]
-    public async Task RT_6_LoginComContextoUnico_ContaExcluida_RecusadoComoInexistenteSemSessao()
-    {
-        var conta = await SeedAsync("ACTIVE");
-        var (_, tenantId) = await SeedTenantComMembroAsync(conta.Id);
         await ExcluirNoBancoAsync(conta.Id);
 
         await using var factory = Criar();
-        var client = factory.CreateClient();
+        var response = await Send(factory.CreateClient(), HttpMethod.Post, "/api/v1/auth/login", null,
+            new { email = conta.Email, password = conta.Password });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCode(response));
 
-        var explicito = await Send(client, HttpMethod.Post, "/api/v1/auth/login", null, new
-        {
-            email = conta.Email,
-            password = conta.Password,
-            target_tenant_id = tenantId.ToString("D"),
-            target_scope = "BUYER"
-        });
-        Assert.Equal(HttpStatusCode.Unauthorized, explicito.StatusCode);
-        Assert.Equal("ERR-AUTH-001", await ErrorCode(explicito));
-
-        var automatico = await Send(client, HttpMethod.Post, "/api/v1/auth/login", null, new
-        {
-            email = conta.Email,
-            password = conta.Password,
-            auto_context = true
-        });
-        Assert.Equal(HttpStatusCode.Unauthorized, automatico.StatusCode);
-        Assert.Equal("ERR-AUTH-001", await ErrorCode(automatico));
-
-        // Nenhuma sessão, nenhum contexto registrado, contador intacto e a conta continua DELETED.
+        // Nenhuma sessão, contador intacto e a conta continua DELETED.
         Assert.Empty(await RefreshStatusesAsync(conta.Id));
-        Assert.Equal(0, await CountAuditAsync(conta.Id, "CONTEXT_SWITCHED"));
         Assert.Equal(0, await CountAuditAsync(conta.Id, "LOGIN_SUCCESS"));
         ContinuaExcluida(await EstadoAsync(conta.Id));
-    }
-
-    // ---- RT-6: impersonation ----
-
-    [Fact(Timeout = 120000)]
-    public async Task RT_6_Impersonation_AlvoExcluido_RecusadoComoInexistente()
-    {
-        var operador = await SeedAsync("ACTIVE", platformRole: "SUPPORT_AGENT");
-        var alvo = await SeedAsync("ACTIVE");
-        var (_, tenantId) = await SeedTenantComMembroAsync(alvo.Id);
-        await ExcluirNoBancoAsync(alvo.Id);
-
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var (opAccess, _) = await LoginAsync(client, operador);
-
-        var response = await Send(client, HttpMethod.Post, "/api/v1/auth/impersonate", opAccess, new
-        {
-            target_user_id = alvo.Id.ToString("D"),
-            target_tenant_id = tenantId.ToString("D"),
-            target_scope = "BUYER",
-            ticket_id = "CHAMADO-7007"
-        });
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal("ERR-CTX-008", await ErrorCode(response));
-        Assert.Equal(0, await CountAuditAsync(alvo.Id, "IMPERSONATION_STARTED"));
-        ContinuaExcluida(await EstadoAsync(alvo.Id));
     }
 
     // ---- AC-009.5 + RT-6: PATCH de status global ----
@@ -330,35 +233,19 @@ public class M08ContaExcluidaSessaoTests
         Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_STATUS_CHANGED"));
     }
 
-    // ---- AC-009.5 + RT-6: PATCH de status por grupo ----
+    // ---- AC-009.5 + RT-6: PATCH de status por conta comum ----
 
-    /// <summary>
-    /// Caminho por grupo (TENANT_ADMIN com <c>usuario:suspender</c>): alvo inexistente responde <c>403 ERR-CTX-007</c>
-    /// (contrato anterior, a C9 fica falsa), e a conta excluída responde igual, para não se distinguir de inexistente.
-    /// O <c>404</c> é só do caminho global. O alvo é membro comum (não dono) do grupo: sem a C1 no endpoint, o PATCH
-    /// passaria e gravaria o vínculo.
-    /// </summary>
+    /// <summary>Conta comum recebe o mesmo <c>403 ERR-CTX-007</c> para conta excluída e inexistente: não dá para distinguir.</summary>
     [Theory(Timeout = 120000)]
     [InlineData("ACTIVE")]
     [InlineData("SUSPENDED")]
-    public async Task AC_009_5_RT_6_PatchDeStatusPorGrupo_ContaExcluida_403IgualAInexistenteENadaMuda(string novoStatus)
+    public async Task AC_009_5_RT_6_PatchDeStatusPorContaComum_ContaExcluida_403IgualAInexistenteENadaMuda(string novoStatus)
     {
-        var admin = await SeedAsync("ACTIVE");
+        var comum = await SeedAsync("ACTIVE");
         var alvo = await SeedAsync("ACTIVE", failedAttempts: 3);
-        var (groupId, tenantId) = await SeedTenantComMembroAsync(alvo.Id, isOwner: false);
         await ExcluirNoBancoAsync(alvo.Id);
 
-        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
-            Sub: admin.Id,
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: groupId,
-            TenantId: tenantId,
-            AllowedTenants: [tenantId],
-            ActiveScope: OperationalScope.TENANT_ADMIN,
-            Roles: [],
-            Permissions: ["usuario:suspender"])).AccessToken;
+        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(Sub: comum.Id, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE)).AccessToken;
 
         await using var factory = Criar();
         var client = factory.CreateClient();
@@ -373,10 +260,6 @@ public class M08ContaExcluidaSessaoTests
         Assert.Equal("ERR-CTX-007", await ErrorCode(excluida));
         ContinuaExcluida(await EstadoAsync(alvo.Id), failedAttempts: 3);
         Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_STATUS_CHANGED"));
-
-        await using var db = _fixture.CreateDbContext();
-        var vinculo = db.TenantMembers.Single(m => m.TenantId == tenantId && m.UserId == alvo.Id);
-        Assert.Equal(EntityStatus.ACTIVE, vinculo.Status);
     }
 
     // ---- RT-6: cadastro com o e-mail reservado por conta excluída (AC-005.10 completo é da T-017) ----
@@ -391,8 +274,8 @@ public class M08ContaExcluidaSessaoTests
         var client = factory.CreateClient();
         var (adminAccess, _) = await LoginAsync(client, admin);
 
-        var response = await Send(client, HttpMethod.Post, "/api/v1/platform/users", adminAccess,
-            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "SUPPORT_AGENT" });
+        var response = await Send(client, HttpMethod.Post, "/api/v1/users", adminAccess,
+            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("ERR-CTX-005", await ErrorCode(response));
