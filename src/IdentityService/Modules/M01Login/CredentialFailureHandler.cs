@@ -1,7 +1,5 @@
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
-using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -10,7 +8,7 @@ namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// Rotina de falha de credencial do login (contador e bloqueio na 5.ª falha), compartilhada com o EP-16.
-/// Código movido do LoginEndpoint, sem mudar comportamento: sempre termina em ERR-AUTH-001.
+/// Sempre termina em ERR-AUTH-001.
 /// </summary>
 public static class CredentialFailureHandler
 {
@@ -19,8 +17,6 @@ public static class CredentialFailureHandler
         DateTimeOffset now,
         IdentityDbContext dbContext,
         IAuditLog auditLog,
-        IDenylist denylist,
-        ISessionStore sessionStore,
         CancellationToken cancellationToken)
     {
         // C1: só ACTIVE/LOCKED contam falha. SUSPENDED e DELETED (defesa em profundidade) nunca viram LOCKED.
@@ -40,14 +36,12 @@ public static class CredentialFailureHandler
             throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
         }
 
-        // 5th failure -> Lock account
+        // 5.ª falha: trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
         user.Status = UserStatus.LOCKED;
         user.FailedLoginAttempts = 5;
         user.LockedUntil = now.AddSeconds(900);
         user.UpdatedAt = now;
 
-        await denylist.BlockUserAsync(user.Id, cancellationToken);
-        await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);
         auditLog.Append(AuditEventType.USER_LOCKED, user.Id, null, null, null);
 
         await dbContext.SaveChangesAsync(cancellationToken);

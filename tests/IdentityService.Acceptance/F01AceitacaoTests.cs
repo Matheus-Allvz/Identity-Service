@@ -211,7 +211,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             status: "ACTIVE",
             failedLoginAttempts: 4);
 
-        // Insere família pré-existente com token ACTIVE para verificar revogação IF-01.4
+        // Sessão já aberta: a trava não a derruba (AC-002.8)
         var rawRt = TokenHelper.GerarRefreshTokenAleatorio();
         var rtHash = TokenHelper.CalcularSha256Hex(rawRt);
         var agora = DateTimeOffset.UtcNow;
@@ -248,16 +248,16 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         Assert.False(reader.IsDBNull(2));
         await reader.CloseAsync();
 
-        // Valida Redis: denylist:user:{id} presente
+        // Valida Redis: denylist:user:{id} ausente
         var db = _fixture.RedisMultiplexer.GetDatabase();
         var userDenylist = await db.StringGetAsync($"denylist:user:{userId:D}");
-        Assert.True(userDenylist.HasValue);
+        Assert.False(userDenylist.HasValue);
 
-        // Valida revogação de famílias IF-01.4: tokens passam a REVOKED
+        // A sessão aberta continua ACTIVE
         await using var cmdRt = new NpgsqlCommand("SELECT status FROM refresh_token WHERE family_id = @fid", conn);
         cmdRt.Parameters.AddWithValue("fid", familyId);
         var rtStatus = (string)(await cmdRt.ExecuteScalarAsync())!;
-        Assert.Equal("REVOKED", rtStatus);
+        Assert.Equal("ACTIVE", rtStatus);
 
         // Valida Auditoria: USER_LOCKED
         await using var cmdAudit = new NpgsqlCommand("SELECT COUNT(*) FROM auth_audit_log WHERE event_type = 'USER_LOCKED' AND user_id = @id", conn);
@@ -498,7 +498,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
     [Trait("Critico", "sim")]
-    public async Task CA_04_3_ReusoDeTokenConsumidoRevogaFamiliaEAcionaDenylist()
+    public async Task CA_04_3_ReusoDeTokenConsumidoRevogaSoAFamilia_SemDenylist()
     {
         var userId = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
         var familyId = Guid.Parse("0192e2c0-00f1-7000-8000-0000000000f1");
@@ -564,6 +564,8 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         await using var cmdAudit = new NpgsqlCommand("SELECT COUNT(*) FROM auth_audit_log WHERE event_type = 'TOKEN_REUSE_DETECTED'", conn);
         var auditReuse = (long)(await cmdAudit.ExecuteScalarAsync())!;
         Assert.True(auditReuse >= 1);
+
+        Assert.False(await _fixture.RedisMultiplexer.GetDatabase().KeyExistsAsync($"denylist:user:{userId:D}"));
     }
 
     [Fact(Timeout = 60000)]
@@ -653,7 +655,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
     [Trait("Critico", "sim")]
-    public async Task CA_04_6_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso()
+    public async Task CA_04_6_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo()
     {
         var userId = Guid.NewGuid();
         var familyId = Guid.NewGuid();
@@ -684,15 +686,14 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             resultados[idx] = await _fixture.Client.SendAsync(req);
         });
 
-        // Um pedido obtém 200 e o outro obtém 401 ERR-AUTH-006
-        var statusCodes = resultados.Select(r => r.StatusCode).ToList();
-        Assert.Contains(HttpStatusCode.OK, statusCodes);
-        Assert.Contains(HttpStatusCode.Unauthorized, statusCodes);
+        // Quem perde a corrida cai na janela de repetição (ADR-27 §2.5): 200 para os dois, com um só token ativo
+        Assert.All(resultados, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
 
-        var failRes = resultados.First(r => r.StatusCode == HttpStatusCode.Unauthorized);
-        var failJson = await failRes.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(failJson);
-        Assert.Equal("ERR-AUTH-006", doc.RootElement.GetProperty("code").GetString());
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmdAtivos = new NpgsqlCommand("SELECT COUNT(*) FROM refresh_token WHERE family_id = @fid AND status = 'ACTIVE'", conn);
+        cmdAtivos.Parameters.AddWithValue("fid", familyId);
+        Assert.Equal(1L, (long)(await cmdAtivos.ExecuteScalarAsync())!);
     }
 
     [Fact(Timeout = 60000)]

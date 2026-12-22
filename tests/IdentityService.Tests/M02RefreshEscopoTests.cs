@@ -22,7 +22,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>C-135 (ADR-20): a revogação total derruba todas as sessões do usuário, no banco ou pela denylist.</summary>
+/// <summary>C-135 (ADR-27 §2.5): a revogação total derruba todas as sessões do usuário; a de uma sessão, só ela.</summary>
 [Trait("Fase", "F01")]
 [Collection("SharedContainers")]
 public class M02RefreshEscopoTests
@@ -100,8 +100,8 @@ public class M02RefreshEscopoTests
 
     [Theory(Timeout = 60000)]
     [InlineData(RevocationOperation.UserEverywhere, HttpStatusCode.Unauthorized, "ERR-AUTH-005")]
-    [InlineData(RevocationOperation.FamilyByAdmin, HttpStatusCode.Forbidden, "ERR-AUTH-004")]
-    public async Task RevogacaoTotal_TodasAsFamiliasContinuamCaindo(RevocationOperation op, HttpStatusCode statusB, string codeB)
+    [InlineData(RevocationOperation.FamilyByAdmin, HttpStatusCode.OK, null)]
+    public async Task Revogacao_TotalDerrubaTodasAsFamilias_DeUmaSoPreservaAOutra(RevocationOperation op, HttpStatusCode statusB, string? codeB)
     {
         var s = await SeedAsync();
         await using var app = CreateApp();
@@ -116,7 +116,7 @@ public class M02RefreshEscopoTests
         }
 
         Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-005"), await RefreshAsync(client, s.RawA));
-        // UserEverywhere revoga B no banco; FamilyByAdmin deixa B ACTIVE, mas a denylist total a recusa
+        // UserEverywhere revoga B no banco; FamilyByAdmin não toca em B
         Assert.Equal((statusB, codeB), await RefreshAsync(client, s.RawB));
     }
 

@@ -10,7 +10,7 @@ namespace IdentityService.Modules.M00Transversal.Audit;
 /// </summary>
 public static class AuditMetadataKeys
 {
-    /// <summary>Lista fechada de chaves pessoais; igual à da função <c>anonymize_user_audit</c> (migração AddUserManagement).</summary>
+    /// <summary>Lista fechada de chaves pessoais; igual à da função <c>anonymize_user_audit</c> (migração PersonalInitial).</summary>
     public static IReadOnlySet<string> PersonalKeys { get; } =
         Set("email", "name", "old_email", "new_email", "old_name", "new_name", "note");
 

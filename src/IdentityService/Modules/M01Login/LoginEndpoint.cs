@@ -2,7 +2,6 @@ using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M07Chaves.Interface;
@@ -22,7 +21,6 @@ public static class LoginEndpoint
         ISessionStore sessionStore,
         ITokenIssuer tokenIssuer,
         IAuditLog auditLog,
-        IDenylist denylist,
         TimeProvider timeProvider,
         IAuthContext authContext,
         CancellationToken cancellationToken)
@@ -72,8 +70,7 @@ public static class LoginEndpoint
 
         if (!isPasswordValid)
         {
-            await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, cancellationToken);
+            await CredentialFailureHandler.HandleAsync(user, now, dbContext, auditLog, cancellationToken);
         }
 
         // Password is valid

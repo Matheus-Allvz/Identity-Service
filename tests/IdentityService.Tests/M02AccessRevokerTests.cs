@@ -7,11 +7,11 @@ namespace IdentityService.Tests;
 
 public class M02AccessRevokerTests
 {
-    // Matriz do TDD §4.6.2: operação → (só uma família, denylist:user)
+    // Matriz da ADR-27 §2.5: operação → (só uma família, denylist:user)
     [Theory]
     [InlineData(RevocationOperation.UserEverywhere, false, true)]
     [InlineData(RevocationOperation.OwnFamily, true, false)]
-    [InlineData(RevocationOperation.FamilyByAdmin, true, true)]
+    [InlineData(RevocationOperation.FamilyByAdmin, true, false)]
     public void Matriz_DizOQueCadaOperacaoRevoga(RevocationOperation op, bool singleFamily, bool denylist)
     {
         var rule = RevocationMatrix.For(op);
@@ -48,7 +48,7 @@ public class M02AccessRevokerTests
     }
 
     [Fact]
-    public async Task FamilyByAdmin_RevogaAFamiliaEGravaDenylist()
+    public async Task FamilyByAdmin_RevogaAFamiliaSemDenylist()
     {
         var store = new FakeStore();
         var deny = new FakeDenylist();
@@ -56,7 +56,7 @@ public class M02AccessRevokerTests
         await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.FamilyByAdmin, Guid.NewGuid(), familyId: Guid.NewGuid());
 
         Assert.Equal(["family"], store.Calls);
-        Assert.Single(deny.Blocked);
+        Assert.Empty(deny.Blocked);
     }
 
     [Fact]

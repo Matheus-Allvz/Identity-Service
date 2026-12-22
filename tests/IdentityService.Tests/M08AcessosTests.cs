@@ -30,6 +30,7 @@ public class M08AcessosTests
 
     [Theory(Timeout = 60000)]
     [InlineData(UserStatus.ACTIVE, null)]
+    [InlineData(UserStatus.LOCKED, null)]
     [InlineData(UserStatus.SUSPENDED, "ERR-AUTH-004")]
     [InlineData(UserStatus.DELETED, "ERR-AUTH-004")]
     public async Task CA_18_4_Borda_VerificacaoUtilizadorSuspensoOuExcluido_CheckUserAsync(UserStatus status, string? errorCode)
@@ -46,6 +47,7 @@ public class M08AcessosTests
             Name = "Utilizador Teste 03",
             Status = status,
             PlatformRole = PlatformRole.NONE,
+            LockedUntil = status == UserStatus.LOCKED ? _timeProvider.GetUtcNow().AddMinutes(15) : null,
             DeletedAt = status == UserStatus.DELETED ? _timeProvider.GetUtcNow() : null,
             StatusBeforeDelete = status == UserStatus.DELETED ? UserStatus.ACTIVE : null
         });

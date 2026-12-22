@@ -13,7 +13,7 @@ namespace IdentityService.Modules.M02Refresh;
 /// EP-41 e EP-42 (REQ-012, TDD §4.4): <c>DELETE /api/v1/users/{user_id}/sessions/{session_id}</c> (204) e
 /// <c>DELETE /api/v1/users/{user_id}/sessions</c> (200 <c>{sessions_revoked}</c>). Autorização do EP-40: titular ou
 /// PLATFORM_ADMIN. A sessão é conferida contra o alvo <b>antes</b> do revogador: sessão inexistente ou de outro
-/// usuário → 404. Admin também derruba a denylist do usuário (matriz do C4); o titular, numa só sessão, não.
+/// usuário → 404. Revogar uma só sessão não grava a denylist do usuário, que derrubaria as outras (ADR-27 §2.5).
 /// </summary>
 public static class RevokeSessionEndpoint
 {

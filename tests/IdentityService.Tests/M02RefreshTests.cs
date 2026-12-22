@@ -171,7 +171,7 @@ public class M02RefreshTests
 
     [Fact(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    public async Task CA_04_3_Borda_ReusoDeTokenConsumidoRevogaFamiliaAcionaDenylistEEmiteEV04()
+    public async Task CA_04_3_Borda_ReusoDeTokenConsumidoRevogaSoAFamiliaEEmiteEV04()
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -240,11 +240,11 @@ public class M02RefreshTests
             Assert.NotNull(audit);
         }
 
-        // Verificar Redis
+        // Só esta sessão cai: nada de denylist da conta (ADR-27 §2.5)
         var redis = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
         var redisDb = redis.GetDatabase();
         var denylistVal = await redisDb.StringGetAsync($"denylist:user:{userId:D}");
-        Assert.True(denylistVal.HasValue);
+        Assert.False(denylistVal.HasValue);
     }
 
     [Fact(Timeout = 60000)]
@@ -352,7 +352,7 @@ public class M02RefreshTests
 
     [Fact(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    public async Task CA_04_6_Borda_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso()
+    public async Task CA_04_6_Borda_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo()
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -405,16 +405,12 @@ public class M02RefreshTests
         });
 
         var responses = await Task.WhenAll(task1, task2);
-        var statusCodes = responses.Select(r => r.StatusCode).ToList();
 
-        // Pelo oráculo de concorrência: um obtém 200 e outro falha com 401 ERR-AUTH-006 (ou ambos falham se colisão for reuso)
-        Assert.Contains(HttpStatusCode.OK, statusCodes);
-        Assert.Contains(HttpStatusCode.Unauthorized, statusCodes);
-
-        var errRes = responses.First(r => r.StatusCode == HttpStatusCode.Unauthorized);
-        var errJson = await errRes.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(errJson);
-        Assert.Equal("ERR-AUTH-006", doc.RootElement.GetProperty("code").GetString());
+        // Quem perde a corrida cai na janela de repetição (ADR-27 §2.5): 200 para os dois, com um só token ativo.
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        await using var check = _fixture.CreateDbContext();
+        Assert.Equal(1, await check.RefreshTokens.CountAsync(r => r.FamilyId == familyId && r.Status == RefreshTokenStatus.ACTIVE));
+        Assert.False(await check.AuthAuditLogs.AnyAsync(a => a.UserId == userId && a.EventType == AuditEventType.TOKEN_REUSE_DETECTED));
     }
 
     [Fact(Timeout = 60000)]

@@ -165,14 +165,14 @@ public class M02RevogarSessoesTests
     }
 
     // AC-012.4 (revogação): PLATFORM_ADMIN revoga uma e depois todas as sessões de outro usuário: 204/200, refresh 401,
-    // denylist gravada e SESSION_REVOKED com actor = admin.
+    // denylist só na revogação de todas e SESSION_REVOKED com actor = admin.
     [Fact(Timeout = 120000)]
     public async Task AC_012_4_PlatformAdminRevogaUmaETodas_Refresh401_AuditaComActorAdmin()
     {
         var alvo = await SeedUserAsync();
         var admin = await SeedUserAsync("PLATFORM_ADMIN");
         var (s1, raw1) = await SeedSessionAsync(alvo);
-        var (_, raw2) = await SeedSessionAsync(alvo);
+        var (s2, raw2) = await SeedSessionAsync(alvo);
         var (_, raw3) = await SeedSessionAsync(alvo);
         await using var factory = Criar();
         var client = factory.CreateClient();
@@ -180,13 +180,15 @@ public class M02RevogarSessoesTests
 
         Assert.Equal(HttpStatusCode.NoContent, (await Delete(client, token, alvo, s1)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw1));
-        Assert.True(await DenylistedAsync(alvo));
+        Assert.Equal("ACTIVE", await StatusOfAsync(s2));
+        Assert.False(await DenylistedAsync(alvo));
 
         var all = await Delete(client, token, alvo);
         Assert.Equal(HttpStatusCode.OK, all.StatusCode);
         Assert.Equal(2, JsonDocument.Parse(await all.Content.ReadAsStringAsync()).RootElement.GetProperty("sessions_revoked").GetInt32());
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw2));
         Assert.Equal(HttpStatusCode.Unauthorized, await RefreshAsync(client, raw3));
+        Assert.True(await DenylistedAsync(alvo));
 
         var audit = await AuditAsync(alvo);
         Assert.Equal(2, audit.Count);

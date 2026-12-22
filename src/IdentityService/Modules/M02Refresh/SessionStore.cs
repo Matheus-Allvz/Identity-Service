@@ -67,6 +67,10 @@ public class SessionStore : ISessionStore
 
     public async Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default)
     {
+        // Trava por pessoa, a mesma do refresh: sem ela, um token emitido no meio da revogação ficaria ativo.
+        await _dbContext.Database.ExecuteSqlAsync(
+            $"SELECT id FROM user_account WHERE id = (SELECT user_id FROM refresh_token WHERE family_id = {familyId} LIMIT 1) FOR NO KEY UPDATE",
+            cancellationToken);
         var now = _timeProvider.GetUtcNow();
         return await _dbContext.RefreshTokens
             .Where(r => r.FamilyId == familyId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED))
@@ -78,6 +82,8 @@ public class SessionStore : ISessionStore
 
     public async Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default)
     {
+        await _dbContext.Database.ExecuteSqlAsync(
+            $"SELECT id FROM user_account WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken);
         var now = _timeProvider.GetUtcNow();
         return await _dbContext.RefreshTokens
             .Where(r => r.UserId == userId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED))

@@ -1,7 +1,7 @@
 namespace IdentityService.Modules.M02Refresh.Interface;
 
 /// <summary>
-/// Operações que derrubam acesso. Cada uma tem uma linha fixa na matriz de revogação (TDD §4.6.2, ADR-20).
+/// Operações que derrubam acesso. Cada uma tem uma linha fixa na matriz de revogação (ADR-27 §2.5).
 /// </summary>
 public enum RevocationOperation
 {
@@ -11,21 +11,21 @@ public enum RevocationOperation
     /// <summary>EP-41 pelo titular: só a família, sem denylist.</summary>
     OwnFamily,
 
-    /// <summary>EP-41 por admin: a família, mais denylist.</summary>
+    /// <summary>EP-41 por admin: só a família, sem denylist. Separada da anterior pela métrica.</summary>
     FamilyByAdmin
 }
 
 /// <summary>O que uma operação revoga: escopo do refresh e se grava <c>denylist:user</c>.</summary>
 public readonly record struct RevocationRule(bool RefreshSingleFamily, bool WritesDenylist);
 
-/// <summary>Matriz do TDD §4.6.2 (operação → o que revoga), em um só lugar.</summary>
+/// <summary>Matriz da ADR-27 §2.5 (operação → o que revoga), em um só lugar.</summary>
 public static class RevocationMatrix
 {
     public static RevocationRule For(RevocationOperation operation) => operation switch
     {
         RevocationOperation.UserEverywhere => new(false, true),
         RevocationOperation.OwnFamily => new(true, false),
-        RevocationOperation.FamilyByAdmin => new(true, true),
+        RevocationOperation.FamilyByAdmin => new(true, false),
         _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, null)
     };
 }

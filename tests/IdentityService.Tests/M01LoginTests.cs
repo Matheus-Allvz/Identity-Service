@@ -265,11 +265,11 @@ public class M01LoginTests
             Assert.NotNull(audit);
         }
 
-        // Verificar denylist no Redis
+        // A trava não grava a denylist: as sessões abertas continuam (ADR-27 §2.5)
         var redis = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
         var redisDb = redis.GetDatabase();
         var denylistVal = await redisDb.StringGetAsync($"denylist:user:{userId:D}");
-        Assert.True(denylistVal.HasValue);
+        Assert.False(denylistVal.HasValue);
     }
 
     [Fact(Timeout = 60000)]

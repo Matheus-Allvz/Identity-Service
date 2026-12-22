@@ -1,7 +1,6 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Errors;
-using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
@@ -22,7 +21,6 @@ public static class ChangePasswordEndpoint
         IPasswordHasher passwordHasher,
         ISessionStore sessionStore,
         IAuditLog auditLog,
-        IDenylist denylist,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -79,8 +77,7 @@ public static class ChangePasswordEndpoint
         var readHash = user.PasswordHash;
         if (!passwordHasher.VerifyPassword(currentPassword, readHash))
         {
-            await CredentialFailureHandler.HandleAsync(
-                user, now, dbContext, auditLog, denylist, sessionStore, cancellationToken);
+            await CredentialFailureHandler.HandleAsync(user, now, dbContext, auditLog, cancellationToken);
         }
 
         // Passo 8: senha certa e conta SUSPENDED (sem alterar o banco).
