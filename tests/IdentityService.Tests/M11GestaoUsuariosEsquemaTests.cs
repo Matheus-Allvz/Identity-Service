@@ -11,7 +11,7 @@ using M11Module = IdentityService.Modules.M11Esquema.ModuleRegistration;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-002: a migração local <c>AddUserManagement</c> (conteúdo do Pedido 1, TDD §4.5) — checks da
+/// Gestão de usuários, T-002: o esquema do Pedido 1 (TDD §4.5), hoje na <c>PersonalInitial</c> — checks da
 /// exclusão lógica (REQ-005, ADR-19, ADR-26), <c>refresh_token.origin_ip</c> (REQ-012), tipos de auditoria, privilégios
 /// da aplicação e função <c>anonymize_user_audit</c> (REQ-015, ADR-25). Testes diretos no banco.
 /// </summary>
@@ -19,7 +19,6 @@ namespace IdentityService.Tests;
 [Collection("SharedContainers")]
 public class M11GestaoUsuariosEsquemaTests
 {
-    private const string PreviousMigration = "20261208101733_AddEmpresaAtualizadaTopic";
     private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdGVzdGU$aGFzaHRlc3Rl";
 
     private static readonly string[] AuditTypes =
@@ -41,10 +40,7 @@ public class M11GestaoUsuariosEsquemaTests
     public async Task RT_5_Migracao_AplicaEDesfazNoBancoDeTeste()
     {
         var cs = await CreateDatabaseAsync();
-        await MigrateToAsync(cs, "20261212212541_AddUserManagement");
-
-        Assert.Equal("1", await ScalarAsync(cs,
-            "SELECT count(*)::text FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserManagement'"));
+        await M11Module.MigrateDatabaseAsync(cs);
         Assert.Equal("5", await ScalarAsync(cs,
             "SELECT count(*)::text FROM information_schema.columns WHERE table_schema = current_schema() AND " +
             "((table_name = 'user_account' AND column_name IN ('deleted_at','deleted_by','anonymized_at','status_before_delete')) " +
@@ -60,17 +56,15 @@ public class M11GestaoUsuariosEsquemaTests
         Assert.Contains("char_length((origin_ip)::text) >= 2", await ScalarAsync(cs,
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_refresh_token_origin_ip'"));
 
-        // Desfaz: o esquema volta a ser exatamente o da migração anterior.
-        await MigrateToAsync(cs, PreviousMigration);
-        var viaPrevious = await CreateDatabaseAsync();
-        await MigrateToAsync(viaPrevious, PreviousMigration);
-        Assert.Equal(await SchemaFingerprintAsync(viaPrevious), await SchemaFingerprintAsync(cs));
+        // Desfaz: não sobra tabela do serviço nem a função.
+        await MigrateToAsync(cs, Migration.InitialDatabase);
+        Assert.Equal("__EFMigrationsHistory", await ScalarAsync(cs,
+            "SELECT string_agg(tablename, ',') FROM pg_tables WHERE schemaname = current_schema()"));
         Assert.Equal("", await ScalarAsync(cs, "SELECT coalesce(to_regprocedure('anonymize_user_audit(uuid)')::text, '')"));
 
         // E aplica de novo sem erro.
         await M11Module.MigrateDatabaseAsync(cs);
-        Assert.Equal("1", await ScalarAsync(cs,
-            "SELECT count(*)::text FROM \"__EFMigrationsHistory\" WHERE migration_id LIKE '%_AddUserManagement'"));
+        Assert.Equal("1", await ScalarAsync(cs, "SELECT count(*)::text FROM \"__EFMigrationsHistory\""));
     }
 
     [Fact(Timeout = 120000)]
@@ -334,14 +328,4 @@ public class M11GestaoUsuariosEsquemaTests
         cmd.CommandText = sql;
         return Convert.ToString(await cmd.ExecuteScalarAsync())!;
     }
-
-    // Colunas, CHECKs, índices, chaves estrangeiras, privilégios da aplicação, funções e permissões dos papéis.
-    private static Task<string> SchemaFingerprintAsync(string cs) => ScalarAsync(cs,
-        "SELECT (SELECT string_agg(table_name||'.'||column_name||':'||data_type||':'||is_nullable||':'||coalesce(column_default,''), ';' ORDER BY table_name, column_name) " +
-        "FROM information_schema.columns WHERE table_schema=current_schema()) " +
-        "|| '#' || (SELECT string_agg(conname||'='||pg_get_constraintdef(oid), ';' ORDER BY conname) FROM pg_constraint WHERE contype IN ('c','f')) " +
-        "|| '#' || (SELECT string_agg(indexname||'='||indexdef, ';' ORDER BY indexname) FROM pg_indexes WHERE schemaname=current_schema()) " +
-        "|| '#' || (SELECT string_agg(table_name||':'||privilege_type, ';' ORDER BY table_name, privilege_type) FROM information_schema.role_table_grants WHERE grantee='identity_app') " +
-        "|| '#' || coalesce((SELECT string_agg(proname, ';' ORDER BY proname) FROM pg_proc WHERE pronamespace = current_schema()::regnamespace), '') " +
-        "|| '#' || (SELECT string_agg(name||'='||array_to_string(permissions, ','), ';' ORDER BY name) FROM role)");
 }

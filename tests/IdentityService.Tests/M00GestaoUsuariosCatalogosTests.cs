@@ -88,8 +88,9 @@ public class M00GestaoUsuariosCatalogosTests
         AssertSet(["email", "name", "old_email", "new_email", "old_name", "new_name", "note"], AuditMetadataKeys.PersonalKeys);
 
         // A função anonymize_user_audit remove exatamente a mesma lista.
-        var migration = File.ReadAllText(FindRepoFile(
-            "src/IdentityService/Modules/M11Esquema/Persistence/Migrations/20261212212541_AddUserManagement.cs"));
+        // O nome do arquivo leva o horário da geração, que muda quando a migração é regenerada.
+        var migration = File.ReadAllText(Directory.GetFiles(
+            FindRepoFile("src/IdentityService/Modules/M11Esquema/Persistence/Migrations"), "*_PersonalInitial.cs").Single());
         var match = Regex.Match(migration, @"metadata - ARRAY\[(?<keys>[^\]]+)\]");
         Assert.True(match.Success);
         var functionKeys = Regex.Matches(match.Groups["keys"].Value, "'([a-z_]+)'").Select(m => m.Groups[1].Value);

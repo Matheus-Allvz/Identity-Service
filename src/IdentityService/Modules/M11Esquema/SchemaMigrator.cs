@@ -94,8 +94,7 @@ public static class SchemaMigrator
         if (!autoMigrate)
         {
             var message = $"{AutoMigrateVariable}=false e há {pending.Count} migração(ões) pendente(s): " +
-                          $"{string.Join(", ", pending)}. Aplique o DDL (ver Docs/DDL-AWS-AddUserProvisioning.sql e o " +
-                          "Alinhamento) ou habilite AUTO_MIGRATE. Nenhum DDL foi tentado.";
+                          $"{string.Join(", ", pending)}. Aplique as migrações ou habilite AUTO_MIGRATE. Nenhum DDL foi tentado.";
             logger?.LogError("{Message}", message);
             throw new InvalidOperationException(message);
         }

@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 {
     [DbContext(typeof(IdentityDbContext))]
-    [Migration("20261222135637_RemoveTenants")]
-    partial class RemoveTenants
+    [Migration("20261222142553_PersonalInitial")]
+    partial class PersonalInitial
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
