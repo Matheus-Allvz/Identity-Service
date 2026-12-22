@@ -190,6 +190,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-009
 - Done when: as regras da ADR-27 §2.6 valem, com `last_totp_step` atualizado por condição no banco.
 - Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
+- Requisito: senha certa sem o segundo fator não grava `LOGIN_SUCCESS`; o evento sai só quando a sessão nasce, senão o `last_login_at` da lista de contas mostra um acesso que não houve.
 - Gate: padrão.
 - Status: todo
 
@@ -243,7 +244,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-011, T-012
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
-- Requisito, antes desta tarefa: a exportação de dados traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
+- Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
 - Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
 - Gate: padrão.
 - Status: todo
@@ -258,6 +259,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
 - Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
 - Status: todo
 
@@ -267,6 +269,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-011, T-015
 - Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
+- Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
+- Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Gate: padrão.
 - Status: todo
 
@@ -426,3 +430,5 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-009 | `M00GestaoUsuariosGuardiaoTests.cs`: `RT_1_Matriz_SoPlatformAdmin` | A regra que recebia o papel pronto saiu; `T004_FiltroDeAdministracao_SemToken401_SemPapel403` cobre os dois casos com o papel do banco |
 | T-009 | Mudam de sentido: em `M00GestaoUsuariosGuardiaoTests.cs`, `RT_1_Matriz_Titular` põe o papel no banco e o contrário dele no token, e `RT_3_...` deixa de pôr papel no token; em `ArquiteturaEscritaTests.cs`, o detector exige `await WriteGuard.RequireSelfAsync(httpContext, ...)` | As rotas do titular conferem conta, sessão e papel no banco |
 | T-009 | Só montagem. Revogam ou mudam status dentro de transação: `M02RefreshTests.cs`, `M02RefreshEscopoTests.cs`, `M10EstadoUsuarioTests.cs` (`T009_RevogadorContaFamiliasEmVezDeLinhas`), `M01LoginTests.cs` (`CA_01_7_Borda_...`) e `F01AceitacaoTests.cs` (`CA_04_7_...`). Gravam a sessão do token (`OpenSession`): `M00ExportarDadosTests.cs`, `M01EditarNomeTests.cs`, `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M02ListarSessoesTests.cs` e `M02RevogarSessoesTests.cs`, onde `AC_012_6_AC_012_7_...` pede com uma das duas sessões contadas. As listas fechadas de rotas ganham `GET /api/v1/users` | A trava da conta exige transação; token sem sessão no banco dá 401 |
+| Revisão da F2 | `M01RegraStatusContaTests.cs`: só as asserções de `CountsPasswordFailureFilter` em `P2_conta_falha_de_senha` e de `CanReceiveCodeFilter` em `P4_recebe_codigo`; os dois testes seguem com a versão em memória | Os dois filtros só tinham chamador em teste e saíram |
+| Revisão da F2 | Nenhum removido. `M01ExcluirUsuarioTests.cs` (`AC_005_17_...`) e `M01AnonimizarUsuarioTests.cs` (`AC_015_6_...`) ganham um administrador com convite pendente, que não conta | Acréscimo, nada saiu |
