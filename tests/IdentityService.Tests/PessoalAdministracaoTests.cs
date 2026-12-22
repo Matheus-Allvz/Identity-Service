@@ -64,16 +64,20 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         foreach (var (method, path) in routes)
         {
             // Nem sobre a própria conta: ser o titular não abre rota de administração.
-            var refused = await SendAsync(client, method, path, userId, userToken);
-            Assert.True(refused.Status == HttpStatusCode.Forbidden, $"{method} {path}: {refused.Status} para conta comum");
-            Assert.Equal("ERR-CTX-007", refused.Code);
+            // E a recusa vem antes da validação: id malformado também é 403.
+            foreach (var target in new[] { userId.ToString("D"), "nao-e-uuid" })
+            {
+                var refused = await SendAsync(client, method, path, target, userToken);
+                Assert.True(refused.Status == HttpStatusCode.Forbidden, $"{method} {path} ({target}): {refused.Status} para conta comum");
+                Assert.Equal("ERR-CTX-007", refused.Code);
+            }
 
-            var anonymous = await SendAsync(client, method, path, userId, null);
+            var anonymous = await SendAsync(client, method, path, userId.ToString("D"), null);
             Assert.True(anonymous.Status == HttpStatusCode.Unauthorized, $"{method} {path}: {anonymous.Status} sem token");
             Assert.Equal("ERR-AUTH-002", anonymous.Code);
 
             // Com o papel, passa do filtro: alvo inexistente ou corpo vazio é problema do handler.
-            var admin = await SendAsync(client, method, path, Guid.NewGuid(), adminToken);
+            var admin = await SendAsync(client, method, path, Guid.NewGuid().ToString("D"), adminToken);
             Assert.True(admin.Status is HttpStatusCode.NotFound or HttpStatusCode.BadRequest, $"{method} {path}: {admin.Status} para o administrador");
         }
     }
@@ -151,9 +155,9 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     private static async Task<string> LoginTokenAsync(HttpClient client, string email) =>
         (await PostAsync(client, "/api/v1/auth/login", new { email, password = Password })).Body.GetProperty("access_token").GetString()!;
 
-    private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string method, string path, Guid userId, string? token)
+    private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string method, string path, string userId, string? token)
     {
-        var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{user_id}", userId.ToString("D")));
+        var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{user_id}", userId));
         if (token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

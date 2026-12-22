@@ -12,61 +12,68 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Teste de arquitetura da autorização (ADR-27 §2.2): toda rota de escrita (POST, PUT, PATCH, DELETE) registrada no
-/// serviço está no grupo de administração, ou o handler chama <c>WriteGuard.RequireSelf</c>, ou está na lista fechada
-/// das rotas que agem sem token ou só sobre a própria sessão. Rota nova fora disso quebra este teste.
+/// Teste de arquitetura da autorização (ADR-27 §2.2): toda rota registrada no serviço, de leitura ou de escrita, está
+/// no grupo de administração, ou o handler chama <c>WriteGuard.RequireSelf</c>, ou está na lista fechada das anônimas e
+/// das que agem só sobre a própria sessão. Rota nova fora disso quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
 [Collection("SharedContainers")]
 public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
 {
-    // Rotas sem token: a credencial (senha, código ou refresh token) vem no corpo.
-    private static readonly string[] AnonymousHandlers =
+    private static readonly string[] AnonymousRoutes =
     [
-        "AcceptInviteEndpoint", "ChangePasswordEndpoint", "ConfirmPasswordResetEndpoint", "LoginEndpoint",
-        "RefreshEndpoint", "RequestPasswordResetEndpoint",
+        "GET /.well-known/jwks.json", "GET /health", "GET /health/live", "GET /health/ready", "GET /metrics",
+        "GET /openapi.json", "GET /swagger",
+        // A credencial (senha, código ou refresh token) vem no corpo.
+        "POST /api/v1/auth/change-password", "POST /api/v1/auth/invite/accept", "POST /api/v1/auth/login",
+        "POST /api/v1/auth/password-reset/confirm", "POST /api/v1/auth/password-reset/request", "POST /api/v1/auth/refresh",
     ];
 
-    // Encerra só a sessão do token apresentado: não há alvo a autorizar.
-    private const string OwnSessionHandler = "LogoutEndpoint";
+    // Exigem token e agem só sobre ele ou sobre a sessão dele: não há alvo a autorizar.
+    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "POST /api/v1/auth/logout"];
 
-    private static readonly string[] WriteMethods = ["POST", "PUT", "PATCH", "DELETE"];
+    private static readonly string[] OwnerRoutes =
+    [
+        "DELETE /api/v1/users/{user_id}/sessions", "DELETE /api/v1/users/{user_id}/sessions/{session_id}",
+        "GET /api/v1/users/{user_id}/data-export", "GET /api/v1/users/{user_id}/sessions",
+        "PATCH /api/v1/users/{user_id}", "POST /api/v1/users/{user_id}/anonymization-request",
+        "POST /api/v1/users/{user_id}/email-change", "POST /api/v1/users/{user_id}/email-change/confirm",
+    ];
 
     private static readonly Regex CallsRequireSelf = new(@"WriteGuard\.RequireSelf\(", RegexOptions.Compiled);
 
     [Fact]
-    public async Task Toda_rota_de_escrita_autenticada_e_de_administracao_ou_do_titular()
+    public async Task Toda_rota_autenticada_e_de_administracao_ou_do_titular()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+            builder.UseSetting("METRICS_ENABLED", "true"); // sem isso a rota /metrics não existe
             builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(new TestSigningKey("key-2026-01")));
         });
         var modules = Path.Combine(FindRepoRoot(), "src", "IdentityService", "Modules");
 
         var unguarded = new List<string>();
         var owner = new List<string>();
-        foreach (var endpoint in factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>())
+        foreach (var endpoint in factory.Services.GetRequiredService<EndpointDataSource>().Endpoints)
         {
-            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [];
-            if (!methods.Any(WriteMethods.Contains) || endpoint.Metadata.GetMetadata<RequirePlatformAdmin>() is not null)
+            if (endpoint.Metadata.GetMetadata<RequirePlatformAdmin>() is not null)
                 continue;
 
-            var handler = endpoint.Metadata.GetRequiredMetadata<MethodInfo>().DeclaringType!.Name;
-            var file = Directory.EnumerateFiles(modules, handler + ".cs", SearchOption.AllDirectories).SingleOrDefault();
-            if (file is not null && CallsRequireSelf.IsMatch(File.ReadAllText(file)))
-                owner.Add(handler);
-            else
-                unguarded.Add(handler);
+            // Sem HttpMethodMetadata a rota aceita qualquer método: aparece como "*" e não casa com as listas.
+            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"];
+            var path = (endpoint as RouteEndpoint)?.RoutePattern.RawText ?? endpoint.DisplayName;
+            var handler = endpoint.Metadata.GetMetadata<MethodInfo>()?.DeclaringType?.Name;
+            var file = Directory.EnumerateFiles(modules, "*.cs", SearchOption.AllDirectories)
+                .SingleOrDefault(f => Path.GetFileNameWithoutExtension(f) == handler);
+            var guarded = file is not null && CallsRequireSelf.IsMatch(File.ReadAllText(file));
+            (guarded ? owner : unguarded).AddRange(methods.Select(m => $"{m} {path}"));
         }
 
-        Assert.Equal(AnonymousHandlers.Append(OwnSessionHandler).Order(StringComparer.Ordinal), unguarded.Order(StringComparer.Ordinal));
-        Assert.Equal(
-            ["AnonymizationRequestEndpoint", "ConfirmEmailChangeEndpoint", "RequestEmailChangeEndpoint",
-             "RevokeAllSessionsEndpoint", "RevokeSessionEndpoint", "UpdateUserEndpoint"],
-            owner.Order(StringComparer.Ordinal));
+        Assert.Equal(AnonymousRoutes.Concat(OwnSessionRoutes).Order(StringComparer.Ordinal), unguarded.Order(StringComparer.Ordinal));
+        Assert.Equal(OwnerRoutes, owner.Order(StringComparer.Ordinal));
     }
 
     [Theory]

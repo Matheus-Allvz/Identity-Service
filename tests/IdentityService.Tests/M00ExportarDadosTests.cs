@@ -26,6 +26,7 @@ namespace IdentityService.Tests;
 public class M00ExportarDadosTests
 {
     private const string Password = "PasswordSegura123!";
+    private static readonly Guid Project = Guid.Parse("01900000-0000-7000-8000-0000000000f1");
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
     private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 4, 19, 12, 0, 0, TimeSpan.Zero));
@@ -71,17 +72,17 @@ public class M00ExportarDadosTests
 
         Audit(db, AuditEventType.LOGIN_SUCCESS, target, null, now.AddMinutes(-3), "{\"code\":\"123\"}");
         Audit(db, AuditEventType.USER_UPDATED, target, pa, now.AddMinutes(-2),
-            "{\"field\":\"name\",\"old_name\":\"A\",\"new_name\":\"B\",\"password_hash\":\"h\",\"token\":\"t\"}");
+            "{\"field\":\"name\",\"old_name\":\"A\",\"new_name\":\"B\",\"password_hash\":\"h\",\"token\":\"t\"}", Project);
         Audit(db, AuditEventType.SESSIONS_LISTED, other, target, now.AddMinutes(-1), "{\"sessions_count\":1}");
         Audit(db, AuditEventType.LOGIN_SUCCESS, other, null, now.AddMinutes(-1), "{}");
         await db.SaveChangesAsync();
         return new Scenario(pa, target, other, hash);
     }
 
-    private static void Audit(IdentityDbContext db, AuditEventType type, Guid? user, Guid? actor, DateTimeOffset at, string metadata) =>
+    private static void Audit(IdentityDbContext db, AuditEventType type, Guid? user, Guid? actor, DateTimeOffset at, string metadata, Guid? project = null) =>
         db.AuthAuditLogs.Add(new AuthAuditLog
         {
-            Id = Guid.CreateVersion7(at), EventType = type, UserId = user, ActorUserId = actor,
+            Id = Guid.CreateVersion7(at), EventType = type, UserId = user, ActorUserId = actor, ProjectId = project,
             IpAddress = "203.0.113.9", CorrelationId = Guid.NewGuid(), Metadata = metadata, CreatedAt = at
         });
 
@@ -127,6 +128,7 @@ public class M00ExportarDadosTests
         var events = body.GetProperty("audit_events").EnumerateArray().ToArray();
         Assert.Equal(["SESSIONS_LISTED", "USER_UPDATED", "LOGIN_SUCCESS"], events.Select(e => e.GetProperty("event_type").GetString()));
         Assert.All(events, e => Assert.Equal("203.0.113.9", e.GetProperty("ip_address").GetString()));
+        Assert.Equal([null, Project.ToString("D"), null], events.Select(e => e.GetProperty("project_id").GetString()));
         Assert.False(body.GetProperty("audit_events_truncated").GetBoolean());
 
         Assert.Equal(["SELF"], await ExportAuditAsync(s.Target));

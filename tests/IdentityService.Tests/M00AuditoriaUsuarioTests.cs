@@ -25,6 +25,7 @@ namespace IdentityService.Tests;
 public class M00AuditoriaUsuarioTests
 {
     private const string Password = "PasswordSegura123!";
+    private static readonly Guid Project = Guid.Parse("01900000-0000-7000-8000-0000000000f1");
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
     private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 4, 19, 12, 0, 0, TimeSpan.Zero));
@@ -74,16 +75,16 @@ public class M00AuditoriaUsuarioTests
         Audit(db, AuditEventType.USER_UNLOCKED, target, pa, now.AddMinutes(-3), "{}");
         Audit(db, AuditEventType.USER_UPDATED, target, pa, now.AddMinutes(-2),
             "{\"field\":\"name\",\"old_name\":\"A\",\"new_name\":\"B\",\"password\":\"p\",\"password_hash\":\"h\",\"token\":\"t\",\"email\":\"e@x\"}");
-        Audit(db, AuditEventType.SESSION_REVOKED, target, pa, now.AddMinutes(-1), "{\"scope\":\"ALL\",\"sessions_revoked\":2,\"code\":\"9\"}");
+        Audit(db, AuditEventType.SESSION_REVOKED, target, pa, now.AddMinutes(-1), "{\"scope\":\"ALL\",\"sessions_revoked\":2,\"code\":\"9\"}", Project);
         Audit(db, AuditEventType.LOGIN_SUCCESS, other, null, now.AddMinutes(-1), "{}");
         await db.SaveChangesAsync();
         return new Scenario(pa, target, other);
     }
 
-    private static void Audit(IdentityDbContext db, AuditEventType type, Guid? user, Guid? actor, DateTimeOffset at, string metadata) =>
+    private static void Audit(IdentityDbContext db, AuditEventType type, Guid? user, Guid? actor, DateTimeOffset at, string metadata, Guid? project = null) =>
         db.AuthAuditLogs.Add(new AuthAuditLog
         {
-            Id = Guid.CreateVersion7(at), EventType = type, UserId = user, ActorUserId = actor,
+            Id = Guid.CreateVersion7(at), EventType = type, UserId = user, ActorUserId = actor, ProjectId = project,
             IpAddress = "203.0.113.9", CorrelationId = Guid.NewGuid(), Metadata = metadata, CreatedAt = at
         });
 
@@ -156,6 +157,8 @@ public class M00AuditoriaUsuarioTests
         var body = await OkAsync(await PlatformClient(app, s).GetAsync(Url(s.Target)));
         Assert.Equal(5, body.GetProperty("total_items").GetInt64());
         Assert.All(body.GetProperty("items").EnumerateArray(), i => Assert.Equal("203.0.113.9", i.GetProperty("ip_address").GetString()));
+        Assert.Equal([Project.ToString("D"), null, null, null, null],
+            body.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("project_id").GetString()));
     }
 
     [Fact(Timeout = 120000)]
