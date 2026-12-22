@@ -339,3 +339,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-003 | `M01ExcluirUsuarioTests.cs`: linha `[InlineData("SUPPORT_AGENT")]` de `AC_005_2` (o caso `NONE` já existia); `AC_005_13` deixa de ser `[Theory]` e prova a conta `NONE` | Papel `SUPPORT_AGENT` |
 | T-003 | `TelemetryTests.cs`: casos de token de personificação e de serviço de `CA_NEW07_1` | M06Impersonation e M16ContasServico |
 | T-003 | `F01AceitacaoTests.cs`: `CA_Introspect_TokenValido_RetornaActiveTrueEWarningEHeader`, `CA_Introspect_TokenInvalidoOuRevogado_RetornaActiveFalse` | `IntrospectEndpoint` |
+| T-003 | `M01ContasPlataformaTests.cs`: casos `SUPPORT_AGENT` de `AC_012_1` (segunda conta do laço), `AC_012_5` (chamador), `AC_013_1` (reemissão cobre um papel) e `AC_013_2` (chamador, junto do caso `act`) | Papel `SUPPORT_AGENT` |
+| T-003 | `M04GrupoEconomicoTests.cs`: chamadores `SUPPORT_AGENT` e `act` de `AC_011_3` | Papel `SUPPORT_AGENT` e claim `act` |
+| T-003 | `M12EstadoTenantTests.cs` e `F03AceitacaoTests.cs`: linha `SUPPORT_AGENT` de `CA_09_3` trocada por conta sem papel | Papel `SUPPORT_AGENT` |
+| T-003 | `M07ChavesTests.cs`: asserção de `FamilyId` nulo em `CA_11_5` (o tipo não permite mais) | M16ContasServico |

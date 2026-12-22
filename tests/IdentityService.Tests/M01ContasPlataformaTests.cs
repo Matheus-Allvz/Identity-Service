@@ -155,37 +155,32 @@ public class M01ContasPlataformaTests
         await app.StartAsync();
         var client = ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN));
 
-        foreach (var (email, role, expected) in new[]
-        {
-            ("  Suporte.Um@Example.TEST ", "PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN),
-            ("segundo.admin@example.test", "PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN)
-        })
-        {
-            var response = await CreateAsync(client, Body(email, "  Pessoa Da Equipe  ", role));
+        const string email = "  Suporte.Um@Example.TEST ";
 
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var root = doc.RootElement;
-            var userId = Guid.Parse(root.GetProperty("user_id").GetString()!);
-            Assert.Equal(email.Trim().ToLowerInvariant(), root.GetProperty("email").GetString());
-            Assert.Equal("Pessoa Da Equipe", root.GetProperty("name").GetString());
-            Assert.Equal(role, root.GetProperty("platform_role").GetString());
-            Assert.True(root.GetProperty("must_change_password").GetBoolean());
-            var password = root.GetProperty("temporary_password").GetString()!;
-            Assert.NotEmpty(password);
-            var expiresAt = DateTimeOffset.Parse(root.GetProperty("temporary_password_expires_at").GetString()!);
-            Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), expiresAt, TimeSpan.FromSeconds(2));
+        var response = await CreateAsync(client, Body(email, "  Pessoa Da Equipe  "));
 
-            await using var db = _fixture.CreateDbContext();
-            var stored = await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId);
-            Assert.Equal(expected, stored.PlatformRole);
-            Assert.Equal(UserStatus.ACTIVE, stored.Status);
-            Assert.True(stored.MustChangePassword);
-            Assert.False(await db.TenantMembers.IgnoreQueryFilters().AnyAsync(m => m.UserId == userId)); // sem vínculo a tenant
-            // A senha só existe na resposta: nada dela na linha gravada (só o hash).
-            Assert.DoesNotContain(password, stored.PasswordHash);
-        }
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        var userId = Guid.Parse(root.GetProperty("user_id").GetString()!);
+        Assert.Equal(email.Trim().ToLowerInvariant(), root.GetProperty("email").GetString());
+        Assert.Equal("Pessoa Da Equipe", root.GetProperty("name").GetString());
+        Assert.Equal("PLATFORM_ADMIN", root.GetProperty("platform_role").GetString());
+        Assert.True(root.GetProperty("must_change_password").GetBoolean());
+        var password = root.GetProperty("temporary_password").GetString()!;
+        Assert.NotEmpty(password);
+        var expiresAt = DateTimeOffset.Parse(root.GetProperty("temporary_password_expires_at").GetString()!);
+        Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), expiresAt, TimeSpan.FromSeconds(2));
+
+        await using var db = _fixture.CreateDbContext();
+        var stored = await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == userId);
+        Assert.Equal(PlatformRole.PLATFORM_ADMIN, stored.PlatformRole);
+        Assert.Equal(UserStatus.ACTIVE, stored.Status);
+        Assert.True(stored.MustChangePassword);
+        Assert.False(await db.TenantMembers.IgnoreQueryFilters().AnyAsync(m => m.UserId == userId)); // sem vínculo a tenant
+        // A senha só existe na resposta: nada dela na linha gravada (só o hash).
+        Assert.DoesNotContain(password, stored.PasswordHash);
     }
 
     [Fact(Timeout = 120000)]

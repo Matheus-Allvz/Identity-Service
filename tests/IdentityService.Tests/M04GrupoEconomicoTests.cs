@@ -110,8 +110,6 @@ public class M04GrupoEconomicoTests
         return seed;
     }
 
-    private static readonly Guid actTenant = Guid.NewGuid();
-
     private string TokenFor(Guid sub, PlatformRole role) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
             Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: role, ViewMode: ViewMode.NONE,

@@ -6,8 +6,8 @@ namespace IdentityService.Tests;
 /// <summary>
 /// Gestão de usuários, T-021: teste de arquitetura (b) do TDD §7 (RT-3, RT-8). Toda rota de escrita (POST, PUT, PATCH,
 /// DELETE) registrada num <c>ModuleRegistration</c> tem de estar na lista das rotas novas da gestão de usuários, e então
-/// o handler precisa passar pelo C14 (<c>WriteGuard.Require*</c> ou <c>IsPlatformAdmin</c>, ou a autorização comum de
-/// EP-41/42 ou de EP-17/43), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
+/// o handler precisa passar pelo C14 (<c>WriteGuard.Require*</c>, a autorização comum de EP-41/42 ou de EP-43, ou a do
+/// próprio EP-17), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
 /// nova que não esteja em nenhuma das duas listas, ou que esteja na lista nova sem o guarda, quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
@@ -48,8 +48,11 @@ public class ArquiteturaEscritaTests
         @"\.Map(?:Post|Put|Patch|Delete)\(\s*[^,]+,\s*(\w+)\.HandleAsync", RegexOptions.Compiled);
 
     private static readonly Regex PassesGuard = new(
-        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin|Self)|IsPlatformAdmin)\(|(?:RevokeSessionsAuth|ReissueTemporaryPasswordEndpoint)\.AuthorizeAsync\(",
+        @"WriteGuard\.Require(?:TenantAdmin|PlatformAdmin|Self)\(|(?:RevokeSessionsAuth|ReissueTemporaryPasswordEndpoint)\.AuthorizeAsync\(",
         RegexOptions.Compiled);
+
+    // EP-17 autoriza no próprio handler (PLATFORM_ADMIN ou TENANT_ADMIN com usuario:suspender).
+    private static readonly Regex UnlockGuard = new(@"WriteGuard\.IsPlatformAdmin\(", RegexOptions.Compiled);
 
     [Fact]
     public void Toda_rota_de_escrita_nova_passa_pelo_C14()
@@ -76,7 +79,7 @@ public class ArquiteturaEscritaTests
                 }
 
                 var file = Directory.EnumerateFiles(modules, handler + ".cs", SearchOption.AllDirectories).SingleOrDefault();
-                if (file is null || !PassesGuard.IsMatch(File.ReadAllText(file)))
+                if (file is null || !(handler == "UnlockUserEndpoint" ? UnlockGuard : PassesGuard).IsMatch(File.ReadAllText(file)))
                     violations.Add($"{handler}: não chama o guarda de escrita");
             }
         }
@@ -91,7 +94,7 @@ public class ArquiteturaEscritaTests
     [Theory]
     [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar);", true)]
     [InlineData("WriteGuard.RequirePlatformAdmin(authContext);", true)]
-    [InlineData("var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);", true)]
+    [InlineData("var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);", false)]
     [InlineData("await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, ct);", true)]
     [InlineData("throw RevokeSessionsAuth.NotFound();", false)]
     [InlineData("authContext.AuthorizeTenantWrite(tenantId);", false)]

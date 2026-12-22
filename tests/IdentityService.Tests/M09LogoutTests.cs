@@ -81,7 +81,7 @@ public class M09LogoutTests
     private string CreateCustomJwt(
         string jti,
         Guid sub,
-        Guid? familyId,
+        Guid familyId,
         long iat,
         long exp,
         PlatformRole platformRole = PlatformRole.NONE,
@@ -113,10 +113,7 @@ public class M09LogoutTests
             ["permissions"] = (permissions ?? []).ToArray()
         };
 
-        if (familyId.HasValue)
-        {
-            payloadDict["fid"] = familyId.Value.ToString("D");
-        }
+        payloadDict["fid"] = familyId.ToString("D");
 
         var payloadJson = JsonSerializer.Serialize(payloadDict);
         var credentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256);

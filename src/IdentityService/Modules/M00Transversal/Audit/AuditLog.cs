@@ -42,7 +42,6 @@ public class AuditLog : IAuditLog
         string? ticketId,
         object? metadata)
     {
-
         var metadataJson = metadata != null
             ? JsonSerializer.Serialize(metadata, JsonOptions)
             : "{}";

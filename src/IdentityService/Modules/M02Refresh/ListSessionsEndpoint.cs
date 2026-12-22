@@ -34,7 +34,7 @@ public static class ListSessionsEndpoint
 
         var isSelf = authContext.UserId == targetUserId;
         var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
-        var tenantScoped = !isSelf && !isPlatformAdmin && authContext.UserId != targetUserId;
+        var tenantScoped = !isSelf && !isPlatformAdmin;
         List<Guid>? allowed = null;
 
         if (tenantScoped)

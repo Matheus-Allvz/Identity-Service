@@ -28,10 +28,7 @@ public static class LogoutEndpoint
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
         // Layer 6 (RN-10, RN-111..116)
-        if (authContext.FamilyId.HasValue)
-        {
-            await sessionStore.RevokeFamilyAsync(authContext.FamilyId.Value, cancellationToken);
-        }
+        await sessionStore.RevokeFamilyAsync(authContext.FamilyId!.Value, cancellationToken);
 
         auditLog.Append(
             AuditEventType.LOGOUT,

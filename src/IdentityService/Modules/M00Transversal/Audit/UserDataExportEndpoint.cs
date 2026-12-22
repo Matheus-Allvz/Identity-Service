@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M00Transversal.Audit;
 
 /// <summary>
-/// EP-45 — exportar os dados do titular (REQ-015, LGPD acesso/portabilidade, TDD §4.4). Titular ou PLATFORM_ADMIN
+/// EP-45 — exportar os dados do titular (REQ-015, LGPD acesso/portabilidade, TDD §4.4). Titular ou PLATFORM_ADMIN;
 /// só dados do próprio titular, nunca hash, token, código ou segredo (AC-015.2).
 /// </summary>
 public static class UserDataExportEndpoint

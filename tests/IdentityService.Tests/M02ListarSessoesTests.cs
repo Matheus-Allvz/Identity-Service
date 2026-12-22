@@ -106,7 +106,8 @@ public class M02ListarSessoesTests
         return rows;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null,        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null,
+        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         var scoped = adminTenant != null;

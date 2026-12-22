@@ -81,7 +81,8 @@ public class M01DesbloquearUsuarioTests
         return tenantId;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,
+        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         var scoped = tenantId != null;

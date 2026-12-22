@@ -84,8 +84,35 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
-    // Token válido em tudo (chave, emissor, público, prazo, sessão); a única variação é a claim act.
-    private string Token(Guid sub, bool comAct)
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("GET", "/api/v1/auth/me", HttpStatusCode.OK)]
+    [InlineData("POST", "/api/v1/auth/logout", HttpStatusCode.NoContent)]
+    public async Task T003_TokenSemSessao_Recusado401(string metodo, string rota, HttpStatusCode comSessao)
+    {
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        var admin = await SeedAdminAsync();
+
+        async Task<HttpResponseMessage> Chamar(bool comFid)
+        {
+            var request = new HttpRequestMessage(new HttpMethod(metodo), rota);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(admin, comFid: comFid));
+            return await client.SendAsync(request);
+        }
+
+        var recusado = await Chamar(comFid: false);
+        Assert.Equal(HttpStatusCode.Unauthorized, recusado.StatusCode);
+        using (var doc = JsonDocument.Parse(await recusado.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
+        }
+
+        Assert.Equal(comSessao, (await Chamar(comFid: true)).StatusCode);
+    }
+
+    // Token válido em tudo (chave, emissor, público, prazo); variam só a claim act e a sessão (fid).
+    private string Token(Guid sub, bool comAct = false, bool comFid = true)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var payload = new Dictionary<string, object?>
@@ -100,9 +127,13 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
             ["view_mode"] = "NONE",
             ["allowed_tenants"] = Array.Empty<string>(),
             ["roles"] = Array.Empty<string>(),
-            ["permissions"] = Array.Empty<string>(),
-            ["fid"] = Guid.NewGuid().ToString("D")
+            ["permissions"] = Array.Empty<string>()
         };
+        if (comFid)
+        {
+            payload["fid"] = Guid.NewGuid().ToString("D");
+        }
+
         if (comAct)
         {
             payload["act"] = new { sub = Guid.NewGuid().ToString("D"), ticket_id = "SUP-1" };
