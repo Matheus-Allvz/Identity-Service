@@ -55,14 +55,16 @@ public static class ReissueTemporaryPasswordEndpoint
         auditLog.Append(AuditEventType.TEMP_PASSWORD_REISSUED, targetUserId, authContext.UserId, null, null, null, new { });
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
 
-        // Numa conta convidada a senha temporária troca o modo: o código de convite pendente deixa de existir.
+        // Numa conta convidada a senha temporária troca o modo: o código de convite pendente deixa de existir. Antes do
+        // commit: a linha ainda está bloqueada (um reenvio concorrente espera) e Redis fora desfaz a troca.
         var store = httpContext.RequestServices.GetRequiredService<IUserCodeStore>();
         if (await store.ReadAsync(UserCodeFamily.Invite, targetUserId) is { } stored)
         {
             await store.ConsumeAsync(UserCodeFamily.Invite, targetUserId, stored);
         }
+
+        await tx.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";

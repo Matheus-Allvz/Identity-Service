@@ -731,7 +731,7 @@
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou conta suspensa" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente, excluída ou sem troca pendente" },
-          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` envio desligado ou fila cheia; nada muda" }
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` envio desligado ou fila cheia; nada muda e o convite anterior continua valendo" }
         }
       }
     },

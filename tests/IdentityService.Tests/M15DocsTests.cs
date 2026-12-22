@@ -134,9 +134,10 @@ public class M15DocsTests
             Assert.True(post.TryGetProperty("security", out _), $"{path}: sem security");
         }
 
-        // As respostas que devolvem senha documentam Cache-Control: no-store e Pragma: no-cache.
+        // Criação de conta e senha temporária documentam Cache-Control: no-store e Pragma: no-cache.
         foreach (var (path, code) in new[]
         {
+            ("/api/v1/users", "201"),
             ("/api/v1/users/{user_id}/temporary-password", "200")
         })
         {

@@ -38,10 +38,15 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
     [InlineData("/api/v1/auth/introspect")]
     [InlineData("/api/v1/platform/users")]
     [InlineData("/api/v1/platform/users/01900000-0000-7000-8000-000000000001/temporary-password")]
+    [InlineData("/api/v1/tenants/01900000-0000-7000-8000-000000000001/users")]
+    [InlineData("/api/v1/tenants/01900000-0000-7000-8000-000000000001/users/01900000-0000-7000-8000-000000000002/invite")]
+    [InlineData("/api/v1/tenants/01900000-0000-7000-8000-000000000001/users/01900000-0000-7000-8000-000000000002/temporary-password")]
     public async Task T003_RotaRemovida_Responde404(string rota)
     {
         await using var factory = Criar();
         var client = factory.CreateClient();
+        // Com sessão válida: sem token o middleware responde 401 no prefixo /api/v1/tenants antes de achar a rota.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(await SeedAdminAsync()));
 
         var response = await client.PostAsync(rota, Json(new { }));
 

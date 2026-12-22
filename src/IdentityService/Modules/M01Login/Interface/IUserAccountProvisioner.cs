@@ -16,7 +16,7 @@ public enum ReissueOutcome
 /// <summary>Resultado da reemissão (IF-02.3). Senha e validade só vêm preenchidas em <see cref="ReissueOutcome.Ok"/>.</summary>
 public sealed record ReissueResult(ReissueOutcome Outcome, string? TemporaryPassword, DateTimeOffset? TemporaryPasswordExpiresAt);
 
-/// <summary>M-01 é o único escritor de user_account (ADR-10); o M-05 chama estas operações pela interface.</summary>
+/// <summary>M-01 é o único escritor de user_account (ADR-10).</summary>
 public interface IUserAccountProvisioner
 {
     /// <summary>

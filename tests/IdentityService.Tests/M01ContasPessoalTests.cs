@@ -31,6 +31,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using StackExchange.Redis;
 using Xunit;
 
 namespace IdentityService.Tests;
@@ -592,6 +593,109 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var after = await LoadUserAsync(seed.RegularUserId);
         Assert.Equal((before.PasswordHash, before.TemporaryPasswordExpiresAt), (after.PasswordHash, after.TemporaryPasswordExpiresAt));
         Assert.False(await db.AuthAuditLogs.AnyAsync());
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_FilaCheia_ConviteAnteriorContinuaSendoAceito()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "fila.cheia@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+
+        await using var full = CreateTestApp(s => s.AddSingleton<ITransactionalMail, FullQueueMail>());
+        await full.StartAsync();
+        var resent = await Admin(full, seed).PostAsync(InviteUrl(userId), EmptyObject());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, resent.StatusCode);
+
+        var accepted = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+    }
+
+    private sealed class DownCodeStore : IUserCodeStore
+    {
+        private static RedisConnectionException Down() => new(ConnectionFailureType.UnableToConnect, "Redis fora");
+
+        public Task StoreAsync(UserCodeFamily family, Guid userId, StoredUserCode value, TimeSpan ttl) => throw Down();
+        public Task<StoredUserCode?> ReadAsync(UserCodeFamily family, Guid userId) => throw Down();
+        public Task<(PasswordResetAttempt Result, long Attempt)> RegisterAttemptAsync(UserCodeFamily family, Guid userId, int maxAttempts) => throw Down();
+        public Task<bool> ConsumeAsync(UserCodeFamily family, Guid userId, StoredUserCode expected) => throw Down();
+        public Task<long> RegisterRequestAsync(UserCodeFamily family, Guid userId, TimeSpan window) => throw Down();
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_ErroESenhaAnteriorContinuaValendo()
+    {
+        var seed = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var (userId, email, original) = await RegisterAsync(app, seed, "redis.fora@example.test");
+        var hashBefore = (await LoadUserAsync(userId)).PasswordHash;
+
+        await using var down = CreateTestApp(s => s.AddSingleton<IUserCodeStore, DownCodeStore>());
+        await down.StartAsync();
+        var response = await ReissueAsync(Admin(down, seed), userId);
+
+        Assert.True((int)response.StatusCode >= 500, $"veio {(int)response.StatusCode}");
+        Assert.Equal(hashBefore, (await LoadUserAsync(userId)).PasswordHash);
+        var login = await LoginAsync(app.GetTestClient(), email, original);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(login));
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+    }
+
+    // ---- Invalidação cruzada entre convite e senha temporária ----
+
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_2_reenvio_InvalidaASenhaTemporariaJaEntregue()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var (_, userId) = await CreateInviteAsync(app, seed, "cruzada.reenvio@example.test");
+        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId))).GetProperty("temporary_password").GetString()!;
+        var anonymous = app.GetTestClient();
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(await LoginAsync(anonymous, "cruzada.reenvio@example.test", temp)));
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Admin(app, seed).PostAsync(InviteUrl(userId), EmptyObject())).StatusCode);
+
+        var login = await LoginAsync(anonymous, "cruzada.reenvio@example.test", temp);
+        Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(login));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AC_005_2_senha_temporaria_ConviteAntigoFalhaNoAceite_MesmoComAChaveNoRedis(bool chaveContinuaNoRedis)
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        const string email = "cruzada.aceite@example.test";
+        var (_, userId) = await CreateInviteAsync(app, seed, email);
+        var code = await InviteCodeAsync(mailer);
+        var store = app.Services.GetRequiredService<IUserCodeStore>();
+        var stored = (await store.ReadAsync(UserCodeFamily.Invite, userId))!;
+
+        Assert.Equal(HttpStatusCode.OK, (await ReissueAsync(Admin(app, seed), userId)).StatusCode);
+        if (chaveContinuaNoRedis)
+        {
+            // Só a impressão da senha na carga do código barra o aceite.
+            await store.StoreAsync(UserCodeFamily.Invite, userId, stored, TimeSpan.FromHours(1));
+        }
+
+        var hash = (await LoadUserAsync(userId)).PasswordHash;
+        var accepted = await AcceptAsync(app.GetTestClient(), email, code, NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, accepted.StatusCode);
+        Assert.Equal("ERR-AUTH-001", await ErrorCodeAsync(accepted));
+        Assert.Equal(hash, (await LoadUserAsync(userId)).PasswordHash);
     }
 
     // ---- Reenvio do convite ----
