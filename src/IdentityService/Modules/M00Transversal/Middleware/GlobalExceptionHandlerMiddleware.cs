@@ -60,7 +60,8 @@ public class GlobalExceptionHandlerMiddleware
                     ["correlation_id"] = authContext.CorrelationId.ToString("D")
                 }))
                 {
-                    _logger.LogError("Internal or infrastructure error occurred. Code: {ErrorCode}", errorCode);
+                    // Só o SQLSTATE: a mensagem do banco pode trazer valores.
+                    _logger.LogError("Internal or infrastructure error occurred. Code: {ErrorCode}. SqlState: {SqlState}", errorCode, FindSqlState(ex));
                 }
             }
 
@@ -68,6 +69,9 @@ public class GlobalExceptionHandlerMiddleware
             await WriteProblemResponseAsync(context, authContext, errorCode, detail);
         }
     }
+
+    private static string? FindSqlState(Exception? ex) =>
+        ex is null ? null : (ex as PostgresException)?.SqlState ?? FindSqlState(ex.InnerException);
 
     private static string ClassifyException(Exception ex)
     {

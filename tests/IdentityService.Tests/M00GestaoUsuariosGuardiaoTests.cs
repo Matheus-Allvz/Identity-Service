@@ -38,6 +38,29 @@ public class M00GestaoUsuariosGuardiaoTests
     }
 
     [Theory]
+    [InlineData(false, PlatformRole.PLATFORM_ADMIN, "ERR-AUTH-002")]
+    [InlineData(false, null, "ERR-AUTH-002")]
+    [InlineData(true, PlatformRole.NONE, "ERR-CTX-007")]
+    [InlineData(true, PlatformRole.PLATFORM_ADMIN, null)]
+    public async Task T004_FiltroDeAdministracao_SemToken401_SemPapel403(bool authenticated, PlatformRole? role, string? expected)
+    {
+        var auth = new AuthContext { IsAuthenticated = authenticated, PlatformRole = role };
+        await using var services = new ServiceCollection().AddSingleton<IAuthContext>(auth).BuildServiceProvider();
+        var context = EndpointFilterInvocationContext.Create(new DefaultHttpContext { RequestServices = services });
+        var reached = false;
+
+        string? code = null;
+        try
+        {
+            await new RequirePlatformAdmin().InvokeAsync(context, _ => { reached = true; return ValueTask.FromResult<object?>(null); });
+        }
+        catch (ApiErrorException ex) { code = ex.Code; }
+
+        Assert.Equal(expected, code);
+        Assert.Equal(expected is null, reached);
+    }
+
+    [Theory]
     [InlineData("EP-33, EP-34, EP-40 a EP-42", true)]
     [InlineData("EP-35", false)]
     [InlineData("EP-45", true)]
@@ -69,6 +92,7 @@ public class M00GestaoUsuariosGuardiaoTests
         {
             // No lugar do AuthContextMiddleware: copia a identidade do teste para o contexto da requisição.
             var auth = (AuthContext)ctx.RequestServices.GetRequiredService<IAuthContext>();
+            auth.IsAuthenticated = true;
             auth.UserId = current.UserId;
             auth.PlatformRole = current.PlatformRole;
             return next(ctx);

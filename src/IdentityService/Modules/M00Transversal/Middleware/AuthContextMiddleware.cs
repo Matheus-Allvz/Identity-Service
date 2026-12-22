@@ -154,7 +154,7 @@ public partial class AuthContextMiddleware
 
     private static bool IsTokenRequiredEndpoint(string path)
     {
-        return path.Equals("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
+        return path.StartsWith("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
                path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase);
     }

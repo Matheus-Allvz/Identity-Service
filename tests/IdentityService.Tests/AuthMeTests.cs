@@ -62,9 +62,9 @@ public class AuthMeTests
     private IssuedToken Issue(AccessTokenClaims claims) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(claims);
 
-    private static async Task<(HttpResponseMessage Response, JsonElement Body)> GetMeAsync(HttpClient client, string? token)
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> GetMeAsync(HttpClient client, string? token, string path = "/api/v1/auth/me")
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
+        var req = new HttpRequestMessage(HttpMethod.Get, path);
         if (token != null)
         {
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -97,12 +97,14 @@ public class AuthMeTests
         Assert.Equal(issued.Exp, body.GetProperty("exp").GetInt64());
     }
 
-    [Fact(Timeout = 60000)]
-    public async Task CA_QW02_4_SemAuthorization_Devolve401Problem()
+    [Theory(Timeout = 60000)]
+    [InlineData("/api/v1/auth/me")]
+    [InlineData("/api/v1/auth/me/")]
+    public async Task CA_QW02_4_SemAuthorization_Devolve401Problem(string path)
     {
         await using var app = CreateTestApp();
         await app.StartAsync();
-        var (response, body) = await GetMeAsync(app.GetTestClient(), null);
+        var (response, body) = await GetMeAsync(app.GetTestClient(), null, path);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
