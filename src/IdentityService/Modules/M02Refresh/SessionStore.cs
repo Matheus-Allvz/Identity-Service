@@ -50,27 +50,19 @@ public class SessionStore : ISessionStore
         return Task.FromResult(new NewSession(refreshToken, familyId, expiresAt));
     }
 
-    public async Task<IReadOnlyList<Guid>> GetRevocableFamilyIdsAsync(
-        Guid userId,
-        Guid? familyId,
-        CancellationToken cancellationToken = default)
-    {
-        var live = _dbContext.RefreshTokens
-            .Where(r => r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED);
-
-        live = familyId.HasValue
-            ? live.Where(r => r.FamilyId == familyId.Value)
-            : live.Where(r => r.UserId == userId);
-
-        return await live.Select(r => r.FamilyId).Distinct().ToListAsync(cancellationToken);
-    }
-
     public async Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default)
     {
-        // Trava por pessoa, a mesma do refresh: sem ela, um token emitido no meio da revogação ficaria ativo.
-        await _dbContext.Database.ExecuteSqlAsync(
-            $"SELECT id FROM user_account WHERE id = (SELECT user_id FROM refresh_token WHERE family_id = {familyId} LIMIT 1) FOR NO KEY UPDATE",
-            cancellationToken);
+        var userId = await _dbContext.RefreshTokens
+            .Where(r => r.FamilyId == familyId)
+            .Select(r => (Guid?)r.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (userId == null)
+        {
+            return 0;
+        }
+
+        // Sem a trava, um token emitido no meio da revogação ficaria ativo.
+        await _dbContext.LockUserAccountAsync(userId.Value, cancellationToken);
         var now = _timeProvider.GetUtcNow();
         return await _dbContext.RefreshTokens
             .Where(r => r.FamilyId == familyId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED))
@@ -82,14 +74,17 @@ public class SessionStore : ISessionStore
 
     public async Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        await _dbContext.Database.ExecuteSqlAsync(
-            $"SELECT id FROM user_account WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken);
+        await _dbContext.LockUserAccountAsync(userId, cancellationToken);
         var now = _timeProvider.GetUtcNow();
-        return await _dbContext.RefreshTokens
-            .Where(r => r.UserId == userId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED))
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(r => r.Status, RefreshTokenStatus.REVOKED)
-                .SetProperty(r => r.RevokedAt, now),
-                cancellationToken);
+        var live = _dbContext.RefreshTokens
+            .Where(r => r.UserId == userId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED));
+
+        // Conta famílias (sessões), não linhas: uma família que girou N vezes tem N+1 linhas.
+        var families = await live.Select(r => r.FamilyId).Distinct().CountAsync(cancellationToken);
+        await live.ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.Status, RefreshTokenStatus.REVOKED)
+            .SetProperty(r => r.RevokedAt, now),
+            cancellationToken);
+        return families;
     }
 }

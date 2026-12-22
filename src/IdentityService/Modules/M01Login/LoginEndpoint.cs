@@ -30,55 +30,13 @@ public static class LoginEndpoint
         var (email, password) = ValidateFormat(body);
 
         var normalizedEmail = email.ToLowerInvariant();
+
+        var attempt = await CredentialCheck.VerifyPasswordAsync(
+            normalizedEmail, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
         var now = timeProvider.GetUtcNow();
-
-        var user = await dbContext.UserAccounts
-            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
-
-        // C1 (TDD §4.6.1): conta DELETED é tratada como inexistente, conferida antes do bloco LOCKED e da senha,
-        // sem passar pelo contador de falhas (AC-005.4, RT-6).
-        var treatment = user == null
-            ? LoginAttemptTreatment.TreatAsNonexistent
-            : AccountStatusRule.LoginAttempt(user.Status);
-
-        if (user == null || treatment == LoginAttemptTreatment.TreatAsNonexistent)
-        {
-            passwordHasher.VerifyPasswordDummy(password);
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user?.Id, null, null, null);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-        }
-
-        if (treatment == LoginAttemptTreatment.CheckLock)
-        {
-            if (user.LockedUntil.HasValue && user.LockedUntil.Value > now)
-            {
-                passwordHasher.VerifyPasswordDummy(password);
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
-            }
-
-            // Lock expired -> Automatic unlock (RN-31, D-08)
-            user.Status = UserStatus.ACTIVE;
-            user.FailedLoginAttempts = 0;
-            user.LockedUntil = null;
-            user.UpdatedAt = now;
-        }
-
-        var isPasswordValid = passwordHasher.VerifyPassword(password, user.PasswordHash);
-
-        if (!isPasswordValid)
-        {
-            await CredentialFailureHandler.HandleAsync(user, now, dbContext, auditLog, cancellationToken);
-        }
-
-        // Password is valid
-        if (treatment == LoginAttemptTreatment.RejectAsSuspended)
-        {
-            // RN-33, RG-05: sem alterar BD
-            throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
-        }
 
         // NEW-08 (RN-NEW08.9): conta com troca de senha pendente não recebe sessão nem token.
         if (user.MustChangePassword)
@@ -86,9 +44,7 @@ public static class LoginEndpoint
             if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
             {
                 // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
-                auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                throw new ApiErrorException("ERR-AUTH-001", "Credenciais inválidas");
+                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
             }
 
             // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
@@ -97,6 +53,7 @@ public static class LoginEndpoint
             user.UpdatedAt = now;
             auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
             await dbContext.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
         }
 
@@ -110,6 +67,7 @@ public static class LoginEndpoint
 
         auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null);
         await dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";

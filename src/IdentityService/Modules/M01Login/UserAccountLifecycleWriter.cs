@@ -18,7 +18,7 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
     public async Task<AccountDeleteResult> DeleteAsync(Guid userId, Guid deletedBy, CancellationToken cancellationToken = default)
     {
-        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        var user = await _dbContext.LockUserAccountAsync(userId, cancellationToken);
         if (user == null)
         {
             return new AccountDeleteResult(AccountDeleteOutcome.NotFound, null);
@@ -49,7 +49,7 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
     public async Task<AccountUnlockResult> UnlockAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        var user = await _dbContext.LockUserAccountAsync(userId, cancellationToken);
 
         // C1: DELETED some das rotas de gestão (responde como inexistente, AC-009.5).
         if (user == null || !AccountStatusRule.AppearsInListing(user.Status))
@@ -76,7 +76,7 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
 
     public async Task<AccountRestoreResult> RestoreAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        var user = await _dbContext.LockUserAccountAsync(userId, cancellationToken);
         if (user == null)
         {
             return new AccountRestoreResult(AccountRestoreOutcome.NotFound, null);

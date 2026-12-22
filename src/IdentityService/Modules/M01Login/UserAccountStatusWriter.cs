@@ -1,7 +1,6 @@
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
-using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -23,7 +22,7 @@ public class UserAccountStatusWriter : IUserAccountStatusWriter
             throw new ArgumentException("Status LOCKED cannot be set administratively.", nameof(status));
         }
 
-        var user = await _dbContext.UserAccounts.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        var user = await _dbContext.LockUserAccountAsync(userId, cancellationToken);
 
         // C1: conta DELETED não passa pelo PATCH (nem ACTIVE nem SUSPENDED); só a restauração a tira de DELETED.
         // Responde como inexistente (ERR-CTX-008, AC-009.5, RT-6).

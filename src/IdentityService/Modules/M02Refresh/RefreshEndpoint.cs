@@ -43,20 +43,21 @@ public static class RefreshEndpoint
 
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        // Trava por pessoa (a mesma do SessionStore e de quem altera a conta): duas repetições, o uso do sucessor, uma
-        // revogação ou uma suspensão ao mesmo tempo entram em fila. Só depois da trava o estado é lido.
-        await dbContext.Database.ExecuteSqlAsync(
-            $"SELECT id FROM user_account WHERE id = (SELECT user_id FROM refresh_token WHERE token_hash = {tokenHash}::char(64)) FOR NO KEY UPDATE",
-            cancellationToken);
+        // Com a conta travada, duas repetições, o uso do sucessor, uma revogação ou uma suspensão ao mesmo tempo entram em
+        // fila. O estado do token só é lido depois da trava.
+        var userId = await dbContext.RefreshTokens
+            .Where(r => r.TokenHash == tokenHash)
+            .Select(r => (Guid?)r.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var user = userId == null ? null : await dbContext.LockUserAccountAsync(userId.Value, cancellationToken);
         var now = timeProvider.GetUtcNow();
 
         var token = await dbContext.RefreshTokens
             .AsNoTracking()
-            .Include(r => r.User)
             .Include(r => r.ReplacedBy)
             .FirstOrDefaultAsync(r => r.TokenHash == tokenHash, cancellationToken);
 
-        if (token == null)
+        if (token == null || user == null)
         {
             throw new ApiErrorException("ERR-AUTH-005", "Refresh token inválido, revogado ou expirado");
         }
@@ -146,7 +147,7 @@ public static class RefreshEndpoint
         var claims = new AccessTokenClaims(
             Sub: token.UserId,
             FamilyId: token.FamilyId,
-            PlatformRole: token.User?.PlatformRole ?? PlatformRole.NONE);
+            PlatformRole: user.PlatformRole);
 
         var issuedToken = tokenIssuer.Issue(claims);
 

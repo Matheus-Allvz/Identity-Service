@@ -28,18 +28,9 @@ public class AccessRevoker : IAccessRevoker
             throw new ArgumentException("familyId é obrigatório para revogar uma família.", nameof(familyId));
         }
 
-        // Conta famílias (sessões), não linhas: uma família que girou N vezes tem N+1 linhas.
-        var families = await _sessionStore.GetRevocableFamilyIdsAsync(
-            userId, rule.RefreshSingleFamily ? familyId : null, cancellationToken);
-
-        if (rule.RefreshSingleFamily)
-        {
-            await _sessionStore.RevokeFamilyAsync(familyId!.Value, cancellationToken);
-        }
-        else
-        {
-            await _sessionStore.RevokeByUserAsync(userId, cancellationToken);
-        }
+        var families = rule.RefreshSingleFamily
+            ? Math.Min(1, await _sessionStore.RevokeFamilyAsync(familyId!.Value, cancellationToken))
+            : await _sessionStore.RevokeByUserAsync(userId, cancellationToken);
 
         if (rule.WritesDenylist)
         {
@@ -52,8 +43,8 @@ public class AccessRevoker : IAccessRevoker
             RevocationOperation.UserEverywhere => "user_everywhere",
             RevocationOperation.OwnFamily => "own_family",
             _ => "family_by_admin"
-        }, families.Count);
+        }, families);
 
-        return families.Count;
+        return families;
     }
 }

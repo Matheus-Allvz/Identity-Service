@@ -92,7 +92,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto.
 - Interfaces (o que fica):
   - `AccessTokenClaims(Guid Sub, Guid FamilyId, PlatformRole PlatformRole)`
-  - `ISessionStore.CreateFamilyAsync(Guid userId, string? originIp, CancellationToken)`, `RevokeFamilyAsync`, `RevokeByUserAsync`, `GetRevocableFamilyIdsAsync(Guid userId, Guid? familyId, CancellationToken)`
+  - `ISessionStore.CreateFamilyAsync(Guid userId, string? originIp, CancellationToken)`, `RevokeFamilyAsync`, `RevokeByUserAsync`, `GetRevocableFamilyIdsAsync(Guid userId, Guid? familyId, CancellationToken)` (este saiu na T-006: `RevokeByUserAsync` devolve quantas sessões caíram)
   - `IAccessQueries.CheckUserAsync` com a assinatura atual
   - `IAuditLog.Append(AuditEventType eventType, Guid? userId, Guid? actorUserId, Guid? projectId, object? metadata)`
   - Filtro `RequirePlatformAdmin`, aplicado ao grupo de rotas de administração; sem o papel, `403 ERR-CTX-007`
@@ -116,7 +116,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 
 ### T-006 — Revogação, trava e janela do refresh
 - What: aplicar a tabela da ADR-27 §2.5. Revogar uma sessão não grava `denylist:user`. Cinco senhas erradas travam o login por 15 min sem revogar sessão. `CheckUserAsync` aceita `LOCKED` para sessão aberta. Token consumido há menos de 30 s, com sucessor não usado, revoga o sucessor e emite outro; fora disso, revoga só aquela sessão e audita `TOKEN_REUSE_DETECTED`.
-- Where: `RevocationMatrix`, `CredentialFailureHandler`, `RefreshEndpoint`, `AccessQueries`.
+- Where: `RevocationMatrix`, `CredentialCheck` (antes `CredentialFailureHandler`), `RefreshEndpoint`, `AccessQueries`.
 - Satisfies: AC-002.8 `[e2e]`, AC-004.2 `[e2e]`.
 - Depends on: T-005
 - Done when: os testes abaixo passam com duas sessões da mesma pessoa.
@@ -396,3 +396,5 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-006 | `M02RefreshTests.cs`: `CA_04_6_Borda_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso` virou `CA_04_6_Borda_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo`; `F01AceitacaoTests.cs`: `CA_04_6_ConcorrenciaSimultaneaTrataColisaoDeRotacaoComoReuso` virou `CA_04_6_ConcorrenciaSimultanea_OsDoisRenovamEFicaUmTokenAtivo`. Sai o `ERR-AUTH-006` do perdedor; entra a prova de um só token `ACTIVE` | Quem perde a corrida cai na janela de 30 s |
 | T-006 | `M02AccessRevokerTests.cs`: `FamilyByAdmin_RevogaAFamiliaEGravaDenylist` virou `FamilyByAdmin_RevogaAFamiliaSemDenylist`, e a linha dela na matriz; `M02RefreshEscopoTests.cs`: `RevogacaoTotal_TodasAsFamiliasContinuamCaindo` virou `Revogacao_TotalDerrubaTodasAsFamilias_DeUmaSoPreservaAOutra`; `M02RevogarSessoesTests.cs`: `AC_012_4_PlatformAdminRevogaUmaETodas_Refresh401_AuditaComActorAdmin` só espera a denylist depois de revogar todas | Revogar uma sessão não grava `denylist:user` |
 | T-006 | `M08AcessosTests.cs`: `CA_18_4_Borda_VerificacaoUtilizadorSuspensoOuExcluido_CheckUserAsync` ganhou o caso `LOCKED`, aceito | Acréscimo, nada saiu |
+| T-006 | `M02AccessRevokerTests.cs`: o `FakeStore` perde `GetRevocableFamilyIdsAsync` e a lista `Families`; as contagens esperadas (2 sessões ao revogar todas, 1 ao revogar uma) não mudam | A contagem passou para depois da trava, dentro de `RevokeByUserAsync` |
+| T-006 | `ArquiteturaStatusContaTests.cs`: na lista fechada, `LoginEndpoint.cs`, `ChangePasswordEndpoint.cs` e `CredentialFailureHandler.cs` dão lugar a `CredentialCheck.cs` | Login e EP-16 decidem o status em um ponto só; a lista ficou menor |
