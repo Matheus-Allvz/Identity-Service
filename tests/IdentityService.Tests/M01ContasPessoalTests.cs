@@ -1416,6 +1416,40 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
     }
 
+    /// <summary>Convidado que ainda não definiu a senha não entra, então não segura a plataforma no lugar de quem entra.</summary>
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_5_convite_pendente_nao_conta_como_admin_ativo()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        async Task<Guid> InviteAdminAsync(string email)
+        {
+            var created = await CreateAsync(client, Body(email, role: "PLATFORM_ADMIN"));
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            return Guid.Parse((await ReadAsync(created)).GetProperty("id").GetString()!);
+        }
+        var (first, second, third) = (await InviteAdminAsync("a@example.test"), await InviteAdminAsync("b@example.test"), await InviteAdminAsync("c@example.test"));
+        var before = await ScalarAsync(AccountsAndSessions);
+
+        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
+
+        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+
+        // Tirar quem só tem convite pendente segue livre, nas três operações.
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, first, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{UsersPath}/{second}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", EmptyObject())).StatusCode);
+
+        // Com a senha definida, o convidado passa a contar.
+        var fourth = await InviteAdminAsync("d@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = false, temporary_password_expires_at = NULL WHERE id = '{fourth}'");
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "SUSPENDED")).StatusCode);
+    }
+
     /// <summary>
     /// Ordem forçada: o teste segura as duas contas até os dois pedidos pararem em uma trava. Sem a trava da plataforma, os
     /// dois já teriam contado dois administradores, e a plataforma ficaria sem nenhum.

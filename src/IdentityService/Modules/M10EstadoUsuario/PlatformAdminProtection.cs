@@ -20,10 +20,13 @@ public static class PlatformAdminProtection
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [PlatformLockKey], cancellationToken);
     }
 
-    /// <summary>PLATFORM_ADMIN ativos: <c>platform_role = PLATFORM_ADMIN</c> e status <c>ACTIVE</c> ou <c>LOCKED</c>.</summary>
+    /// <summary>
+    /// PLATFORM_ADMIN ativos: <c>platform_role = PLATFORM_ADMIN</c>, status <c>ACTIVE</c> ou <c>LOCKED</c> e senha já definida
+    /// (com convite ou troca pendente a conta não entra, então não segura a plataforma).
+    /// </summary>
     public static Task<int> CountActivePlatformAdminsAsync(IdentityDbContext db, CancellationToken cancellationToken) =>
         db.UserAccounts.AsNoTracking().CountAsync(u => u.PlatformRole == PlatformRole.PLATFORM_ADMIN
-            && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
+            && !u.MustChangePassword && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
 
     /// <summary>
     /// Recusa (<c>409 ERR-CTX-009</c>) a mudança que tiraria o último PLATFORM_ADMIN ativo: <paramref name="userId"/> conta
@@ -38,7 +41,7 @@ public static class PlatformAdminProtection
             return;
         var counts = await db.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == userId
             && u.PlatformRole == PlatformRole.PLATFORM_ADMIN
-            && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
+            && !u.MustChangePassword && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
         if (!counts)
             return;
         var before = await CountActivePlatformAdminsAsync(db, cancellationToken);

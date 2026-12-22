@@ -427,6 +427,8 @@ public class M01AnonimizarUsuarioTests
         var cs = await NewDatabaseAsync();
         var ator = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
         var ultimo = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
+        await ExecAsync(cs, "UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() + interval '1 day' " +
+            $"WHERE id = '{(await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs)).Id}'"); // convite pendente não conta
         await using (var factory = Criar(cs, SuspendAfterFilter(cs, ator.Id)))
         {
             await Is(await Anonymize(factory.CreateClient(), Token(ator.Id, connectionString: cs), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
