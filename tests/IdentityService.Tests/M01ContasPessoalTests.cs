@@ -1382,6 +1382,41 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.DoesNotContain(reads, sql => sql.Contains("password_hash"));
     }
 
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_mudancas_de_estado_da_conta_respondem_no_store()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var ana = await InsertUserAsync("Ana", "ana@example.test");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        Task<HttpResponseMessage> Post(string action) => client.PostAsync($"{UsersPath}/{ana}/{action}", EmptyObject());
+        Task<HttpResponseMessage> Delete() => client.DeleteAsync($"{UsersPath}/{ana}");
+
+        // As repetidas saem por outro caminho do handler.
+        var steps = new (string Name, HttpStatusCode Expected, Func<Task<HttpResponseMessage>> Send)[]
+        {
+            ("suspender", HttpStatusCode.OK, () => SetStatusAsync(client, ana, "SUSPENDED")),
+            ("reativar", HttpStatusCode.OK, () => SetStatusAsync(client, ana, "ACTIVE")),
+            ("destravar", HttpStatusCode.OK, () => Post("unlock")),
+            ("excluir", HttpStatusCode.NoContent, Delete),
+            ("excluir de novo", HttpStatusCode.NoContent, Delete),
+            ("restaurar", HttpStatusCode.OK, () => Post("restore")),
+            ("restaurar de novo", HttpStatusCode.OK, () => Post("restore")),
+            ("anonimizar", HttpStatusCode.NoContent, () => Post("anonymize")),
+            ("anonimizar de novo", HttpStatusCode.NoContent, () => Post("anonymize"))
+        };
+        var results = new List<string>();
+        foreach (var (name, _, send) in steps)
+        {
+            var response = await send();
+            results.Add($"{name} {(int)response.StatusCode} {response.Headers.CacheControl}");
+        }
+
+        Assert.Equal(steps.Select(s => $"{s.Name} {(int)s.Expected} no-store"), results);
+    }
+
     // ---- Nome da conta: mesma regra do nome do projeto ----
 
     [Theory(Timeout = 60000)]

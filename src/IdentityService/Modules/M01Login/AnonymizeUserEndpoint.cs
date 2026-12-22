@@ -61,6 +61,7 @@ public static partial class AnonymizeUserEndpoint
 
         var alreadyAnonymized = await dbContext.UserAccounts.AsNoTracking()
             .AnyAsync(u => u.Id == targetUserId && u.AnonymizedAt != null, cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store";
         if (alreadyAnonymized)
             return Results.NoContent();
 

@@ -82,6 +82,7 @@ public static class UserStatusEndpoint
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
+        httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new
         {
             user_id = targetUserId.ToString("D"),

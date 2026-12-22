@@ -17,6 +17,7 @@ public static class UnlockUserEndpoint
 
     public static async Task<IResult> HandleAsync(
         string user_id,
+        HttpContext httpContext,
         IdentityDbContext dbContext,
         IAuthContext authContext,
         IUserAccountLifecycleWriter lifecycleWriter,
@@ -49,6 +50,7 @@ public static class UnlockUserEndpoint
 
         await tx.CommitAsync(cancellationToken);
 
+        httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new
         {
             user_id = targetUserId.ToString("D"),

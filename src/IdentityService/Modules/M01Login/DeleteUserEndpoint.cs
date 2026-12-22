@@ -58,6 +58,7 @@ public static class DeleteUserEndpoint
         await PlatformAdminProtection.EnsurePlatformKeepsAdminAsync(dbContext, targetUserId, remainsActiveAdmin: false, cancellationToken);
 
         var result = await lifecycleWriter.DeleteAsync(targetUserId, actorUserId, cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store";
         switch (result.Outcome)
         {
             case AccountDeleteOutcome.NotFound:
