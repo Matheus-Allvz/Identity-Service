@@ -127,6 +127,22 @@ public class M00AuditoriaUsuarioTests
         Assert.Equal(3, page2.GetProperty("total_pages").GetInt64());
     }
 
+    /// <summary>Deslocamento acima de int: truncado, ficava negativo (500) ou voltava à página 1.</summary>
+    [Theory(Timeout = 120000)]
+    [InlineData("?page=2147483647&page_size=100")]
+    [InlineData("?page=1073741825&page_size=4")]
+    public async Task AC_011_1_PaginaAlemDoFim_VemVazia(string query)
+    {
+        var s = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        var body = await OkAsync(await PlatformClient(app, s).GetAsync(Url(s.Target, query)));
+
+        Assert.Empty(Types(body));
+        Assert.Equal(5, body.GetProperty("total_items").GetInt64());
+    }
+
     [Fact(Timeout = 120000)]
     public async Task AC_011_2_FiltroPorTipoEPeriodoEParametroInvalido400()
     {
