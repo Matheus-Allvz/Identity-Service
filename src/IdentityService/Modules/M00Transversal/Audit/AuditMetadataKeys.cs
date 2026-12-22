@@ -40,7 +40,7 @@ public static class AuditMetadataKeys
             [AuditEventType.MEMBER_SESSIONS_REVOKED] = Set(),
         };
 
-    /// <summary>Chaves permitidas dos 16 tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
+    /// <summary>Chaves permitidas dos 14 tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
     public static IReadOnlyDictionary<AuditEventType, IReadOnlySet<string>> LegacyAllowedKeysByType { get; } =
         new Dictionary<AuditEventType, IReadOnlySet<string>>
         {
@@ -48,7 +48,6 @@ public static class AuditMetadataKeys
             [AuditEventType.TENANT_CREATED] = Set("entity"),
             [AuditEventType.TENANT_STATUS_CHANGED] = Set("status", "reason"),
             [AuditEventType.USER_STATUS_CHANGED] = Set("status", "reason", "scope"),
-            [AuditEventType.SERVICE_TOKEN_ISSUED] = Set("client_id"),
             [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
             [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
             [AuditEventType.LOGIN_FAILED] = Set("origin"),

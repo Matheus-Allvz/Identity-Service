@@ -84,12 +84,12 @@ public class M01PedirTrocaEmailTests
         return (id, email);
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, ActorClaim? act = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: ViewMode.NONE,
             GroupId: null,
@@ -97,8 +97,7 @@ public class M01PedirTrocaEmailTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: act)).AccessToken;
+            Permissions: [])).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Pedir(HttpClient client, string bearer, Guid target, string json)
@@ -234,7 +233,7 @@ public class M01PedirTrocaEmailTests
         Assert.Empty(await AuditAsync(titular.Id));
     }
 
-    // Formato inválido → 422; corpo fora do contrato → 400; terceiro ou act → 403; envio desligado → 503; conta excluída → 404.
+    // Formato inválido → 422; corpo fora do contrato → 400; terceiro → 403; envio desligado → 503; conta excluída → 404.
     [Fact(Timeout = 120000)]
     public async Task AC_007_7_FormatoInvalido422_CorpoInvalido400_Terceiro403_EnvioDesligado503()
     {
@@ -259,8 +258,6 @@ public class M01PedirTrocaEmailTests
         }
 
         await Is(await Pedir(client, Token(terceiro.Id), titular.Id, Corpo(NovoEmail())), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        var act = Token(titular.Id, act: new ActorClaim(admin.Id, "TCK-123"));
-        await Is(await Pedir(client, act, titular.Id, Corpo(NovoEmail())), HttpStatusCode.Forbidden, "ERR-CTX-007");
         await Is(await Pedir(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), excluida.Id, Corpo(NovoEmail())), HttpStatusCode.NotFound, "ERR-CTX-008");
 
         mail.SendingEnabled = false;

@@ -53,8 +53,8 @@ public static class SetMemberStatusEndpoint
             }
         }
 
-        // C14: act → 403 (AC-010.11); usuario:suspender (AC-010.10); tenant fora do alcance → 404 (AC-010.8).
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.UsuarioSuspender, isWrite: true);
+        // C14: usuario:suspender (AC-010.10); tenant fora do alcance → 404 (AC-010.8).
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.UsuarioSuspender);
         authContext.AuthorizeTenantWrite(tenantId);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);

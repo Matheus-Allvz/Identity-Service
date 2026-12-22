@@ -106,14 +106,13 @@ public class M02ListarSessoesTests
         return rows;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null, ActorClaim? act = null,
-        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null,        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         var scoped = adminTenant != null;
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? familyId ?? Guid.NewGuid() : null,
+            FamilyId: familyId ?? Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
             GroupId: scoped ? Guid.NewGuid() : null,
@@ -121,8 +120,7 @@ public class M02ListarSessoesTests
             AllowedTenants: scoped ? [adminTenant!.Value] : [],
             ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
             Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+            Permissions: permissions ?? [])).AccessToken;
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> Listar(HttpClient client, string? bearer, Guid target)
@@ -181,7 +179,7 @@ public class M02ListarSessoesTests
         Assert.Empty(await AuditAsync(titular));
     }
 
-    // AC-012.4 (listagem): PLATFORM_ADMIN (inclusive com act) lista tudo e grava SESSIONS_LISTED {sessions_count, scope: ALL};
+    // AC-012.4 (listagem): PLATFORM_ADMIN lista tudo e grava SESSIONS_LISTED {sessions_count, scope: ALL};
     // TENANT_ADMIN com membro:editar vê só o seu tenant, sem origin_ip, e grava scope TENANT; fora do alcance → 404;
     // sem a permissão → 403. Nunca token nem IP na metadata.
     [Fact(Timeout = 120000)]
@@ -202,7 +200,6 @@ public class M02ListarSessoesTests
         Assert.All(todas, i => Assert.True(i.TryGetProperty("origin_ip", out _)));
         Assert.All(todas, i => Assert.False(i.GetProperty("current").GetBoolean()));
 
-        Assert.Equal(2, (await Ok(client, Token(alvo, act: new ActorClaim(admin, "TCK-123")), alvo)).Length);
 
         var editar = new[] { PermissionCatalog.MembroEditar };
         var doTenant = Assert.Single(await Ok(client, Token(tenantAdmin, adminTenant: ctx.Tenant, permissions: editar), alvo));
@@ -219,11 +216,10 @@ public class M02ListarSessoesTests
         await Ok(client, Token(alvo), alvo);
 
         var audit = await AuditAsync(alvo);
-        Assert.Equal(3, audit.Count);
+        Assert.Equal(2, audit.Count);
         var metas = audit.Select(m => JsonDocument.Parse(m).RootElement).ToArray();
         Assert.Equal(("ALL", 2), (metas[0].GetProperty("scope").GetString(), metas[0].GetProperty("sessions_count").GetInt32()));
-        Assert.Equal(("ALL", 2), (metas[1].GetProperty("scope").GetString(), metas[1].GetProperty("sessions_count").GetInt32()));
-        Assert.Equal(("TENANT", 1), (metas[2].GetProperty("scope").GetString(), metas[2].GetProperty("sessions_count").GetInt32()));
+        Assert.Equal(("TENANT", 1), (metas[1].GetProperty("scope").GetString(), metas[1].GetProperty("sessions_count").GetInt32()));
         Assert.All(audit, m =>
         {
             Assert.DoesNotContain("203.0.113.7", m);

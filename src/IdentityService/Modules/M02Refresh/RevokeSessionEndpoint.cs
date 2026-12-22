@@ -12,7 +12,7 @@ namespace IdentityService.Modules.M02Refresh;
 /// <summary>
 /// EP-41 e EP-42 (REQ-012, TDD §4.4): <c>DELETE /api/v1/users/{user_id}/sessions/{session_id}</c> (204) e
 /// <c>DELETE /api/v1/users/{user_id}/sessions</c> (200 <c>{sessions_revoked}</c>). Autorização do EP-40: titular,
-/// PLATFORM_ADMIN ou TENANT_ADMIN com <c>membro:editar</c> e alvo no alcance; <c>act</c> → 403. A sessão é conferida
+/// PLATFORM_ADMIN ou TENANT_ADMIN com <c>membro:editar</c> e alvo no alcance. A sessão é conferida
 /// contra o alvo (e o alcance do TENANT_ADMIN) <b>antes</b> do revogador: sessão inexistente, de outro usuário ou fora
 /// do alcance → 404. Admin também derruba a denylist do usuário (matriz do C4); o titular, numa só sessão, não.
 /// </summary>
@@ -37,8 +37,6 @@ public static class RevokeSessionEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 antes de tudo.
-        WriteGuard.DenyImpersonatedWrite(authContext);
         var (isSelf, allowed) = await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, cancellationToken);
 
         // Dono da família: o revogador não confere isso; sem esta checagem outra sessão seria derrubada.

@@ -68,30 +68,6 @@ public class TokenIssuer : ITokenIssuer
             }
         }
 
-        // RN-96: Validate impersonation invariants
-        if (claims.ServiceClientId != null)
-        {
-            // NEW-06: token de serviço não tem sessão (fid) nem delegação (act) e atua sempre num único tenant.
-            if (claims.FamilyId != null || claims.Act != null || claims.ViewMode != ViewMode.SINGLE)
-            {
-                throw new ArgumentException("Service tokens must be SINGLE and omit family_id and act.");
-            }
-        }
-        else if (claims.Act != null)
-        {
-            if (claims.FamilyId != null)
-            {
-                throw new ArgumentException("Impersonation tokens must omit family_id.");
-            }
-        }
-        else
-        {
-            if (claims.FamilyId == null)
-            {
-                throw new ArgumentException("Non-impersonation tokens must have family_id.");
-            }
-        }
-
         // RN-99: Obtain key (throws CryptographicException if broken)
         var key = _signingKey.SigningKey;
 
@@ -116,9 +92,7 @@ public class TokenIssuer : ITokenIssuer
             sortedAllowedTenants,
             claims.ActiveScope,
             sortedRoles,
-            sortedPermissions,
-            claims.Act,
-            claims.ServiceClientId);
+            sortedPermissions);
 
         var issuer = _configuration["JWT_ISSUER"] ?? "identity-service";
         var audience = _configuration["JWT_AUDIENCE"] ?? "b2b-platform";
@@ -138,26 +112,9 @@ public class TokenIssuer : ITokenIssuer
             ["allowed_tenants"] = sortedAllowedTenants.Select(g => g.ToString("D")).ToArray(),
             ["active_scope"] = claims.ActiveScope?.ToString(),
             ["roles"] = sortedRoles.ToArray(),
-            ["permissions"] = sortedPermissions.ToArray()
+            ["permissions"] = sortedPermissions.ToArray(),
+            ["fid"] = claims.FamilyId.ToString("D")
         };
-
-        if (claims.ServiceClientId != null)
-        {
-            payloadDict["client_id"] = claims.ServiceClientId;
-            payloadDict["token_use"] = "service";
-        }
-        else if (claims.Act != null)
-        {
-            payloadDict["act"] = new Dictionary<string, object?>
-            {
-                ["sub"] = claims.Act.Sub.ToString("D"),
-                ["ticket_id"] = claims.Act.TicketId
-            };
-        }
-        else
-        {
-            payloadDict["fid"] = claims.FamilyId!.Value.ToString("D");
-        }
 
         var payloadJson = JsonSerializer.Serialize(payloadDict, JsonOptions);
 
@@ -166,9 +123,7 @@ public class TokenIssuer : ITokenIssuer
         var handler = new JsonWebTokenHandler();
         var accessToken = handler.CreateToken(payloadJson, credentials);
 
-        IdentityTelemetry.TokenIssued(
-            claims.ServiceClientId != null ? "service" : claims.Act != null ? "impersonation" : "user",
-            claims.ViewMode.ToString());
+        IdentityTelemetry.TokenIssued(claims.ViewMode.ToString());
 
         return new IssuedToken(accessToken, jti, iat, exp, normalizedClaims);
     }

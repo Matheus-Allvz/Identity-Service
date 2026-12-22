@@ -446,4 +446,32 @@ public class M11EsquemaTests
 
         await Task.CompletedTask;
     }
+
+    // O seed de demonstração tem de aplicar no esquema migrado.
+    // Corre numa transação revertida: o seed altera papéis partilhados por outros testes.
+    [Fact(Timeout = 60000)]
+    public async Task SeedDemo_AplicaNoEsquemaMigrado()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "seed-demo.sql")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var seed = await File.ReadAllTextAsync(Path.Combine(dir.FullName, "seed-demo.sql"));
+
+        await using var conn = new NpgsqlConnection(_fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var apply = new NpgsqlCommand(seed, conn, tx))
+        {
+            await apply.ExecuteNonQueryAsync();
+        }
+
+        await using var query = new NpgsqlCommand("SELECT count(*) FROM user_account", conn, tx);
+        Assert.NotEqual(0L, await query.ExecuteScalarAsync());
+        await tx.RollbackAsync();
+    }
 }

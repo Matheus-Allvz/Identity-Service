@@ -144,8 +144,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
         IEnumerable<string>? allowedTenants = null,
         string? activeScope = null,
         IEnumerable<string>? roles = null,
-        IEnumerable<string>? permissions = null,
-        object? act = null)
+        IEnumerable<string>? permissions = null)
     {
         var agora = iat ?? Relogio.GetUtcNow().ToUnixTimeSeconds();
         var expira = exp ?? (agora + 900);
@@ -164,8 +163,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
             allowedTenants,
             activeScope,
             roles,
-            permissions,
-            act
+            permissions
         );
     }
 }

@@ -1,0 +1,131 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M01Login;
+using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Npgsql;
+using Xunit;
+
+namespace IdentityService.Tests;
+
+/// <summary>Feature 007 (T-003): sem personificação nem contas de serviço (ADR-27 §2.2, D-45).</summary>
+[Collection("SharedContainers")]
+public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
+{
+    private readonly TestSigningKey _signingKey = new("key-2026-01");
+
+    private WebApplicationFactory<Program> Criar() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
+            builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+            builder.ConfigureTestServices(s => s.AddSingleton<ISigningKey>(_signingKey));
+        });
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("/api/v1/auth/impersonate")]
+    [InlineData("/api/v1/auth/token")]
+    [InlineData("/api/v1/auth/introspect")]
+    public async Task T003_RotaRemovida_Responde404(string rota)
+    {
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+
+        var response = await client.PostAsync(rota, Json(new { }));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("leitura", HttpStatusCode.OK)]
+    [InlineData("escrita", HttpStatusCode.OK)]
+    [InlineData("administracao", HttpStatusCode.Created)]
+    public async Task T003_TokenComAct_Recusado401(string rota, HttpStatusCode semAct)
+    {
+        await using var factory = Criar();
+        var client = factory.CreateClient();
+        var admin = await SeedAdminAsync();
+
+        async Task<HttpResponseMessage> Chamar(bool comAct)
+        {
+            var request = rota switch
+            {
+                "leitura" => new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me"),
+                "escrita" => new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/users/{admin:D}") { Content = Json(new { name = "Nome Novo" }) },
+                _ => new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/users")
+                {
+                    Content = Json(new { email = $"novo.{Guid.NewGuid():N}@example.test", name = "Pessoa Nova", platform_role = "PLATFORM_ADMIN" })
+                }
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(admin, comAct));
+            return await client.SendAsync(request);
+        }
+
+        var recusado = await Chamar(comAct: true);
+        Assert.Equal(HttpStatusCode.Unauthorized, recusado.StatusCode);
+        using (var doc = JsonDocument.Parse(await recusado.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("ERR-AUTH-002", doc.RootElement.GetProperty("code").GetString());
+        }
+
+        Assert.Equal(semAct, (await Chamar(comAct: false)).StatusCode);
+    }
+
+    private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+    // Token válido em tudo (chave, emissor, público, prazo, sessão); a única variação é a claim act.
+    private string Token(Guid sub, bool comAct)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var payload = new Dictionary<string, object?>
+        {
+            ["jti"] = Guid.NewGuid().ToString("D"),
+            ["sub"] = sub.ToString("D"),
+            ["iat"] = now,
+            ["exp"] = now + 900,
+            ["iss"] = "identity-service",
+            ["aud"] = "b2b-platform",
+            ["platform_role"] = "PLATFORM_ADMIN",
+            ["view_mode"] = "NONE",
+            ["allowed_tenants"] = Array.Empty<string>(),
+            ["roles"] = Array.Empty<string>(),
+            ["permissions"] = Array.Empty<string>(),
+            ["fid"] = Guid.NewGuid().ToString("D")
+        };
+        if (comAct)
+        {
+            payload["act"] = new { sub = Guid.NewGuid().ToString("D"), ticket_id = "SUP-1" };
+        }
+
+        return new JsonWebTokenHandler().CreateToken(
+            JsonSerializer.Serialize(payload),
+            new SigningCredentials(_signingKey.SigningKey, SecurityAlgorithms.RsaSha256));
+    }
+
+    private async Task<Guid> SeedAdminAsync()
+    {
+        var id = Guid.NewGuid();
+        await using var connection = new NpgsqlConnection(fixture.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "INSERT INTO user_account (id, email, password_hash, name, status, platform_role, failed_login_attempts, " +
+            "must_change_password, created_at, updated_at) " +
+            "VALUES (@id, @e, @h, 'Admin Teste', 'ACTIVE', 'PLATFORM_ADMIN', 0, false, now(), now())", connection);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("e", $"admin.{id:N}@example.test");
+        command.Parameters.AddWithValue("h", new PasswordHasher().HashPassword("Senha#Teste-" + Guid.NewGuid().ToString("N")));
+        await command.ExecuteNonQueryAsync();
+        return id;
+    }
+}

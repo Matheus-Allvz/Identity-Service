@@ -28,8 +28,8 @@ public static class RemoveMemberEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 (AC-004.10); admin no tenant com membro:remover (AC-004.8); tenant fora do alcance → 404.
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroRemover, isWrite: true);
+        // C14: admin no tenant com membro:remover (AC-004.8); tenant fora do alcance → 404.
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroRemover);
 
         // PRS-51: autoriza a escrita no tenant antes de abrir a conexão.
         authContext.AuthorizeTenantWrite(tenantId);

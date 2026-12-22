@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M04Tenants;
 
 /// <summary>
-/// EP-19 (NEW-10): POST /api/v1/economic-groups. Cria um grupo econômico, só para PLATFORM_ADMIN sem impersonation.
+/// EP-19 (NEW-10): POST /api/v1/economic-groups. Cria um grupo econômico, só para PLATFORM_ADMIN.
 /// O M-04 passa a ser o escritor de <c>economic_group</c> (ADR-10). A unicidade do nome é verificada no
 /// serviço (não há índice único; criar um exigiria migração), sob uma trava consultiva para duas criações simultâneas.
 /// </summary>
@@ -45,8 +45,8 @@ public static class CreateEconomicGroupEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // Autorização: token com act é negado primeiro; depois só PLATFORM_ADMIN (SUPPORT_AGENT e NONE dão 403).
-        if (authContext.ActorUserId.HasValue || authContext.PlatformRole != PlatformRole.PLATFORM_ADMIN)
+        // Autorização: só PLATFORM_ADMIN.
+        if (authContext.PlatformRole != PlatformRole.PLATFORM_ADMIN)
         {
             throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
         }

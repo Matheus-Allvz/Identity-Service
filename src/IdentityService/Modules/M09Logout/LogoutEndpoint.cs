@@ -36,10 +36,10 @@ public static class LogoutEndpoint
         auditLog.Append(
             AuditEventType.LOGOUT,
             authContext.UserId,
-            authContext.ActorUserId,
+            actorUserId: null,
             authContext.ActiveTenantId,
             authContext.GroupId,
-            authContext.TicketId,
+            ticketId: null,
             null);
 
         // RN-111: SET denylist:jti in Redis before commit

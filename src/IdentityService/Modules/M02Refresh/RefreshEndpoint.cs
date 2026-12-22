@@ -190,8 +190,7 @@ public static class RefreshEndpoint
             AllowedTenants: token.AllowedTenants,
             ActiveScope: token.ActiveScope,
             Roles: roles,
-            Permissions: permissions,
-            Act: null
+            Permissions: permissions
         );
 
         var issuedToken = tokenIssuer.Issue(claims);

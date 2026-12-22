@@ -8,7 +8,7 @@
 #   identity-bootstrap-env.sh remover  <grupo|todos> <arquivo>
 #   identity-bootstrap-env.sh conferir <arquivo>
 #
-# <grupo> e uma palavra em minusculas (admin, contas). Cada grupo vive num bloco delimitado:
+# <grupo> e uma palavra em minusculas (admin). Cada grupo vive num bloco delimitado:
 #
 #   # BEGIN identity-bootstrap:<grupo>
 #   NOME='valor'
@@ -21,8 +21,7 @@
 #     A copia tem o bloco e as demais linhas do arquivo (segredos de outras equipes): nao e
 #     para ficar. Remover apaga TODAS as copias deste script (e nao cria nenhuma).
 #   - Cada linha do corpo e NOME='valor' (aspas simples por causa do `$` do hash Argon2id;
-#     uma aspa simples dentro do valor vem como '\''). So aceita nomes PLATFORM_ADMIN_BOOTSTRAP_*
-#     e SERVICE_ACCOUNT_BOOTSTRAP_*.
+#     uma aspa simples dentro do valor vem como '\''). So aceita nomes PLATFORM_ADMIN_BOOTSTRAP_*.
 #   - Conferir imprime so os NOMES, nunca os valores. Nada aqui imprime valor.
 #   - Nao reinicia servico algum. O reinicio e o workflow_dispatch do deploy.yml.
 #   - O proximo aws-sync-env.sh da infra reescreve o arquivo e apaga o bloco; os valores tambem
@@ -92,7 +91,7 @@ case "$acao" in
     while IFS= read -r linha; do
       [[ "$linha" =~ ^([A-Z][A-Z0-9_]*)=\'([^\']|\'\\\'\')*\'$ ]] || die "linha fora do formato NOME='valor' (valor nao exibido)."
       nome="${BASH_REMATCH[1]}"
-      [[ "$nome" == PLATFORM_ADMIN_BOOTSTRAP_* || "$nome" == SERVICE_ACCOUNT_BOOTSTRAP_* ]] || die "nome de variavel nao permitido: $nome"
+      [[ "$nome" == PLATFORM_ADMIN_BOOTSTRAP_* ]] || die "nome de variavel nao permitido: $nome"
       nomes+=("$nome")
     done <<< "$corpo"
     tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT

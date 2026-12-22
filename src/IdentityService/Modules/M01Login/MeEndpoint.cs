@@ -22,9 +22,6 @@ public static class MeEndpoint
             active_scope = authContext.ActiveScope?.ToString(),
             roles = authContext.Roles,
             permissions = authContext.Permissions,
-            act = authContext.ActorUserId is { } actor
-                ? new { sub = actor.ToString("D"), ticket_id = authContext.TicketId }
-                : null,
             jti = authContext.Jti,
             iat = authContext.Iat,
             exp = authContext.Exp

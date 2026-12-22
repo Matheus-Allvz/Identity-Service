@@ -63,12 +63,12 @@ public class M01EditarNomeTests
         return id;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, ActorClaim? act = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: ViewMode.NONE,
             GroupId: null,
@@ -76,8 +76,7 @@ public class M01EditarNomeTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: act)).AccessToken;
+            Permissions: [])).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Patch(HttpClient client, string bearer, Guid target, string json)
@@ -206,9 +205,9 @@ public class M01EditarNomeTests
         await Is(await Patch(client, token, titular, $$"""{"name":"{{new string('b', 160)}}"}"""), HttpStatusCode.OK);
     }
 
-    // AC-007.12: token com act → 403 mesmo sendo o titular. Conta excluída → 404.
+    // Terceiro sem papel → 403. Conta excluída → 404.
     [Fact(Timeout = 120000)]
-    public async Task AC_007_11_TerceiroSemPapelOuAct_403_ContaExcluida_404()
+    public async Task AC_007_11_TerceiroSemPapel_403_ContaExcluida_404()
     {
         var titular = await SeedAsync();
         var terceiro = await SeedAsync();
@@ -218,8 +217,6 @@ public class M01EditarNomeTests
         var client = factory.CreateClient();
 
         await Is(await Patch(client, Token(terceiro), titular, """{"name":"Nome Do Terceiro"}"""), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        var act = new ActorClaim(admin, "TCK-123");
-        await Is(await Patch(client, Token(titular, act: act), titular, """{"name":"Nome Com Act"}"""), HttpStatusCode.Forbidden, "ERR-CTX-007");
         Assert.Equal("Nome Antigo Teste", await NameAsync(titular));
         Assert.Empty(await AuditAsync(titular));
 

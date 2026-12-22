@@ -11,7 +11,7 @@ namespace IdentityService.Modules.M02Refresh;
 
 /// <summary>
 /// EP-40 (REQ-012, TDD §4.4): <c>GET /api/v1/users/{user_id}/sessions</c>. Titular, PLATFORM_ADMIN ou TENANT_ADMIN com
-/// <c>membro:editar</c> e alvo no alcance (só as sessões que tocam o alcance, sem <c>origin_ip</c>). Leitura: aceita <c>act</c>.
+/// <c>membro:editar</c> e alvo no alcance (só as sessões que tocam o alcance, sem <c>origin_ip</c>).
 /// Nunca devolve o valor do token. Quem lista e não é o titular grava <c>SESSIONS_LISTED</c>.
 /// </summary>
 public static class ListSessionsEndpoint
@@ -32,8 +32,7 @@ public static class ListSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // Titular = o próprio usuário, sem act (com act quem age de fato é o admin, e a listagem é auditada).
-        var isSelf = authContext.UserId == targetUserId && authContext.ActorUserId is null;
+        var isSelf = authContext.UserId == targetUserId;
         var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
         var tenantScoped = !isSelf && !isPlatformAdmin && authContext.UserId != targetUserId;
         List<Guid>? allowed = null;

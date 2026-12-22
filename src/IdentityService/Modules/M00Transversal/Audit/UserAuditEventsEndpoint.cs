@@ -29,7 +29,7 @@ public static class UserAuditEventsEndpoint
         var types = ReadTypes(query);
         var (from, to) = ReadWindow(query);
 
-        // C14 (leitura; aceita act): PLATFORM_ADMIN, ou TENANT_ADMIN com auditoria:ler → senão 403.
+        // C14 (leitura): PLATFORM_ADMIN, ou TENANT_ADMIN com auditoria:ler → senão 403.
         var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
         if (!isPlatformAdmin &&
             (authContext.ActiveScope != OperationalScope.TENANT_ADMIN ||

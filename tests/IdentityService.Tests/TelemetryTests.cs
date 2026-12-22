@@ -111,30 +111,22 @@ public class TelemetryTests
     }
 
     [Fact]
-    public void CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssuedPorTipo()
+    public void CA_NEW07_1_EmissaoDeTokens_IncrementaTokensIssuedPorViewMode()
     {
         using var recorder = new MetricRecorder();
         var tenantId = Guid.NewGuid();
 
-        var before = recorder.Count("identity.tokens.issued", ("kind", "user"), ("view_mode", "NONE"));
+        var before = recorder.Count("identity.tokens.issued", ("view_mode", "NONE"));
         Issue(new AccessTokenClaims(
             Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE, ViewMode.NONE,
             null, null, [], null, [], []));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "user"), ("view_mode", "NONE")) > before);
+        Assert.True(recorder.Count("identity.tokens.issued", ("view_mode", "NONE")) > before);
 
-        before = recorder.Count("identity.tokens.issued", ("kind", "impersonation"), ("view_mode", "SINGLE"));
+        before = recorder.Count("identity.tokens.issued", ("view_mode", "SINGLE"));
         Issue(new AccessTokenClaims(
-            Guid.NewGuid(), null, PlatformRole.NONE, ViewMode.SINGLE,
-            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.SUPPLIER, [], [],
-            new ActorClaim(Guid.NewGuid(), "SUP-123")));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "impersonation"), ("view_mode", "SINGLE")) > before);
-
-        before = recorder.Count("identity.tokens.issued", ("kind", "service"), ("view_mode", "SINGLE"));
-        Issue(new AccessTokenClaims(
-            Guid.NewGuid(), null, PlatformRole.NONE, ViewMode.SINGLE,
-            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.BUYER, [], [],
-            null, "svc-telemetria"));
-        Assert.True(recorder.Count("identity.tokens.issued", ("kind", "service"), ("view_mode", "SINGLE")) > before);
+            Guid.NewGuid(), Guid.NewGuid(), PlatformRole.NONE, ViewMode.SINGLE,
+            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.SUPPLIER, [], []));
+        Assert.True(recorder.Count("identity.tokens.issued", ("view_mode", "SINGLE")) > before);
     }
 
     [Fact(Timeout = 60000)]

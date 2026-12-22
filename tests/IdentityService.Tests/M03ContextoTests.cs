@@ -7,7 +7,6 @@ using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -56,7 +55,6 @@ public class M03ContextoTests
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
         builder.Services.AddM03Contexto();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -68,7 +66,6 @@ public class M03ContextoTests
         app.MapM01Login();
         app.MapM02Refresh();
         app.MapM03Contexto();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
 
@@ -131,8 +128,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -179,49 +175,6 @@ public class M03ContextoTests
         }
     }
 
-    [Fact(Timeout = 60000)]
-    [Trait("Critico", "sim")]
-    public async Task CA_02_2_Borda_RejeicaoDeTokenSobImpersonation()
-    {
-        var issuer = CreateIssuer();
-        var tenantId = Guid.NewGuid();
-        var claims = new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: null,
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: [tenantId],
-            ActiveScope: OperationalScope.BUYER,
-            Roles: ["BUYER_OPERATOR"],
-            Permissions: ["orders:read"],
-            Act: new ActorClaim(Guid.NewGuid(), "TICKET-123")
-        );
-        var token = issuer.Issue(claims);
-
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var client = app.GetTestClient();
-
-        var payload = new
-        {
-            view_mode = "SINGLE",
-            target_scope = "BUYER",
-            target_tenant_id = Guid.NewGuid().ToString("D")
-        };
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/switch-context");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
-        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-
-        var response = await client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-
-        var json = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        Assert.Equal("ERR-CTX-007", doc.RootElement.GetProperty("code").GetString());
-    }
-
     [Theory(Timeout = 60000)]
     [InlineData("{\"view_mode\":\"NONE\",\"target_scope\":\"BUYER\"}")]
     [InlineData("{\"view_mode\":\"SINGLE\",\"target_scope\":\"BUYER\",\"target_tenants\":[\"01900000-0000-7000-8000-000000000010\"]}")]
@@ -240,8 +193,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -320,8 +272,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -395,8 +346,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -489,8 +439,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -567,8 +516,7 @@ public class M03ContextoTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: null
+            Permissions: []
         );
         var token = issuer.Issue(claims);
 
@@ -649,8 +597,7 @@ public class M03ContextoTests
                 AllowedTenants: [],
                 ActiveScope: null,
                 Roles: [],
-                Permissions: [],
-                Act: null
+                Permissions: []
             );
             var token = issuer.Issue(claims);
 

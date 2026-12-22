@@ -28,8 +28,6 @@ public static class RevokeAllSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 antes de tudo.
-        WriteGuard.DenyImpersonatedWrite(authContext);
         var (_, allowed) = await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);

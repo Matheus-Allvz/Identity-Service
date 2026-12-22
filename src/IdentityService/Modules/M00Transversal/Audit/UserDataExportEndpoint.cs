@@ -10,7 +10,7 @@ namespace IdentityService.Modules.M00Transversal.Audit;
 
 /// <summary>
 /// EP-45 — exportar os dados do titular (REQ-015, LGPD acesso/portabilidade, TDD §4.4). Titular ou PLATFORM_ADMIN
-/// (leitura aceita <c>act</c>); só dados do próprio titular, nunca hash, token, código ou segredo (AC-015.2).
+/// só dados do próprio titular, nunca hash, token, código ou segredo (AC-015.2).
 /// </summary>
 public static class UserDataExportEndpoint
 {
@@ -29,7 +29,7 @@ public static class UserDataExportEndpoint
         if (!Guid.TryParseExact(user_id, "D", out var targetId))
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
 
-        var isSelf = WriteGuard.RequireSelf(authContext, targetId, allowPlatformAdmin: true, isWrite: false);
+        var isSelf = WriteGuard.RequireSelf(authContext, targetId, allowPlatformAdmin: true);
 
         // O titular vê todos os próprios vínculos, não só os tenants do token: as consultas abaixo filtram sempre pelo
         // próprio user_id, como nas rotas /api/v1/auth/ (o PLATFORM_ADMIN já tem esse desvio).

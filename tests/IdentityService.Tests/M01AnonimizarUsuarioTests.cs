@@ -146,15 +146,14 @@ public class M01AnonimizarUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, ActorClaim? act = null,
-        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        // Invariantes do emissor (RN-95/RN-96): escopo só com contexto SINGLE; token com act não leva family_id.
+        // Invariante do emissor (RN-95): escopo só com contexto SINGLE.
         var tenantId = scope == null ? (Guid?)null : Guid.NewGuid();
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: scope == null ? ViewMode.NONE : ViewMode.SINGLE,
             GroupId: scope == null ? null : Guid.NewGuid(),
@@ -162,8 +161,7 @@ public class M01AnonimizarUsuarioTests
             AllowedTenants: tenantId == null ? [] : [tenantId.Value],
             ActiveScope: scope,
             Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+            Permissions: permissions ?? [])).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -413,20 +411,6 @@ public class M01AnonimizarUsuarioTests
             .Select(Path.GetFileName)
             .ToList();
         Assert.Empty(users);
-    }
-
-    // ---- AC-015.13: act → 403 ----
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_015_13_TokenComAct_Recebe403SemAnonimizar()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync();
-        await using var factory = Criar();
-
-        await Is(await Anonymize(factory.CreateClient(), Token(admin.Id, act: new ActorClaim(admin.Id, "TCK-015")), alvo.Id),
-            HttpStatusCode.Forbidden, "ERR-CTX-007");
-        Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
     }
 
     // ---- Regras do EP-47: corpo, inexistente, a si mesmo, repetição ----

@@ -8,7 +8,6 @@ using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
@@ -57,7 +56,6 @@ public class M01LoginTests
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
         builder.Services.AddM03Contexto();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -69,7 +67,6 @@ public class M01LoginTests
         app.MapM01Login();
         app.MapM02Refresh();
         app.MapM03Contexto();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
 

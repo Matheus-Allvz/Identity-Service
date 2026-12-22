@@ -384,12 +384,12 @@ public class M01ContaExcluidaAutenticacaoTests
     {
         await using var amb = Criar();
         var admin = await SeedAsync("ACTIVE", platformRole: "PLATFORM_ADMIN");
-        var conta = await SeedAsync("DELETED", mustChange: true, platformRole: "SUPPORT_AGENT");
+        var conta = await SeedAsync("DELETED", mustChange: true, platformRole: "PLATFORM_ADMIN");
         var antes = await EstadoAsync(conta.Id);
 
         var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
             Sub: admin.Id, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
-            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [])).AccessToken;
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/platform/users/{conta.Id:D}/temporary-password") { Content = Json(new { }) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 

@@ -81,14 +81,13 @@ public class M01DesbloquearUsuarioTests
         return tenantId;
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, ActorClaim? act = null,
-        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         var scoped = tenantId != null;
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
             GroupId: scoped ? Guid.NewGuid() : null,
@@ -96,8 +95,7 @@ public class M01DesbloquearUsuarioTests
             AllowedTenants: scoped ? [tenantId!.Value] : [],
             ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
             Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+            Permissions: permissions ?? [])).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Unlock(HttpClient client, string? bearer, string target)
@@ -322,19 +320,5 @@ public class M01DesbloquearUsuarioTests
         await Is(await Unlock(client, null, alvo.Id.ToString("D")), HttpStatusCode.Unauthorized);
 
         Assert.Equal(("LOCKED", 5, true), await EstadoAsync(alvo.Id));
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_009_8_ComAct_403_ENadaMuda()
-    {
-        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
-        var alvo = await SeedAsync("LOCKED", failed: 5, locked: true);
-        await using var factory = Criar();
-        var act = new ActorClaim(Guid.NewGuid(), Guid.NewGuid().ToString("N"));
-
-        await Is(await Unlock(factory.CreateClient(), Token(admin.Id, act: act), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
-
-        Assert.Equal(("LOCKED", 5, true), await EstadoAsync(alvo.Id));
-        Assert.Equal(0, await AuditAsync(alvo.Id));
     }
 }

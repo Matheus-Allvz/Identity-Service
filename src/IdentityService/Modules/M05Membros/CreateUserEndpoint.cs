@@ -75,12 +75,7 @@ public static class CreateUserEndpoint
         var roleIds = MemberLinkValidation.ReadRoleIds(root);
         var email = NormalizeEmail(rawEmail);
 
-        // Passo 8: autorização (C15). Token com act é negado primeiro.
-        if (authContext.ActorUserId.HasValue)
-        {
-            throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
-        }
-
+        // Passo 8: autorização (C15).
         var isPlatformAdmin = authContext.PlatformRole == PlatformRole.PLATFORM_ADMIN;
         var isTenantAdmin = authContext.ViewMode != ViewMode.NONE &&
                             authContext.ActiveScope == OperationalScope.TENANT_ADMIN &&

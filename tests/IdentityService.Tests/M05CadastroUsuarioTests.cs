@@ -13,7 +13,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -166,7 +165,6 @@ public class M05CadastroUsuarioTests
         builder.Services.AddM03Contexto();
         builder.Services.AddM04Tenants();
         builder.Services.AddM05Membros();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -192,7 +190,6 @@ public class M05CadastroUsuarioTests
         app.MapM03Contexto();
         app.MapM04Tenants();
         app.MapM05Membros();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
         return app;
@@ -221,16 +218,16 @@ public class M05CadastroUsuarioTests
     }
 
     private string TenantAdminToken(Seed seed, string[]? permissions = null, OperationalScope scope = OperationalScope.TENANT_ADMIN,
-        Guid? tenantId = null, ActorClaim? act = null) =>
+        Guid? tenantId = null) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
-            Sub: seed.AdminUserId, FamilyId: act == null ? Guid.NewGuid() : null, PlatformRole: PlatformRole.NONE, ViewMode: ViewMode.SINGLE,
+            Sub: seed.AdminUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE, ViewMode: ViewMode.SINGLE,
             GroupId: seed.GroupId, TenantId: tenantId ?? seed.TenantId, AllowedTenants: [tenantId ?? seed.TenantId],
-            ActiveScope: scope, Roles: ["GROUP_MANAGER"], Permissions: permissions ?? ["usuario:criar"], Act: act)).AccessToken;
+            ActiveScope: scope, Roles: ["GROUP_MANAGER"], Permissions: permissions ?? ["usuario:criar"])).AccessToken;
 
     private string PlatformAdminToken(Seed seed) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
             Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
-            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [])).AccessToken;
 
     private static StringContent Body(object? email = null, string? name = null, string mode = "TEMPORARY_PASSWORD", Guid[]? roles = null,
         bool isOwner = false, bool canViewGroup = false) =>
@@ -578,7 +575,7 @@ public class M05CadastroUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task CA_NEW08_5_SemPermissaoOutroTenantBuyerOuAct_403()
+    public async Task CA_NEW08_5_SemPermissaoOutroTenantBuyer_403()
     {
         var seed = await SeedAsync();
         await using var app = CreateTestApp();
@@ -591,10 +588,8 @@ public class M05CadastroUsuarioTests
         var otherTenant = await ClientWith(app, TenantAdminToken(seed, tenantId: Guid.NewGuid())).PostAsync(url, Body());
         // Escopo BUYER, mesmo com a permissão no token.
         var buyer = await ClientWith(app, TenantAdminToken(seed, scope: OperationalScope.BUYER)).PostAsync(url, Body());
-        // Token de impersonation (act), mesmo com permissão e tenant corretos.
-        var act = await ClientWith(app, TenantAdminToken(seed, act: new ActorClaim(seed.PlatformAdminId, "TCK-123"))).PostAsync(url, Body());
 
-        foreach (var r in new[] { noPermission, otherTenant, buyer, act })
+        foreach (var r in new[] { noPermission, otherTenant, buyer })
         {
             Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
             Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(r));
@@ -621,7 +616,7 @@ public class M05CadastroUsuarioTests
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
             Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE, ViewMode: ViewMode.SINGLE,
             GroupId: groupId, TenantId: tenantId, AllowedTenants: [tenantId], ActiveScope: OperationalScope.TENANT_ADMIN,
-            Roles: ["GROUP_MANAGER"], Permissions: permissions ?? ["usuario:criar"], Act: null)).AccessToken;
+            Roles: ["GROUP_MANAGER"], Permissions: permissions ?? ["usuario:criar"])).AccessToken;
 
     /// <summary>Cadastra uma pessoa pelo EP-15 (como PLATFORM_ADMIN) e devolve id e senha temporária.</summary>
     private async Task<(Guid UserId, string Email, string Password)> RegisterAsync(WebApplication app, Seed seed, string email)
@@ -790,7 +785,7 @@ public class M05CadastroUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task CA_NEW08_19_Reemissao_SemPermissaoOutroTenantAct_403_SemToken_401()
+    public async Task CA_NEW08_19_Reemissao_SemPermissaoOutroTenant_403_SemToken_401()
     {
         var seed = await SeedAsync();
         await using var app = CreateTestApp();
@@ -803,7 +798,6 @@ public class M05CadastroUsuarioTests
             await ReissueAsync(ClientWith(app, TenantAdminToken(seed, permissions: ["membro:vincular"])), seed.TenantId, userId),
             await ReissueAsync(ClientWith(app, TenantAdminToken(seed, tenantId: Guid.NewGuid())), seed.TenantId, userId),
             await ReissueAsync(ClientWith(app, TenantAdminToken(seed, scope: OperationalScope.BUYER)), seed.TenantId, userId),
-            await ReissueAsync(ClientWith(app, TenantAdminToken(seed, act: new ActorClaim(seed.PlatformAdminId, "TCK-123"))), seed.TenantId, userId),
         };
         foreach (var r in responses)
         {
@@ -1201,8 +1195,7 @@ public class M05CadastroUsuarioTests
         {
             TenantAdminToken(seed, permissions: ["membro:vincular"]),
             TenantAdminToken(seed, tenantId: Guid.NewGuid()),
-            TenantAdminToken(seed, scope: OperationalScope.BUYER),
-            TenantAdminToken(seed, act: new ActorClaim(seed.PlatformAdminId, "TCK-123"))
+            TenantAdminToken(seed, scope: OperationalScope.BUYER)
         };
         foreach (var token in tokens)
         {
@@ -1302,7 +1295,6 @@ public class M05CadastroUsuarioTests
 
         foreach (var token in new[]
                  {
-                     TenantAdminToken(seed, act: new ActorClaim(seed.PlatformAdminId, "TCK-1")),
                      TenantAdminToken(seed, tenantId: Guid.NewGuid()),
                      TenantAdminToken(seed, permissions: ["membro:vincular"])
                  })

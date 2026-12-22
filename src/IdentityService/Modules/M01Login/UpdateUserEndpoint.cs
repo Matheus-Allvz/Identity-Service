@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-33 (REQ-007, TDD §4.4): <c>PATCH /api/v1/users/{user_id}</c> edita o nome. Titular ou PLATFORM_ADMIN; <c>act</c> → 403.
+/// EP-33 (REQ-007, TDD §4.4): <c>PATCH /api/v1/users/{user_id}</c> edita o nome. Titular ou PLATFORM_ADMIN.
 /// Não revoga sessões (o nome não é claim de acesso).
 /// </summary>
 public static class UpdateUserEndpoint
@@ -34,8 +34,8 @@ public static class UpdateUserEndpoint
 
         var name = await ReadNameAsync(httpContext.Request, cancellationToken);
 
-        // C14: act → 403 (AC-007.12); nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true, isWrite: true);
+        // C14: nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 

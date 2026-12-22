@@ -14,7 +14,7 @@ using static IdentityService.Modules.M00Transversal.Auth.PermissionCatalog;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-011 (C14, TDD §4.8): guardião de escrita — <c>act</c> em escrita → 403, regra "admin no
+/// Gestão de usuários, T-011 (C14, TDD §4.8): guardião de escrita — regra "admin no
 /// tenant" (403 sem permissão, 404 fora de <c>allowed_tenants</c>), rotas só de PLATFORM_ADMIN e do titular, e a
 /// anti-escalada só para papéis de escopo <c>TENANT_ADMIN</c>.
 /// </summary>
@@ -31,16 +31,16 @@ public class M00GestaoUsuariosGuardiaoTests
         [MapaVisualizar, MembroListar, MembroVincular, TenantCriar, TenantListar, UsuarioCriar, UsuarioSuspender,
          MembroEditar, MembroRemover, AuditoriaLer, PapelGerenciar];
 
-    private static AuthContext PlatformAdmin(bool act = false) => new()
+    private static AuthContext PlatformAdmin() => new()
     {
-        UserId = Self, PlatformRole = PlatformRole.PLATFORM_ADMIN, ActorUserId = act ? Other : null,
+        UserId = Self, PlatformRole = PlatformRole.PLATFORM_ADMIN,
     };
 
-    private static AuthContext TenantAdmin(string[]? permissions = null, bool act = false,
+    private static AuthContext TenantAdmin(string[]? permissions = null,
         OperationalScope scope = OperationalScope.TENANT_ADMIN) => new()
     {
         UserId = Self, PlatformRole = PlatformRole.NONE, ActiveScope = scope, ActiveTenantId = TenantA,
-        AllowedTenants = [TenantA], Permissions = permissions ?? GroupManager, ActorUserId = act ? Other : null,
+        AllowedTenants = [TenantA], Permissions = permissions ?? GroupManager,
     };
 
     private static string? Outcome(Action action)
@@ -51,37 +51,37 @@ public class M00GestaoUsuariosGuardiaoTests
 
     // ---------- Matriz §4.8: rotas "admin no tenant" ----------
 
-    /// <summary>Linhas da matriz com coluna TENANT_ADMIN: (rotas, permissão, é escrita).</summary>
-    public static TheoryData<string, string, bool> TenantAdminRoutes => new()
+    /// <summary>Linhas da matriz com coluna TENANT_ADMIN: (rotas, permissão).</summary>
+    public static TheoryData<string, string> TenantAdminRoutes => new()
     {
-        { "EP-26, EP-27", MembroListar, false },
-        { "EP-28, EP-32", MembroEditar, true },
-        { "EP-29", MembroRemover, true },
-        { "EP-36", MembroListar, false },
-        { "EP-37, EP-38", UsuarioSuspender, true },
-        { "EP-39", AuditoriaLer, false },
-        { "EP-40", MembroEditar, false },
-        { "EP-41, EP-42", MembroEditar, true },
-        { "EP-15 INVITE, EP-43", UsuarioCriar, true },
-        { "EP-48 a EP-50", PapelGerenciar, true },
+        { "EP-26, EP-27", MembroListar },
+        { "EP-28, EP-32", MembroEditar },
+        { "EP-29", MembroRemover },
+        { "EP-36", MembroListar },
+        { "EP-37, EP-38", UsuarioSuspender },
+        { "EP-39", AuditoriaLer },
+        { "EP-40", MembroEditar },
+        { "EP-41, EP-42", MembroEditar },
+        { "EP-15 INVITE, EP-43", UsuarioCriar },
+        { "EP-48 a EP-50", PapelGerenciar },
     };
 
     [Theory]
     [MemberData(nameof(TenantAdminRoutes))]
-    public void RT_1_Matriz_AdminNoTenant(string routes, string permission, bool isWrite)
+    public void RT_1_Matriz_AdminNoTenant(string routes, string permission)
     {
         _ = routes;
         string? Run(IAuthContext auth, Guid tenant) =>
-            Outcome(() => WriteGuard.RequireTenantAdmin(auth, tenant, permission, isWrite));
+            Outcome(() => WriteGuard.RequireTenantAdmin(auth, tenant, permission));
 
         // PLATFORM_ADMIN: sim, em qualquer tenant (inclusive fora de allowed_tenants).
         Assert.Null(Run(PlatformAdmin(), TenantA));
         Assert.Null(Run(PlatformAdmin(), TenantB));
-        Assert.True(WriteGuard.RequireTenantAdmin(PlatformAdmin(), TenantB, permission, isWrite));
+        Assert.True(WriteGuard.RequireTenantAdmin(PlatformAdmin(), TenantB, permission));
 
         // TENANT_ADMIN com a permissão, no próprio tenant: sim.
         Assert.Null(Run(TenantAdmin(), TenantA));
-        Assert.False(WriteGuard.RequireTenantAdmin(TenantAdmin(), TenantA, permission, isWrite));
+        Assert.False(WriteGuard.RequireTenantAdmin(TenantAdmin(), TenantA, permission));
 
         // Sem a permissão da rota → 403 (antes de olhar o tenant: também 403 em outro tenant).
         var without = GroupManager.Where(p => p != permission).ToArray();
@@ -96,19 +96,6 @@ public class M00GestaoUsuariosGuardiaoTests
 
         // Com a permissão, tenant fora de allowed_tenants → 404 (AC-001.6, RT-2).
         Assert.Equal("ERR-CTX-008", Run(TenantAdmin(), TenantB));
-
-        // act: escrita → 403 para todos (RT-3); leitura aceita act.
-        if (isWrite)
-        {
-            Assert.Equal("ERR-CTX-007", Run(PlatformAdmin(act: true), TenantA));
-            Assert.Equal("ERR-CTX-007", Run(TenantAdmin(act: true), TenantA));
-            Assert.Equal("ERR-CTX-007", Run(TenantAdmin(act: true), TenantB)); // act vem antes do 404
-        }
-        else
-        {
-            Assert.Null(Run(PlatformAdmin(act: true), TenantA));
-            Assert.Null(Run(TenantAdmin(act: true), TenantA));
-        }
     }
 
     [Theory]
@@ -117,7 +104,7 @@ public class M00GestaoUsuariosGuardiaoTests
     public void RT_1_PermissaoComparadaExata(string tokenPermission)
     {
         Assert.Equal("ERR-CTX-007", Outcome(() =>
-            WriteGuard.RequireTenantAdmin(TenantAdmin([tokenPermission]), TenantA, MembroListar, false)));
+            WriteGuard.RequireTenantAdmin(TenantAdmin([tokenPermission]), TenantA, MembroListar)));
     }
 
     // ---------- Matriz §4.8: só PLATFORM_ADMIN (EP-30, EP-31, EP-47) ----------
@@ -125,35 +112,29 @@ public class M00GestaoUsuariosGuardiaoTests
     [Fact]
     public void RT_1_Matriz_SoPlatformAdmin()
     {
-        Assert.Null(Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformAdmin(), isWrite: true)));
-        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(TenantAdmin(), isWrite: true)));
-        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformAdmin(act: true), isWrite: true)));
+        Assert.Null(Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformAdmin())));
+        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(TenantAdmin())));
         Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(
-            new AuthContext { UserId = Self, PlatformRole = PlatformRole.SUPPORT_AGENT }, isWrite: true)));
+            new AuthContext { UserId = Self, PlatformRole = PlatformRole.NONE })));
     }
 
     // ---------- Matriz §4.8: titular ----------
 
     [Theory]
-    [InlineData("EP-33, EP-34", true, true)]
-    [InlineData("EP-35", false, true)]
-    [InlineData("EP-45", true, false)]
-    [InlineData("EP-46", false, true)]
-    public void RT_1_Matriz_Titular(string routes, bool allowPlatformAdmin, bool isWrite)
+    [InlineData("EP-33, EP-34", true)]
+    [InlineData("EP-35", false)]
+    [InlineData("EP-45", true)]
+    [InlineData("EP-46", false)]
+    public void RT_1_Matriz_Titular(string routes, bool allowPlatformAdmin)
     {
         _ = routes;
         string? Run(IAuthContext auth, Guid target) =>
-            Outcome(() => WriteGuard.RequireSelf(auth, target, allowPlatformAdmin, isWrite));
+            Outcome(() => WriteGuard.RequireSelf(auth, target, allowPlatformAdmin));
 
         Assert.Null(Run(TenantAdmin(), Self));
-        Assert.True(WriteGuard.RequireSelf(TenantAdmin(), Self, allowPlatformAdmin, isWrite));
+        Assert.True(WriteGuard.RequireSelf(TenantAdmin(), Self, allowPlatformAdmin));
         Assert.Equal("ERR-CTX-007", Run(TenantAdmin(), Other)); // TENANT_ADMIN não age por outro titular
         Assert.Equal(allowPlatformAdmin ? null : "ERR-CTX-007", Run(PlatformAdmin(), Other));
-
-        if (isWrite)
-            Assert.Equal("ERR-CTX-007", Run(TenantAdmin(act: true), Self));
-        else
-            Assert.Null(Run(TenantAdmin(act: true), Self));
     }
 
     // ---------- Anti-escalada (§4.8, AC-003.10, AC-013.3) ----------
@@ -225,18 +206,17 @@ public class M00GestaoUsuariosGuardiaoTests
             auth.ActiveScope = current.ActiveScope;
             auth.AllowedTenants = current.AllowedTenants;
             auth.Permissions = current.Permissions;
-            auth.ActorUserId = current.ActorUserId;
             return next(ctx);
         });
         // As rotas só chamam o guardião; nenhuma regra própria.
         app.MapGet("/teste/tenants/{tenantId:guid}/members", (Guid tenantId, IAuthContext auth) =>
         {
-            WriteGuard.RequireTenantAdmin(auth, tenantId, MembroListar, isWrite: false);
+            WriteGuard.RequireTenantAdmin(auth, tenantId, MembroListar);
             return Results.Ok();
         });
         app.MapDelete("/teste/tenants/{tenantId:guid}/members", (Guid tenantId, IAuthContext auth) =>
         {
-            WriteGuard.RequireTenantAdmin(auth, tenantId, MembroRemover, isWrite: true);
+            WriteGuard.RequireTenantAdmin(auth, tenantId, MembroRemover);
             return Results.NoContent();
         });
         await app.StartAsync();
@@ -262,15 +242,8 @@ public class M00GestaoUsuariosGuardiaoTests
         Assert.Equal((HttpStatusCode.OK, null), await Call(HttpMethod.Get, TenantA));
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Delete, TenantA));
 
-        current = TenantAdmin(act: true);
-        Assert.Equal((HttpStatusCode.OK, null), await Call(HttpMethod.Get, TenantA));
-        Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Delete, TenantA));
-
         current = PlatformAdmin();
         Assert.Equal((HttpStatusCode.NoContent, null), await Call(HttpMethod.Delete, TenantB));
-
-        current = PlatformAdmin(act: true);
-        Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Delete, TenantB));
 
         await app.StopAsync();
     }

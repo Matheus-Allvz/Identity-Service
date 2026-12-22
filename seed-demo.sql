@@ -154,23 +154,7 @@ VALUES
     ('01900000-0000-7000-8000-000000000306', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000206', '01900000-0000-7000-8000-000000000004', '2026-01-01T00:00:00Z')
 ON CONFLICT (tenant_member_id, role_id) DO NOTHING;
 
--- 7. Contas de Serviço de Demonstração (NEW-06, Client Credentials)
--- Cada conta de serviço utiliza um salt aleatório único de 16 bytes e hash Argon2id distinto.
--- Em ambientes reais, gere um segredo aleatório de 32 bytes por conta e guarde apenas o hash.
-INSERT INTO service_account (id, client_id, client_secret_hash, tenant_id, role_id, status, created_at, updated_at)
-VALUES
-    -- order-service atua como comprador da Matriz
-    ('01900000-0000-7000-8000-000000000401', 'order-service', '$argon2id$v=19$m=19456,t=2,p=1$pDBj2ctvHVn914wCNzkNOA==$zg8Oo6vuhd5qHlC0xuqmtlvjl++ARG0LEyW8V2nzvNE=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000001', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-    -- catalog-service atua como fornecedor da Matriz
-    ('01900000-0000-7000-8000-000000000402', 'catalog-service', '$argon2id$v=19$m=19456,t=2,p=1$FQsHMcXo64gqp/er+Vfb6Q==$BxcMXY5TlrzO5GGTeN8WB30vukNFKEaqCSdrBOXdC+0=', '01900000-0000-7000-8000-000000000010', '01900000-0000-7000-8000-000000000002', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-ON CONFLICT (client_id) DO UPDATE SET
-    client_secret_hash = EXCLUDED.client_secret_hash,
-    tenant_id = EXCLUDED.tenant_id,
-    role_id = EXCLUDED.role_id,
-    status = EXCLUDED.status,
-    updated_at = NOW();
-
--- 8. Alinhamento Pedagógico Oficial de Permissões (F14/RF-01/RN-08/P-30 - Issue #27)
+-- 7. Alinhamento Pedagógico Oficial de Permissões (F14/RF-01/RN-08/P-30 - Issue #27)
 -- Conforme alinhamento oficial com o professor em 12/11/2026, tanto fornecedores (SUPPLIER)
 -- quanto compradores (BUYER) realizam gestão de produtos no ecossistema (/api/v1/produtos).
 -- Garante que o papel BUYER_OPERATOR receba a permissão produtos:criar.

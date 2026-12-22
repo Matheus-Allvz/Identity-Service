@@ -263,8 +263,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             AllowedTenants: Array.Empty<Guid>(),
             ActiveScope: null,
             Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>(),
-            Act: null);
+            Permissions: Array.Empty<string>());
 
         var issued = issuer.Issue(claims);
         Assert.NotNull(issued.AccessToken);
@@ -302,8 +301,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             AllowedTenants: new[] { tenantId },
             ActiveScope: OperationalScope.BUYER,
             Roles: new[] { "role_z", "role_a" },
-            Permissions: new[] { "perm:b", "perm:a" },
-            Act: null);
+            Permissions: new[] { "perm:b", "perm:a" });
 
         var issued = issuer.Issue(claims);
         Assert.Equal(new[] { "role_a", "role_z" }, issued.Claims.Roles);
@@ -333,8 +331,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             AllowedTenants: singleList,
             ActiveScope: OperationalScope.SUPPLIER,
             Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>(),
-            Act: null);
+            Permissions: Array.Empty<string>());
 
         var issued1 = issuer.Issue(claims1);
         Assert.Single(issued1.Claims.AllowedTenants);
@@ -351,44 +348,10 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             AllowedTenants: fiftyList,
             ActiveScope: OperationalScope.SUPPLIER,
             Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>(),
-            Act: null);
+            Permissions: Array.Empty<string>());
 
         var issued50 = issuer.Issue(claims50);
         Assert.Equal(50, issued50.Claims.AllowedTenants.Count);
-    }
-
-    [Fact(Timeout = 60000)]
-    [Trait("Fase", "F00")]
-    [Trait("Critico", "sim")]
-    public async Task CA_11_6_EmissaoTokenImpersonationOmissaoFidEPresencaActViaIF06()
-    {
-        using var scope = _fixture.Factory.Services.CreateScope();
-        var issuer = ServiceReflectionHelper.ObterServicoObrigatorio<ITokenIssuer>(scope.ServiceProvider);
-
-        var sub = Guid.Parse("0192e2c0-0001-7000-8000-000000000001");
-        var actorSub = Guid.Parse("0192e2c0-0099-7000-8000-000000000099");
-        var tenantId = Guid.Parse("0192e2c0-0020-7000-8000-000000000020");
-
-        var claims = new AccessTokenClaims(
-            Sub: sub,
-            FamilyId: null, // Proibido em impersonation
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: Guid.NewGuid(),
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.CARRIER,
-            Roles: new[] { "CARRIER_DISPATCHER" },
-            Permissions: new[] { "frete:cotar" },
-            Act: new ActorClaim(actorSub, "CHAMADO-1"));
-
-        var issued = issuer.Issue(claims);
-        var handler = new JsonWebTokenHandler();
-        var jwt = handler.ReadJsonWebToken(issued.AccessToken);
-
-        Assert.Null(jwt.Claims.FirstOrDefault(c => c.Type == "fid"));
-        Assert.NotNull(jwt.Claims.FirstOrDefault(c => c.Type == "act"));
     }
 
     [Fact(Timeout = 60000)]
@@ -404,19 +367,15 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
 
         // 1. NONE com TenantId preenchido -> ArgumentException
         Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.NONE, null, tenantId, Array.Empty<Guid>(), null, Array.Empty<string>(), Array.Empty<string>(), null)));
+            sub, fid, PlatformRole.NONE, ViewMode.NONE, null, tenantId, Array.Empty<Guid>(), null, Array.Empty<string>(), Array.Empty<string>())));
 
         // 2. SINGLE com TenantId nulo -> ArgumentException
         Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.SINGLE, Guid.NewGuid(), null, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>(), null)));
+            sub, fid, PlatformRole.NONE, ViewMode.SINGLE, Guid.NewGuid(), null, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>())));
 
-        // 3. SINGLE com Act preenchido E FamilyId preenchido -> ArgumentException
+        // 3. MACRO_GROUP com TenantId preenchido -> ArgumentException
         Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.SINGLE, Guid.NewGuid(), tenantId, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>(), new ActorClaim(Guid.NewGuid(), "TCK-1"))));
-
-        // 4. MACRO_GROUP com TenantId preenchido -> ArgumentException
-        Assert.Throws<ArgumentException>(() => issuer.Issue(new AccessTokenClaims(
-            sub, fid, PlatformRole.NONE, ViewMode.MACRO_GROUP, Guid.NewGuid(), tenantId, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>(), null)));
+            sub, fid, PlatformRole.NONE, ViewMode.MACRO_GROUP, Guid.NewGuid(), tenantId, new[] { tenantId }, OperationalScope.BUYER, Array.Empty<string>(), Array.Empty<string>())));
     }
 
     [Fact(Timeout = 180000)]
@@ -438,8 +397,7 @@ public sealed class F00AceitacaoTests : IAsyncLifetime
             AllowedTenants: Array.Empty<Guid>(),
             ActiveScope: null,
             Roles: Array.Empty<string>(),
-            Permissions: Array.Empty<string>(),
-            Act: null);
+            Permissions: Array.Empty<string>());
 
         Assert.Throws<CryptographicException>(() => issuer.Issue(claims));
     }

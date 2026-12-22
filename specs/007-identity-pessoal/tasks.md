@@ -71,7 +71,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: `/auth/impersonate`, `/auth/token` e `/auth/introspect` respondem `404`; token com claim `act` é recusado com `401`.
 - Tests: `PessoalRotasRemovidasTests.cs`, uma linha de `[Theory]` por rota.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-004 — Tirar contexto, tenant, grupo, papéis e isolamento
 - What: remover M03, M12, M13, as rotas de M04 e de membros e papéis em M05, e as entidades `EconomicGroup`, `Tenant`, `TenantScope`, `TenantMember`, `MemberRole`, `Role` e `ServiceAccount`. Login e refresh deixam de tratar contexto. **Preservar para a T-009:** criação de conta por convite, reenvio e reemissão de senha temporária.
@@ -311,3 +311,16 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-002 | `QaOutboxTests.cs` (arquivo inteiro): `A01_QuedaCurtaDoBroker_NaoGastaTentativaEEntregaCadaEventoUmaVez`, `A01_QuedaLonga_RetentaSemFailedPrematuroEEntregaUmaVezAoVoltar`, `A01_Lote_ComBrokerFora_NaoSegura_N_VezesOTimeout`, `A01_TimeoutDeEntrega_PadraoEConfiguravel`, `A01_TimeoutDeEntregaInvalido_ImpedeASubida` | M14Eventos (publicador contra o broker) |
 | T-002 | `ArquiteturaStatusContaTests.cs`: linha de `[InlineData]` `message.Status = OutboxStatus.PUBLISHED` | Outbox |
 | T-002 | `M11GestaoUsuariosPedido1ScriptTests.cs`: linha de `[Theory]` `outbox` de `RT_5_VoltaPedido1_ComDadoNovo_*` | Outbox |
+| T-003 | `M06ImpersonationTests.cs` (arquivo inteiro): `CA_06_1_Borda_*`, `CA_06_2_Borda_*`, `CA_06_3_Borda_*`, `CA_06_4_Borda_*`, `CA_06_5_Borda_*`, `CA_06_6_Borda_*`, `CA_06_7_Borda_*` | M06Impersonation |
+| T-003 | `M16ContasServicoTests.cs` (arquivo inteiro): `CA_NEW06_1` a `CA_NEW06_9`, `SeedDemo_ContasDeServico_AplicamNoEsquemaEConferemComOSegredoDocumentado`, `TokenIssuer_TokenDeServico_NaoAceitaFamiliaNemImpersonation`. A prova de que o `seed-demo.sql` aplica no esquema passou para `SeedDemo_AplicaNoEsquemaMigrado` (M11EsquemaTests) | M16ContasServico |
+| T-003 | `M16ContasServicoBootstrapTests.cs` (arquivo inteiro): os 9 `T015_*` | M16ContasServico |
+| T-003 | `AuthIntrospectTests.cs` (arquivo inteiro): os 8 `Introspect_*` | `IntrospectEndpoint` |
+| T-003 | `F00AceitacaoTests.cs`: `CA_11_6_EmissaoTokenImpersonationOmissaoFidEPresencaActViaIF06` e o caso `act` + `fid` de `CA_11_7` | Claim `act` |
+| T-003 | `F01AceitacaoTests.cs`: `CA_06_1_*`, `CA_06_2_*`, `CA_06_3_*`, `CA_06_4_*`, `CA_06_5_*`, `CA_06_6_*`, `CA_06_7_*` | M06Impersonation |
+| T-003 | `F01AceitacaoTests.cs`: `CA_02_2_RejeicaoDeTokenSobImpersonation`, `CA_05_2_LogoutDeSessaoSobImpersonationComCorpoVazioETicketNoLimiteDeTamanho` | Claim `act` |
+| T-003 | `M03ContextoTests.cs`: `CA_02_2_Borda_RejeicaoDeTokenSobImpersonation`; `M09LogoutTests.cs`: `CA_05_2_Borda_LogoutDeSessaoSobImpersonationComCorpoVazioETicketNoLimite`; `M08ContaExcluidaSessaoTests.cs`: `RT_6_Impersonation_AlvoExcluido_RecusadoComoInexistente`; `M07ChavesTests.cs`: `CA_11_4_Borda_ValidacaoInvariantes_Impersonation`; `AuthMeTests.cs`: `CA_QW02_3_TokenDeImpersonation_DevolveAct` | Claim `act` e M06Impersonation |
+| T-003 | `M01AnonimizarUsuarioTests.cs`: `AC_015_13_TokenComAct_Recebe403SemAnonimizar`; `M01DesbloquearUsuarioTests.cs`: `AC_009_8_ComAct_403_ENadaMuda`; `M01ExcluirUsuarioTests.cs`: `AC_005_3_TokenComAct_Recebe403`; `M02RevogarSessoesTests.cs`: `AC_012_8_ComAct_403NasDuasRotas`; `M05PapeisMembroTests.cs`: `AC_003_13_TokenComAct_403`; e os trechos com token `act` dentro dos testes que continuam (o `401` é provado em `T003_TokenComAct_Recusado401`) | Claim `act` |
+| T-003 | `ArquiteturaEscritaTests.cs`: `Detector_de_negacao_de_act_reconhece_o_guarda` virou `Detector_reconhece_o_guarda`; `M00GestaoUsuariosGuardiaoTests.cs`: casos de `act` e a coluna `isWrite` | Claim `act` |
+| T-003 | `M01ExcluirUsuarioTests.cs`: linha `[InlineData("SUPPORT_AGENT")]` de `AC_005_2` (o caso `NONE` já existia); `AC_005_13` deixa de ser `[Theory]` e prova a conta `NONE` | Papel `SUPPORT_AGENT` |
+| T-003 | `TelemetryTests.cs`: casos de token de personificação e de serviço de `CA_NEW07_1` | M06Impersonation e M16ContasServico |
+| T-003 | `F01AceitacaoTests.cs`: `CA_Introspect_TokenValido_RetornaActiveTrueEWarningEHeader`, `CA_Introspect_TokenInvalidoOuRevogado_RetornaActiveFalse` | `IntrospectEndpoint` |

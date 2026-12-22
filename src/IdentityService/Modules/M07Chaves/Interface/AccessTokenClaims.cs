@@ -4,7 +4,7 @@ namespace IdentityService.Modules.M07Chaves.Interface;
 
 public record AccessTokenClaims(
     Guid Sub,
-    Guid? FamilyId,
+    Guid FamilyId,
     PlatformRole PlatformRole,
     ViewMode ViewMode,
     Guid? GroupId,
@@ -12,7 +12,4 @@ public record AccessTokenClaims(
     IReadOnlyList<Guid> AllowedTenants,
     OperationalScope? ActiveScope,
     IReadOnlyList<string> Roles,
-    IReadOnlyList<string> Permissions,
-    ActorClaim? Act = null,
-    // NEW-06: preenchido apenas em tokens de serviço (client credentials); emite client_id e token_use=service.
-    string? ServiceClientId = null);
+    IReadOnlyList<string> Permissions);

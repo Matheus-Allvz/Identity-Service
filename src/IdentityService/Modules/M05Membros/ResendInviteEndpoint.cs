@@ -44,8 +44,7 @@ public static class ResendInviteEndpoint
 
         await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, NoKeys);
 
-        // C14: act → 403 antes de tudo; depois a autorização do EP-17.
-        WriteGuard.DenyImpersonatedWrite(authContext);
+        // C14: a autorização do EP-17.
         var groupId = await ReissueTemporaryPasswordEndpoint.AuthorizeAsync(
             tenantId, targetUserId, dbContext, authContext, tenantIsolation, cancellationToken);
 

@@ -8,7 +8,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M08Acessos;
 using IdentityService.Modules.M09Logout;
@@ -17,7 +16,6 @@ using IdentityService.Modules.M11Esquema;
 using IdentityService.Modules.M12EstadoTenant;
 using IdentityService.Modules.M13Isolamento;
 using IdentityService.Modules.M15Docs;
-using IdentityService.Modules.M16ContasServico;
 
 // Subcomando da imagem (T-002): imprime o hash Argon2id da senha lida da entrada padrão e sai, sem subir o servidor.
 if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.HashPasswordCommand.Name)
@@ -61,7 +59,6 @@ builder.Services.AddM02Refresh();
 builder.Services.AddM03Contexto();
 builder.Services.AddM04Tenants();
 builder.Services.AddM05Membros();
-builder.Services.AddM06Impersonation();
 builder.Services.AddM07Chaves();
 builder.Services.AddM08Acessos();
 builder.Services.AddM09Logout();
@@ -173,37 +170,6 @@ if (migrationsOk && !string.IsNullOrWhiteSpace(dbConnectionString))
 
         throw;
     }
-
-    // T-015 (D-35): contas de serviço de SERVICE_ACCOUNT_BOOTSTRAP_<n>_*, gravadas com a role de login (sem SET ROLE),
-    // limitadas ao tenant de cada conta. Role que ignora a RLS ou sem INSERT: só registra e a subida segue.
-    try
-    {
-        var accounts = await ServiceAccountBootstrapper.RunAsync(dbConnectionString, app.Configuration, app.Logger);
-        if (accounts.Outcome == ServiceAccountBootstrapOutcome.Invalid)
-        {
-            if (strictBootstrap)
-            {
-                StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", $"Contas de serviço inválidas: {accounts.Detail}");
-                Environment.Exit(1);
-                return;
-            }
-
-            app.Logger.LogWarning("Contas de serviço: configuração inválida: {Detail}.", accounts.Detail);
-        }
-    }
-    catch (Exception ex)
-    {
-        if (strictBootstrap)
-        {
-            // Só o tipo do erro: a mensagem do banco pode trazer valores.
-            StartupLog.Fatal(builder.Configuration, "IdentityService.Startup",
-                $"Falha ao criar as contas de serviço ({ex.GetType().Name}).");
-            Environment.Exit(1);
-            return;
-        }
-
-        throw;
-    }
 }
 
 // Pipeline transversal
@@ -215,13 +181,11 @@ app.MapM02Refresh();
 app.MapM03Contexto();
 app.MapM04Tenants();
 app.MapM05Membros();
-app.MapM06Impersonation();
 app.MapM07Chaves();
 app.MapM09Logout();
 app.MapM10EstadoUsuario();
 app.MapM12EstadoTenant();
 app.MapM15Docs(app.Configuration);
-app.MapM16ContasServico();
 app.MapM00Auditoria();
 app.MapM00Metrics();
 

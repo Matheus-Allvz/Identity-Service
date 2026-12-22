@@ -149,15 +149,14 @@ public class M01ExcluirUsuarioTests
 
     // ---- utilitários HTTP ----
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN, ActorClaim? act = null,
-        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN,        OperationalScope? scope = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        // Invariantes do emissor (RN-95/RN-96): escopo só com contexto SINGLE; token com act não leva family_id.
+        // Invariante do emissor (RN-95): escopo só com contexto SINGLE.
         var tenantId = scope == null ? (Guid?)null : Guid.NewGuid();
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: scope == null ? ViewMode.NONE : ViewMode.SINGLE,
             GroupId: scope == null ? null : Guid.NewGuid(),
@@ -165,8 +164,7 @@ public class M01ExcluirUsuarioTests
             AllowedTenants: tenantId == null ? [] : [tenantId.Value],
             ActiveScope: scope,
             Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+            Permissions: permissions ?? [])).AccessToken;
     }
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -242,11 +240,10 @@ public class M01ExcluirUsuarioTests
         Assert.False(estado.HasLockedUntil);
     }
 
-    // ---- AC-005.2 / AC-005.3: autorização ----
+    // ---- AC-005.2: autorização ----
 
     [Theory(Timeout = 120000)]
     [InlineData("NONE")]
-    [InlineData("SUPPORT_AGENT")]
     [InlineData("TENANT_ADMIN")]
     public async Task AC_005_2_AtorQueNaoEPlatformAdmin_Recebe403(string ator)
     {
@@ -254,7 +251,6 @@ public class M01ExcluirUsuarioTests
         var alvo = await SeedAsync();
         var token = ator switch
         {
-            "SUPPORT_AGENT" => Token(caller.Id, PlatformRole.SUPPORT_AGENT),
             "TENANT_ADMIN" => Token(caller.Id, PlatformRole.NONE, scope: OperationalScope.TENANT_ADMIN,
                 permissions: ["membro:listar", "membro:editar", "membro:remover", "usuario:suspender"]),
             _ => Token(caller.Id, PlatformRole.NONE)
@@ -263,19 +259,6 @@ public class M01ExcluirUsuarioTests
 
         await Is(await Delete(factory.CreateClient(), token, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
-    }
-
-    [Fact(Timeout = 120000)]
-    public async Task AC_005_3_TokenComAct_Recebe403()
-    {
-        var admin = await SeedAdminAsync();
-        var alvo = await SeedAsync();
-        await using var factory = Criar();
-
-        var token = Token(admin.Id, act: new ActorClaim(admin.Id, "TCK-017"));
-        await Is(await Delete(factory.CreateClient(), token, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        Assert.Equal("ACTIVE", (await EstadoAsync(alvo.Id)).Status);
-        Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_DELETED"));
     }
 
     // ---- AC-005.4: login depois da exclusão = credencial inválida ----
@@ -475,7 +458,7 @@ public class M01ExcluirUsuarioTests
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/users")
         {
-            Content = Json(new { email = alvo.Email.ToUpperInvariant(), name = "Outra Pessoa", platform_role = "SUPPORT_AGENT" })
+            Content = Json(new { email = alvo.Email.ToUpperInvariant(), name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" })
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(admin.Id));
         await Is(await client.SendAsync(req), HttpStatusCode.Conflict, "ERR-CTX-005");
@@ -733,10 +716,8 @@ public class M01ExcluirUsuarioTests
         Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_RESTORED"));
     }
 
-    [Theory(Timeout = 120000)]
-    [InlineData("SUPPORT_AGENT")]
-    [InlineData("ACT")]
-    public async Task AC_005_13_SoPlatformAdminSemAct_SenaoRecebe403(string ator)
+    [Fact(Timeout = 120000)]
+    public async Task AC_005_13_SoPlatformAdmin_SenaoRecebe403()
     {
         var admin = await SeedAdminAsync();
         var alvo = await SeedAsync();
@@ -744,10 +725,7 @@ public class M01ExcluirUsuarioTests
         var client = factory.CreateClient();
         await Is(await Delete(client, Token(admin.Id), alvo.Id), HttpStatusCode.NoContent);
 
-        var token = ator == "ACT"
-            ? Token(admin.Id, act: new ActorClaim(admin.Id, "TCK-018"))
-            : Token(admin.Id, PlatformRole.SUPPORT_AGENT);
-        await Is(await Restore(client, token, alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Restore(client, Token(admin.Id, PlatformRole.NONE), alvo.Id), HttpStatusCode.Forbidden, "ERR-CTX-007");
         Assert.Equal("DELETED", (await EstadoAsync(alvo.Id)).Status);
         Assert.Equal(0, await CountAuditAsync(alvo.Id, "USER_RESTORED"));
     }

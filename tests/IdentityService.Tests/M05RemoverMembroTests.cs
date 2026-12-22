@@ -10,7 +10,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -73,7 +72,6 @@ public class M05RemoverMembroTests
         builder.Services.AddM03Contexto();
         builder.Services.AddM04Tenants();
         builder.Services.AddM05Membros();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -105,7 +103,6 @@ public class M05RemoverMembroTests
         app.MapM03Contexto();
         app.MapM04Tenants();
         app.MapM05Membros();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
         app.MapM10EstadoUsuario();
@@ -127,13 +124,12 @@ public class M05RemoverMembroTests
         Guid? tenantId = null,
         IReadOnlyList<Guid>? allowedTenants = null,
         IReadOnlyList<string>? roles = null,
-        IReadOnlyList<string>? permissions = null,
-        ActorClaim? act = null)
+        IReadOnlyList<string>? permissions = null)
     {
         var issuer = CreateIssuer();
         var claims = new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act is null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: platformRole,
             ViewMode: tenantId.HasValue ? ViewMode.SINGLE : ViewMode.NONE,
             GroupId: groupId,
@@ -141,8 +137,7 @@ public class M05RemoverMembroTests
             AllowedTenants: allowedTenants ?? (tenantId.HasValue ? [tenantId.Value] : []),
             ActiveScope: scope,
             Roles: roles ?? [],
-            Permissions: permissions ?? [],
-            Act: act
+            Permissions: permissions ?? []
         );
         return issuer.Issue(claims).AccessToken;
     }
@@ -230,12 +225,12 @@ public class M05RemoverMembroTests
         return (await db.Roles.AsNoTracking().SingleAsync(r => r.Id == GroupManager)).Permissions;
     }
 
-    private HttpClient AdminClient(WebApplication app, Scenario s, IReadOnlyList<string>? permissions = null, ActorClaim? act = null)
+    private HttpClient AdminClient(WebApplication app, Scenario s, IReadOnlyList<string>? permissions = null)
     {
         var client = app.GetTestClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(
             s.AdminUserId, scope: OperationalScope.TENANT_ADMIN, groupId: s.GroupId, tenantId: s.TenantA,
-            allowedTenants: [s.TenantA], roles: ["GROUP_MANAGER"], permissions: permissions ?? ["membro:remover"], act: act));
+            allowedTenants: [s.TenantA], roles: ["GROUP_MANAGER"], permissions: permissions ?? ["membro:remover"]));
         return client;
     }
 
@@ -363,8 +358,6 @@ public class M05RemoverMembroTests
         await app.StartAsync();
 
         await AssertErrorAsync(await AdminClient(app, s, permissions: ["membro:editar"]).DeleteAsync(Url(s.TenantA, s.TargetMemberA)), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        var act = new ActorClaim(s.PlatformAdminId, "TKT-1");
-        await AssertErrorAsync(await AdminClient(app, s, act: act).DeleteAsync(Url(s.TenantA, s.TargetMemberA)), HttpStatusCode.Forbidden, "ERR-CTX-007");
 
         Assert.Equal(1, await CountAsync(db => db.TenantMembers.Where(m => m.Id == s.TargetMemberA)));
         Assert.Equal(RefreshTokenStatus.ACTIVE, await FamilyStatusAsync(s.FamilyA));

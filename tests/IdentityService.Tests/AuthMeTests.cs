@@ -110,7 +110,7 @@ public class AuthMeTests
         Assert.Equal("BUYER_OPERATOR", body.GetProperty("roles")[0].GetString());
         // RN-QW02.3: mesma ordenação do token (ordinal ascendente)
         Assert.Equal(["demanda:criar", "produtos:criar"], body.GetProperty("permissions").EnumerateArray().Select(p => p.GetString()));
-        Assert.Equal(JsonValueKind.Null, body.GetProperty("act").ValueKind);
+        Assert.False(body.TryGetProperty("act", out _));
         Assert.Equal(issued.Jti, body.GetProperty("jti").GetString());
         Assert.Equal(issued.Iat, body.GetProperty("iat").GetInt64());
         Assert.Equal(issued.Exp, body.GetProperty("exp").GetInt64());
@@ -136,25 +136,6 @@ public class AuthMeTests
         Assert.Equal(0, body.GetProperty("allowed_tenants").GetArrayLength());
         Assert.Equal(0, body.GetProperty("roles").GetArrayLength());
         Assert.Equal(0, body.GetProperty("permissions").GetArrayLength());
-    }
-
-    [Fact(Timeout = 60000)]
-    public async Task CA_QW02_3_TokenDeImpersonation_DevolveAct()
-    {
-        var tenantId = Guid.NewGuid();
-        var actor = Guid.NewGuid();
-        var issued = Issue(new AccessTokenClaims(
-            Guid.NewGuid(), null, PlatformRole.NONE, ViewMode.SINGLE,
-            Guid.NewGuid(), tenantId, [tenantId], OperationalScope.SUPPLIER, [], [],
-            new ActorClaim(actor, "SUP-123")));
-
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var (response, body) = await GetMeAsync(app.GetTestClient(), issued.AccessToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(actor.ToString("D"), body.GetProperty("act").GetProperty("sub").GetString());
-        Assert.Equal("SUP-123", body.GetProperty("act").GetProperty("ticket_id").GetString());
     }
 
     [Fact(Timeout = 60000)]

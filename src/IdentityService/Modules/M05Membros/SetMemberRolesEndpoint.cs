@@ -36,8 +36,8 @@ public static class SetMemberRolesEndpoint
         var root = await MemberLinkValidation.ReadStrictObjectAsync(httpContext.Request, AllowedKeys);
         var roleIds = MemberLinkValidation.ReadRoleIds(root);
 
-        // C14: act → 403 (AC-003.13); admin no tenant com membro:editar (AC-003.9); tenant fora do alcance → 404 (AC-003.12).
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar, isWrite: true);
+        // C14: admin no tenant com membro:editar (AC-003.9); tenant fora do alcance → 404 (AC-003.12).
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar);
 
         // PRS-51: autoriza a escrita no tenant antes de abrir a conexão (o PLATFORM_ADMIN não tem o tenant no token).
         authContext.AuthorizeTenantWrite(tenantId);

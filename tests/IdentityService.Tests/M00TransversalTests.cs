@@ -303,7 +303,6 @@ public class M00TransversalTests
         var authContext = new AuthContext
         {
             UserId = null,
-            ActorUserId = null,
             ActiveTenantId = null,
             IpAddress = "198.51.100.42",
             CorrelationId = Guid.CreateVersion7()
@@ -321,7 +320,7 @@ public class M00TransversalTests
         auditLog.Append(
             AuditEventType.LOGIN_SUCCESS,
             authContext.UserId,
-            authContext.ActorUserId,
+            null,
             authContext.ActiveTenantId,
             authContext.GroupId,
             "TICKET-9999",

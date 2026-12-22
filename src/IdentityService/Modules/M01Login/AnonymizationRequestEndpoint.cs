@@ -11,7 +11,7 @@ namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// EP-46 (REQ-015, AC-015.4, TDD §4.4): <c>POST /api/v1/users/{user_id}/anonymization-request</c> registra o pedido de
-/// anonimização do titular. Só o titular; <c>act</c> → 403. O pedido é a linha <c>ANONYMIZATION_REQUESTED</c> da auditoria
+/// anonimização do titular. Só o titular. O pedido é a linha <c>ANONYMIZATION_REQUESTED</c> da auditoria
 /// (o PLATFORM_ADMIN o acha pelo EP-39 e executa pelo EP-47); repetido em menos de 24 h → 202 sem nova linha.
 /// </summary>
 public static class AnonymizationRequestEndpoint
@@ -35,7 +35,7 @@ public static class AnonymizationRequestEndpoint
         // A nota é só validada e descartada: não vai à auditoria nem ao log (texto livre pode ter dado pessoal).
         await ValidateBodyAsync(httpContext.Request, cancellationToken);
 
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false, isWrite: true);
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 

@@ -5,12 +5,10 @@ namespace IdentityService.Modules.M00Transversal.Auth;
 public interface IAuthContext
 {
     string? Jti { get; }
-    string? TicketId { get; }
     Guid? UserId { get; }
     Guid? FamilyId { get; }
     Guid? GroupId { get; }
     Guid? ActiveTenantId { get; }
-    Guid? ActorUserId { get; }
     long? Iat { get; }
     long? Exp { get; }
     PlatformRole? PlatformRole { get; }

@@ -65,14 +65,14 @@ public class M01PedidoAnonimizacaoTests
     }
 
     private string CreateToken(Guid userId, PlatformRole platformRole = PlatformRole.NONE, OperationalScope? scope = null,
-        Guid? tenantId = null, IReadOnlyList<string>? permissions = null, ActorClaim? act = null)
+        Guid? tenantId = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build());
         return issuer.Issue(new AccessTokenClaims(
-            Sub: userId, FamilyId: act is null ? Guid.NewGuid() : null, PlatformRole: platformRole,
+            Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole,
             ViewMode: tenantId.HasValue ? ViewMode.SINGLE : ViewMode.NONE, GroupId: tenantId.HasValue ? Guid.NewGuid() : null, TenantId: tenantId,
             AllowedTenants: tenantId.HasValue ? [tenantId.Value] : [],
-            ActiveScope: scope, Roles: [], Permissions: permissions ?? [], Act: act)).AccessToken;
+            ActiveScope: scope, Roles: [], Permissions: permissions ?? [])).AccessToken;
     }
 
     private sealed record Scenario(Guid PlatformAdmin, Guid Target, Guid Other);
@@ -154,8 +154,6 @@ public class M01PedidoAnonimizacaoTests
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Client(app, CreateToken(s.Other)).PostAsync(Url(s.Target), null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Client(app, CreateToken(s.PlatformAdmin, PlatformRole.PLATFORM_ADMIN)).PostAsync(Url(s.Target), null)).StatusCode);
-        var impersonated = Client(app, CreateToken(s.Target, act: new ActorClaim(s.PlatformAdmin, "TICKET-1")));
-        Assert.Equal(HttpStatusCode.Forbidden, (await impersonated.PostAsync(Url(s.Target), null)).StatusCode);
         Assert.Empty(await RequestRowsAsync(s.Target));
     }
 }

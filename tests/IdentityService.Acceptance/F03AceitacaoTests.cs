@@ -901,7 +901,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
     [InlineData("PLATFORM_ADMIN", "NONE", "1234", HttpStatusCode.BadRequest, "ERR-VAL-001")]
     [InlineData("PLATFORM_ADMIN", "NONE", "   ab   ", HttpStatusCode.BadRequest, "ERR-VAL-001")]
     [InlineData("NONE", "BUYER", "Suspensao indevida", HttpStatusCode.Forbidden, "ERR-CTX-007")]
-    [InlineData("SUPPORT_AGENT", "NONE", "Tentativa suporte", HttpStatusCode.Forbidden, "ERR-CTX-007")]
+    [InlineData("NONE", "NONE", "Tentativa sem papel", HttpStatusCode.Forbidden, "ERR-CTX-007")]
     [Trait("Critico", "sim")]
     public async Task CA_09_3_ValidacaoDeBordasDoMotivoEAutorizacaoNaSuspensao(
         string rolePlataforma, string escopo, string motivo, HttpStatusCode statusHttp, string codigoErro)
@@ -1398,14 +1398,13 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             IEnumerable<string>? roles = null,
             IEnumerable<string>? permissions = null,
             Guid? fid = null,
-            (Guid sub, string ticketId)? act = null,
             long? iat = null,
             long? exp = null)
         {
             long nowSec = iat ?? _clock.GetUtcNow().ToUnixTimeSeconds();
             long expSec = exp ?? (nowSec + 900);
 
-            var effectiveFid = fid ?? (act.HasValue ? (Guid?)null : Guid.CreateVersion7());
+            var effectiveFid = fid ?? Guid.CreateVersion7();
 
             Guid? effectiveTenantId = tenantId;
             var allowedList = allowedTenants?.ToList();
@@ -1454,19 +1453,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
                     : new JsonArray()
             };
 
-            if (effectiveFid.HasValue)
-            {
-                payloadObj["fid"] = effectiveFid.Value.ToString("D");
-            }
-
-            if (act.HasValue)
-            {
-                payloadObj["act"] = new JsonObject
-                {
-                    ["sub"] = act.Value.sub.ToString("D"),
-                    ["ticket_id"] = act.Value.ticketId
-                };
-            }
+            payloadObj["fid"] = effectiveFid.ToString("D");
 
             var signingCredentials = new SigningCredentials(
                 new RsaSecurityKey(_rsa) { KeyId = "key-2026-01" },

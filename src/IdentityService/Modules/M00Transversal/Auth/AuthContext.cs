@@ -7,12 +7,10 @@ public class AuthContext : IAuthContext
     private readonly HashSet<Guid> _writeTenants = [];
 
     public string? Jti { get; set; }
-    public string? TicketId { get; set; }
     public Guid? UserId { get; set; }
     public Guid? FamilyId { get; set; }
     public Guid? GroupId { get; set; }
     public Guid? ActiveTenantId { get; set; }
-    public Guid? ActorUserId { get; set; }
     public long? Iat { get; set; }
     public long? Exp { get; set; }
     public PlatformRole? PlatformRole { get; set; }

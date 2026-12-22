@@ -162,8 +162,7 @@ public static class LoginEndpoint
             AllowedTenants: resolved == null ? Array.Empty<Guid>() : [resolved.TenantId],
             ActiveScope: activeScope,
             Roles: resolved?.Roles ?? Array.Empty<string>(),
-            Permissions: resolved?.Permissions ?? Array.Empty<string>(),
-            Act: null
+            Permissions: resolved?.Permissions ?? Array.Empty<string>()
         );
 
         var issuedToken = tokenIssuer.Issue(claims);

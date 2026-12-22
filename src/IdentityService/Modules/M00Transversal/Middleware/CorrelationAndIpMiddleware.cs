@@ -34,7 +34,6 @@ public class CorrelationAndIpMiddleware
         {
             ["correlation_id"] = correlationId.ToString("D"),
             ["user_id"] = authContext.UserId?.ToString("D"),
-            ["actor_user_id"] = authContext.ActorUserId?.ToString("D"),
             ["tenant_id"] = authContext.ActiveTenantId?.ToString("D"),
             ["group_id"] = authContext.GroupId?.ToString("D"),
             ["active_scope"] = authContext.ActiveScope?.ToString()

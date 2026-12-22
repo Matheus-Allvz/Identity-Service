@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Http;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN sem impersonation, corpo
+/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN, corpo
 /// vazio (ou <c>{}</c>). A conta volta ao status de antes da exclusão; a gravação é da C2. Não revoga nem cria sessão.
 /// </summary>
 public static class RestoreUserEndpoint
@@ -35,8 +35,8 @@ public static class RestoreUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403; só PLATFORM_ADMIN → senão 403 (AC-005.13).
-        WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);
+        // C14: só PLATFORM_ADMIN → senão 403 (AC-005.13).
+        WriteGuard.RequirePlatformAdmin(authContext);
 
         await EnsureEmptyBodyAsync(httpContext.Request, cancellationToken);
 

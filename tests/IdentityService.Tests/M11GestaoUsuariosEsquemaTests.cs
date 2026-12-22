@@ -12,7 +12,7 @@ namespace IdentityService.Tests;
 
 /// <summary>
 /// Gestão de usuários, T-002: a migração local <c>AddUserManagement</c> (conteúdo do Pedido 1, TDD §4.5) — checks da
-/// exclusão lógica (REQ-005, ADR-19, ADR-26), <c>refresh_token.origin_ip</c> (REQ-012), 36 tipos de auditoria, tópico
+/// exclusão lógica (REQ-005, ADR-19, ADR-26), <c>refresh_token.origin_ip</c> (REQ-012), 34 tipos de auditoria, tópico
 /// <c>usuario_atualizado</c>, <c>GRANT DELETE</c> em <c>tenant_member</c>/<c>member_role</c>, função
 /// <c>anonymize_user_audit</c> (REQ-015, ADR-25) e permissões novas do <c>GROUP_MANAGER</c>. Testes diretos no banco.
 /// </summary>
@@ -170,17 +170,17 @@ public class M11GestaoUsuariosEsquemaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task RT_5_Auditoria_Aceita36TiposERecusaO37o()
+    public async Task RT_5_Auditoria_Aceita34TiposERecusaTipoDesconhecido()
     {
         var cs = await CreateDatabaseAsync();
         await M11Module.MigrateDatabaseAsync(cs);
 
-        Assert.Equal("36", await ScalarAsync(cs,
+        Assert.Equal("34", await ScalarAsync(cs,
             "SELECT count(*)::text FROM regexp_matches((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_auth_audit_log_event_type'), '''[A-Z_]+''', 'g')"));
 
-        // O enum da aplicação tem os 36, e os 20 novos estão nele (inclusive SESSIONS_LISTED).
+        // O enum da aplicação tem os 34, e os 20 novos estão nele (inclusive SESSIONS_LISTED).
         var all = Enum.GetNames<AuditEventType>();
-        Assert.Equal(36, all.Length);
+        Assert.Equal(34, all.Length);
         Assert.All(NewAuditTypes, t => Assert.Contains(t, all));
 
         foreach (var type in all)
@@ -188,7 +188,7 @@ public class M11GestaoUsuariosEsquemaTests
             await InsertAuditAsync(cs, type, null, null, "{}");
         }
 
-        Assert.Equal("36", await ScalarAsync(cs, "SELECT count(DISTINCT event_type)::text FROM auth_audit_log"));
+        Assert.Equal("34", await ScalarAsync(cs, "SELECT count(DISTINCT event_type)::text FROM auth_audit_log"));
         await AssertCheckViolationAsync(cs, "ck_auth_audit_log_event_type",
             () => InsertAuditAsync(cs, "TIPO_INEXISTENTE", null, null, "{}"));
     }

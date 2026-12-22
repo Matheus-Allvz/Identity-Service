@@ -9,7 +9,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -34,7 +33,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>NEW-10 (T-006): EP-19 <c>POST /api/v1/economic-groups</c>, só para PLATFORM_ADMIN sem impersonation.</summary>
+/// <summary>NEW-10 (T-006): EP-19 <c>POST /api/v1/economic-groups</c>, só para PLATFORM_ADMIN.</summary>
 [Trait("Fase", "NEW10")]
 [Collection("SharedContainers")]
 public class M04GrupoEconomicoTests
@@ -50,7 +49,7 @@ public class M04GrupoEconomicoTests
         _fixture = fixture;
     }
 
-    private sealed record Seed(Guid PlatformAdminId, Guid SupportAgentId, Guid RegularUserId);
+    private sealed record Seed(Guid PlatformAdminId, Guid RegularUserId);
 
     private WebApplication CreateTestApp()
     {
@@ -70,7 +69,6 @@ public class M04GrupoEconomicoTests
         builder.Services.AddM03Contexto();
         builder.Services.AddM04Tenants();
         builder.Services.AddM05Membros();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -94,7 +92,6 @@ public class M04GrupoEconomicoTests
         app.MapM03Contexto();
         app.MapM04Tenants();
         app.MapM05Membros();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
         return app;
@@ -104,11 +101,10 @@ public class M04GrupoEconomicoTests
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
-        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid());
 
         await using var db = _fixture.CreateDbContext();
         db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-g@example.test", PasswordHash = FakeHash, Name = "Platform Grupo", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
-        db.UserAccounts.Add(new UserAccount { Id = seed.SupportAgentId, Email = "support-g@example.test", PasswordHash = FakeHash, Name = "Suporte Grupo", PlatformRole = PlatformRole.SUPPORT_AGENT, CreatedAt = now, UpdatedAt = now });
         db.UserAccounts.Add(new UserAccount { Id = seed.RegularUserId, Email = "comum-g@example.test", PasswordHash = FakeHash, Name = "Comum Grupo", PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync();
         return seed;
@@ -116,15 +112,10 @@ public class M04GrupoEconomicoTests
 
     private static readonly Guid actTenant = Guid.NewGuid();
 
-    private string TokenFor(Guid sub, PlatformRole role, ActorClaim? act = null) =>
-        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(act == null
-            ? new AccessTokenClaims(
-                Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: role, ViewMode: ViewMode.NONE,
-                GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)
-            : new AccessTokenClaims(
-                Sub: sub, FamilyId: null, PlatformRole: role, ViewMode: ViewMode.SINGLE,
-                GroupId: Guid.NewGuid(), TenantId: actTenant, AllowedTenants: [actTenant],
-                ActiveScope: OperationalScope.TENANT_ADMIN, Roles: ["GROUP_MANAGER"], Permissions: [], Act: act)).AccessToken;
+    private string TokenFor(Guid sub, PlatformRole role) =>
+        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: role, ViewMode: ViewMode.NONE,
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [])).AccessToken;
 
     private static HttpClient ClientWith(WebApplication app, string? token)
     {
@@ -219,23 +210,17 @@ public class M04GrupoEconomicoTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_011_3_SemPermissaoOuAct_403_SemToken_401()
+    public async Task AC_011_3_SemPermissao_403_SemToken_401()
     {
         var seed = await SeedAsync();
         await using var app = CreateTestApp();
         await app.StartAsync();
         var body = () => Json(new { name = "Grupo Negado" });
 
-        var support = await ClientWith(app, TokenFor(seed.SupportAgentId, PlatformRole.SUPPORT_AGENT)).PostAsync("/api/v1/economic-groups", body());
         var regular = await ClientWith(app, TokenFor(seed.RegularUserId, PlatformRole.NONE)).PostAsync("/api/v1/economic-groups", body());
-        var act = await ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN, new ActorClaim(seed.PlatformAdminId, "TCK-123")))
-            .PostAsync("/api/v1/economic-groups", body());
 
-        foreach (var response in new[] { support, regular, act })
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(response));
-        }
+        Assert.Equal(HttpStatusCode.Forbidden, regular.StatusCode);
+        Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(regular));
 
         var anonymous = await ClientWith(app, null).PostAsync("/api/v1/economic-groups", body());
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);

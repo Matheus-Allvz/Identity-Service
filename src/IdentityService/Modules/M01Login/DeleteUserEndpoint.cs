@@ -13,8 +13,8 @@ using Microsoft.AspNetCore.Http;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-30 (REQ-005): <c>DELETE /api/v1/users/{user_id}</c>. Exclusão lógica global, só por PLATFORM_ADMIN sem
-/// impersonation. Corpo opcional <c>{ "reason": 1..500 }</c>. A gravação é da C2; a revogação, da C4.
+/// EP-30 (REQ-005): <c>DELETE /api/v1/users/{user_id}</c>. Exclusão lógica global, só por PLATFORM_ADMIN.
+/// Corpo opcional <c>{ "reason": 1..500 }</c>. A gravação é da C2; a revogação, da C4.
 /// </summary>
 public static class DeleteUserEndpoint
 {
@@ -38,8 +38,8 @@ public static class DeleteUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // C14: act → 403 (AC-005.3); só PLATFORM_ADMIN → senão 403 (AC-005.2).
-        WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);
+        // C14: só PLATFORM_ADMIN → senão 403 (AC-005.2).
+        WriteGuard.RequirePlatformAdmin(authContext);
         var actorUserId = authContext.UserId!.Value;
 
         var reason = await ReadReasonAsync(httpContext.Request, cancellationToken);

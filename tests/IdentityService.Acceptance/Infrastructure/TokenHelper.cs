@@ -28,7 +28,6 @@ public static class TokenHelper
         string? activeScope = null,
         IEnumerable<string>? roles = null,
         IEnumerable<string>? permissions = null,
-        object? act = null,
         string issuer = "identity-service",
         string audience = "b2b-platform")
     {
@@ -53,11 +52,6 @@ public static class TokenHelper
         if (fid != null)
         {
             dict["fid"] = fid;
-        }
-
-        if (act != null)
-        {
-            dict["act"] = act;
         }
 
         var payloadJson = JsonSerializer.Serialize(dict, JsonOptions);

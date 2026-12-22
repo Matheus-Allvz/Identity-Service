@@ -30,8 +30,7 @@ public static class UnlockUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // AC-009.6: act → 403; sem permissão → 403.
-        WriteGuard.DenyImpersonatedWrite(authContext);
+        // AC-009.6: sem permissão → 403.
         var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);
         if (!isPlatformAdmin
             && (authContext.ActiveScope != OperationalScope.TENANT_ADMIN

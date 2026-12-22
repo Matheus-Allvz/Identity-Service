@@ -39,7 +39,7 @@ public class AccessQueries : IAccessQueries
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
-        // C1 (TDD §4.6.1): SUSPENDED e DELETED não renovam, não trocam contexto e não são impersonados (RT-6).
+        // C1 (TDD §4.6.1): SUSPENDED e DELETED não renovam e não trocam contexto (RT-6).
         if (user == null || !AccountStatusRule.CanUseSession(user.Status))
         {
             return AccessResult.Failure("ERR-AUTH-004");

@@ -15,7 +15,7 @@ using Npgsql;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-35 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change/confirm</c>. Só o titular; <c>act</c> → 403.
+/// EP-35 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change/confirm</c>. Só o titular.
 /// Com o código certo troca o e-mail, revoga todas as sessões (C4), audita e avisa o endereço antigo.
 /// </summary>
 public static class ConfirmEmailChangeEndpoint
@@ -45,8 +45,8 @@ public static class ConfirmEmailChangeEndpoint
 
         var codeInput = await ReadCodeAsync(httpContext.Request, cancellationToken);
 
-        // C14: só o titular (o código prova a posse do novo endereço); act → 403.
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false, isWrite: true);
+        // C14: só o titular (o código prova a posse do novo endereço).
+        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)

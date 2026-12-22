@@ -9,7 +9,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -31,7 +30,7 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>NEW-10 (T-007): EP-20 <c>POST /api/v1/platform/users</c>, só para PLATFORM_ADMIN sem impersonation.</summary>
+/// <summary>NEW-10 (T-007): EP-20 <c>POST /api/v1/platform/users</c>, só para PLATFORM_ADMIN.</summary>
 [Trait("Fase", "NEW10")]
 [Collection("SharedContainers")]
 public class M01ContasPlataformaTests
@@ -39,7 +38,6 @@ public class M01ContasPlataformaTests
     private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
     private const string NewPassword = "NovaSenha#Plataforma-2026";
 
-    private static readonly Guid ActTenant = Guid.NewGuid();
 
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
@@ -50,7 +48,7 @@ public class M01ContasPlataformaTests
         _fixture = fixture;
     }
 
-    private sealed record Seed(Guid PlatformAdminId, Guid SupportAgentId, Guid RegularUserId);
+    private sealed record Seed(Guid PlatformAdminId, Guid RegularUserId);
 
     private WebApplication CreateTestApp()
     {
@@ -70,7 +68,6 @@ public class M01ContasPlataformaTests
         builder.Services.AddM03Contexto();
         builder.Services.AddM04Tenants();
         builder.Services.AddM05Membros();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -94,7 +91,6 @@ public class M01ContasPlataformaTests
         app.MapM03Contexto();
         app.MapM04Tenants();
         app.MapM05Membros();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
         return app;
@@ -104,25 +100,19 @@ public class M01ContasPlataformaTests
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
-        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var seed = new Seed(Guid.NewGuid(), Guid.NewGuid());
 
         await using var db = _fixture.CreateDbContext();
         db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-p@example.test", PasswordHash = FakeHash, Name = "Platform Plataforma", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
-        db.UserAccounts.Add(new UserAccount { Id = seed.SupportAgentId, Email = "support-p@example.test", PasswordHash = FakeHash, Name = "Suporte Plataforma", PlatformRole = PlatformRole.SUPPORT_AGENT, CreatedAt = now, UpdatedAt = now });
         db.UserAccounts.Add(new UserAccount { Id = seed.RegularUserId, Email = "comum-p@example.test", PasswordHash = FakeHash, Name = "Comum Plataforma", PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync();
         return seed;
     }
 
-    private string TokenFor(Guid sub, PlatformRole role, ActorClaim? act = null) =>
-        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(act == null
-            ? new AccessTokenClaims(
-                Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: role, ViewMode: ViewMode.NONE,
-                GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)
-            : new AccessTokenClaims(
-                Sub: sub, FamilyId: null, PlatformRole: role, ViewMode: ViewMode.SINGLE,
-                GroupId: Guid.NewGuid(), TenantId: ActTenant, AllowedTenants: [ActTenant],
-                ActiveScope: OperationalScope.TENANT_ADMIN, Roles: ["GROUP_MANAGER"], Permissions: [], Act: act)).AccessToken;
+    private string TokenFor(Guid sub, PlatformRole role) =>
+        new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
+            Sub: sub, FamilyId: Guid.NewGuid(), PlatformRole: role, ViewMode: ViewMode.NONE,
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [])).AccessToken;
 
     private static HttpClient ClientWith(WebApplication app, string? token)
     {
@@ -139,7 +129,7 @@ public class M01ContasPlataformaTests
 
     private static StringContent Raw(string json) => new(json, Encoding.UTF8, "application/json");
 
-    private static object Body(string email = "equipe.nova@example.test", string name = "Pessoa Da Equipe", string role = "SUPPORT_AGENT")
+    private static object Body(string email = "equipe.nova@example.test", string name = "Pessoa Da Equipe", string role = "PLATFORM_ADMIN")
         => new { email, name, platform_role = role };
 
     private static async Task<string> ErrorCodeAsync(HttpResponseMessage r)
@@ -167,7 +157,7 @@ public class M01ContasPlataformaTests
 
         foreach (var (email, role, expected) in new[]
         {
-            ("  Suporte.Um@Example.TEST ", "SUPPORT_AGENT", PlatformRole.SUPPORT_AGENT),
+            ("  Suporte.Um@Example.TEST ", "PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN),
             ("segundo.admin@example.test", "PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN)
         })
         {
@@ -244,7 +234,7 @@ public class M01ContasPlataformaTests
         Assert.Equal(PlatformRole.NONE, existing.PlatformRole);
         Assert.Equal("Comum Plataforma", existing.Name);
         Assert.Equal(FakeHash, existing.PasswordHash);
-        Assert.Equal(3, await UserCountAsync());
+        Assert.Equal(2, await UserCountAsync());
     }
 
     [Fact(Timeout = 120000)]
@@ -263,13 +253,14 @@ public class M01ContasPlataformaTests
             "{\"email\":\"a@example.test\",\"name\":\"Pessoa\"}",                                                    // platform_role ausente
             "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"NONE\"}",                          // NONE
             "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"ROOT\"}",                          // desconhecido
-            "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"support_agent\"}",                 // caixa diferente
+            "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"platform_admin\"}",                // caixa diferente
+            "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"SUPPORT_AGENT\"}",                 // papel que não existe
             "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":null}",
             "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":1}",
-            "{\"email\":\"a@example.test\",\"name\":\"P\",\"platform_role\":\"SUPPORT_AGENT\"}",                      // name curto
-            "{\"email\":\"a@example.test\",\"name\":\"" + new string('x', 161) + "\",\"platform_role\":\"SUPPORT_AGENT\"}", // name longo
-            "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"SUPPORT_AGENT\",\"is_owner\":true}",    // chave desconhecida
-            "{\"name\":\"Pessoa\",\"platform_role\":\"SUPPORT_AGENT\"}"                                              // email ausente
+            "{\"email\":\"a@example.test\",\"name\":\"P\",\"platform_role\":\"PLATFORM_ADMIN\"}",                      // name curto
+            "{\"email\":\"a@example.test\",\"name\":\"" + new string('x', 161) + "\",\"platform_role\":\"PLATFORM_ADMIN\"}", // name longo
+            "{\"email\":\"a@example.test\",\"name\":\"Pessoa\",\"platform_role\":\"PLATFORM_ADMIN\",\"is_owner\":true}",    // chave desconhecida
+            "{\"name\":\"Pessoa\",\"platform_role\":\"PLATFORM_ADMIN\"}"                                              // email ausente
         ];
 
         foreach (var body in invalidBodies)
@@ -287,32 +278,26 @@ public class M01ContasPlataformaTests
             Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(response));
         }
 
-        Assert.Equal(3, await UserCountAsync());
+        Assert.Equal(2, await UserCountAsync());
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_012_5_SemPermissaoOuAct_403_SemToken_401()
+    public async Task AC_012_5_SemPermissao_403_SemToken_401()
     {
         var seed = await SeedAsync();
         await using var app = CreateTestApp();
         await app.StartAsync();
 
-        var support = await CreateAsync(ClientWith(app, TokenFor(seed.SupportAgentId, PlatformRole.SUPPORT_AGENT)), Body());
         var regular = await CreateAsync(ClientWith(app, TokenFor(seed.RegularUserId, PlatformRole.NONE)), Body());
-        var act = await CreateAsync(
-            ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN, new ActorClaim(seed.PlatformAdminId, "TCK-123"))), Body());
 
-        foreach (var response in new[] { support, regular, act })
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(response));
-        }
+        Assert.Equal(HttpStatusCode.Forbidden, regular.StatusCode);
+        Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(regular));
 
         var anonymous = await CreateAsync(ClientWith(app, null), Body());
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal("ERR-AUTH-002", await ErrorCodeAsync(anonymous));
 
-        Assert.Equal(3, await UserCountAsync());
+        Assert.Equal(2, await UserCountAsync());
     }
 
     [Fact(Timeout = 120000)]
@@ -324,7 +309,7 @@ public class M01ContasPlataformaTests
 
         const string email = "auditoria.sigilosa@example.test";
         const string name = "Nome Sigiloso Da Equipe";
-        var response = await CreateAsync(ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN)), Body(email, name, "SUPPORT_AGENT"));
+        var response = await CreateAsync(ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN)), Body(email, name));
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var userId = Guid.Parse(doc.RootElement.GetProperty("user_id").GetString()!);
         var password = doc.RootElement.GetProperty("temporary_password").GetString()!;
@@ -337,7 +322,7 @@ public class M01ContasPlataformaTests
         Assert.Null(audit.GroupId);
 
         using var metadata = JsonDocument.Parse(audit.Metadata);
-        Assert.Equal("SUPPORT_AGENT", metadata.RootElement.GetProperty("platform_role").GetString());
+        Assert.Equal("PLATFORM_ADMIN", metadata.RootElement.GetProperty("platform_role").GetString());
         Assert.Single(metadata.RootElement.EnumerateObject());
 
         var everything = audit.Metadata + audit.UserId + audit.IpAddress;
@@ -351,7 +336,7 @@ public class M01ContasPlataformaTests
     private static Task<HttpResponseMessage> ReissueAsync(HttpClient client, object userId, string body = "{}") =>
         client.PostAsync($"/api/v1/platform/users/{userId}/temporary-password", Raw(body));
 
-    private static async Task<(Guid UserId, string Password)> CreateAccountAsync(HttpClient admin, string email, string role = "SUPPORT_AGENT")
+    private static async Task<(Guid UserId, string Password)> CreateAccountAsync(HttpClient admin, string email, string role = "PLATFORM_ADMIN")
     {
         var response = await CreateAsync(admin, Body(email, "Conta Da Plataforma", role));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -376,40 +361,37 @@ public class M01ContasPlataformaTests
         await app.StartAsync();
         var admin = ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN));
 
-        foreach (var role in new[] { "SUPPORT_AGENT", "PLATFORM_ADMIN" })
-        {
-            var email = $"reemissao.{role.ToLowerInvariant()}@example.test";
-            var (userId, oldPassword) = await CreateAccountAsync(admin, email, role);
+        const string email = "reemissao@example.test";
+        var (userId, oldPassword) = await CreateAccountAsync(admin, email);
 
-            var response = await ReissueAsync(admin, userId);
+        var response = await ReissueAsync(admin, userId);
 
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
-            Assert.Contains("no-cache", response.Headers.Pragma.ToString());
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            Assert.Equal(userId.ToString("D"), doc.RootElement.GetProperty("user_id").GetString());
-            Assert.True(doc.RootElement.GetProperty("must_change_password").GetBoolean());
-            var newPassword = doc.RootElement.GetProperty("temporary_password").GetString()!;
-            Assert.NotEqual(oldPassword, newPassword);
-            var expiresAt = DateTimeOffset.Parse(doc.RootElement.GetProperty("temporary_password_expires_at").GetString()!);
-            Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), expiresAt, TimeSpan.FromSeconds(2));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("no-store", response.Headers.CacheControl!.ToString());
+        Assert.Contains("no-cache", response.Headers.Pragma.ToString());
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(userId.ToString("D"), doc.RootElement.GetProperty("user_id").GetString());
+        Assert.True(doc.RootElement.GetProperty("must_change_password").GetBoolean());
+        var newPassword = doc.RootElement.GetProperty("temporary_password").GetString()!;
+        Assert.NotEqual(oldPassword, newPassword);
+        var expiresAt = DateTimeOffset.Parse(doc.RootElement.GetProperty("temporary_password_expires_at").GetString()!);
+        Assert.Equal(_timeProvider.GetUtcNow().AddHours(72), expiresAt, TimeSpan.FromSeconds(2));
 
-            // A senha anterior deixa de valer; a nova entra no fluxo de troca pendente (403 ERR-AUTH-011).
-            var anonymous = app.GetTestClient();
-            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(anonymous, email, oldPassword)).StatusCode);
-            var withNew = await LoginAsync(anonymous, email, newPassword);
-            Assert.Equal(HttpStatusCode.Forbidden, withNew.StatusCode);
-            Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(withNew));
+        // A senha anterior deixa de valer; a nova entra no fluxo de troca pendente (403 ERR-AUTH-011).
+        var anonymous = app.GetTestClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(anonymous, email, oldPassword)).StatusCode);
+        var withNew = await LoginAsync(anonymous, email, newPassword);
+        Assert.Equal(HttpStatusCode.Forbidden, withNew.StatusCode);
+        Assert.Equal("ERR-AUTH-011", await ErrorCodeAsync(withNew));
 
-            // Auditoria sem a senha e sem tenant nem grupo.
-            await using var db = _fixture.CreateDbContext();
-            var audit = await db.AuthAuditLogs.AsNoTracking().SingleAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED && a.UserId == userId);
-            Assert.Equal(seed.PlatformAdminId, audit.ActorUserId);
-            Assert.Null(audit.TenantId);
-            Assert.Null(audit.GroupId);
-            Assert.DoesNotContain(newPassword, audit.Metadata);
-            Assert.DoesNotContain(email, audit.Metadata);
-        }
+        // Auditoria sem a senha e sem tenant nem grupo.
+        await using var db = _fixture.CreateDbContext();
+        var audit = await db.AuthAuditLogs.AsNoTracking().SingleAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED && a.UserId == userId);
+        Assert.Equal(seed.PlatformAdminId, audit.ActorUserId);
+        Assert.Null(audit.TenantId);
+        Assert.Null(audit.GroupId);
+        Assert.DoesNotContain(newPassword, audit.Metadata);
+        Assert.DoesNotContain(email, audit.Metadata);
     }
 
     [Fact(Timeout = 120000)]
@@ -459,7 +441,7 @@ public class M01ContasPlataformaTests
         await using var verify = _fixture.CreateDbContext();
         Assert.False(await verify.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
 
-        // Pedido malformado, corpo diferente de {} e autorização (act primeiro; só PLATFORM_ADMIN; 401 sem token).
+        // Pedido malformado, corpo diferente de {} e autorização (só PLATFORM_ADMIN; 401 sem token).
         var (okTarget, _) = await CreateAccountAsync(admin, "alvo.valido@example.test");
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsync("/api/v1/platform/users/nao-e-uuid/temporary-password", Raw("{}"))).StatusCode);
         foreach (var body in new[] { "", "[]", "{\"x\":1}", "não é json" })
@@ -469,16 +451,9 @@ public class M01ContasPlataformaTests
             Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(bad));
         }
 
-        foreach (var forbidden in new[]
-        {
-            await ReissueAsync(ClientWith(app, TokenFor(seed.SupportAgentId, PlatformRole.SUPPORT_AGENT)), okTarget),
-            await ReissueAsync(ClientWith(app, TokenFor(seed.RegularUserId, PlatformRole.NONE)), okTarget),
-            await ReissueAsync(ClientWith(app, TokenFor(seed.PlatformAdminId, PlatformRole.PLATFORM_ADMIN, new ActorClaim(seed.PlatformAdminId, "TCK-9"))), okTarget)
-        })
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-            Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(forbidden));
-        }
+        var forbidden = await ReissueAsync(ClientWith(app, TokenFor(seed.RegularUserId, PlatformRole.NONE)), okTarget);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal("ERR-CTX-007", await ErrorCodeAsync(forbidden));
 
         var anonymous = await ReissueAsync(ClientWith(app, null), okTarget);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);

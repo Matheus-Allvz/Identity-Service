@@ -20,7 +20,7 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// Gestão de usuários, T-007: a C1 em refresh, troca de contexto, impersonation e PATCH de status (pontos 8 a 12 do
+/// Gestão de usuários, T-007: a C1 em refresh, troca de contexto e PATCH de status (pontos 8 a 12 do
 /// inventário da RFC-001, TDD §7). A conta entra com sessão válida enquanto <c>ACTIVE</c> e depois é gravada
 /// <c>DELETED</c> direto no banco (com <c>deleted_at</c> e <c>status_before_delete</c>, como os checks exigem), sem
 /// passar por denylist: o que recusa é só a regra de status.
@@ -278,34 +278,6 @@ public class M08ContaExcluidaSessaoTests
         ContinuaExcluida(await EstadoAsync(conta.Id));
     }
 
-    // ---- RT-6: impersonation ----
-
-    [Fact(Timeout = 120000)]
-    public async Task RT_6_Impersonation_AlvoExcluido_RecusadoComoInexistente()
-    {
-        var operador = await SeedAsync("ACTIVE", platformRole: "SUPPORT_AGENT");
-        var alvo = await SeedAsync("ACTIVE");
-        var (_, tenantId) = await SeedTenantComMembroAsync(alvo.Id);
-        await ExcluirNoBancoAsync(alvo.Id);
-
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var (opAccess, _) = await LoginAsync(client, operador);
-
-        var response = await Send(client, HttpMethod.Post, "/api/v1/auth/impersonate", opAccess, new
-        {
-            target_user_id = alvo.Id.ToString("D"),
-            target_tenant_id = tenantId.ToString("D"),
-            target_scope = "BUYER",
-            ticket_id = "CHAMADO-7007"
-        });
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal("ERR-CTX-008", await ErrorCode(response));
-        Assert.Equal(0, await CountAuditAsync(alvo.Id, "IMPERSONATION_STARTED"));
-        ContinuaExcluida(await EstadoAsync(alvo.Id));
-    }
-
     // ---- AC-009.5 + RT-6: PATCH de status global ----
 
     [Theory(Timeout = 120000)]
@@ -391,7 +363,7 @@ public class M08ContaExcluidaSessaoTests
         var (adminAccess, _) = await LoginAsync(client, admin);
 
         var response = await Send(client, HttpMethod.Post, "/api/v1/platform/users", adminAccess,
-            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "SUPPORT_AGENT" });
+            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("ERR-CTX-005", await ErrorCode(response));

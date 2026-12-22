@@ -9,7 +9,6 @@ using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
 using IdentityService.Modules.M04Tenants;
 using IdentityService.Modules.M05Membros;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -73,7 +72,6 @@ public class M04TenantRoleRestritaTests : IAsyncLifetime
         builder.Services.AddM03Contexto();
         builder.Services.AddM04Tenants();
         builder.Services.AddM05Membros();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -146,7 +144,7 @@ public class M04TenantRoleRestritaTests : IAsyncLifetime
 
         return new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(
             Sub: adminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN, ViewMode: ViewMode.NONE,
-            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [], Act: null)).AccessToken;
+            GroupId: null, TenantId: null, AllowedTenants: [], ActiveScope: null, Roles: [], Permissions: [])).AccessToken;
     }
 
     private static async Task<HttpResponseMessage> PatchStatusAsync(WebApplication app, string token, Guid tenantId, string status)

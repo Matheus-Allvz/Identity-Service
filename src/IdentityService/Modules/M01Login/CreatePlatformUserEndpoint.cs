@@ -13,8 +13,8 @@ using Npgsql;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-20 (NEW-10): POST /api/v1/platform/users. Um PLATFORM_ADMIN sem impersonation cria uma conta da equipe da
-/// plataforma (PLATFORM_ADMIN ou SUPPORT_AGENT), sem vínculo a tenant, com senha temporária e troca obrigatória.
+/// EP-20 (NEW-10): POST /api/v1/platform/users. Um PLATFORM_ADMIN cria uma conta da equipe da
+/// plataforma (PLATFORM_ADMIN), sem vínculo a tenant, com senha temporária e troca obrigatória.
 /// A senha só existe na resposta 201.
 /// </summary>
 public static class CreatePlatformUserEndpoint
@@ -45,19 +45,17 @@ public static class CreatePlatformUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // Só PLATFORM_ADMIN ou SUPPORT_AGENT; NONE, ausente ou desconhecido é 400.
-        var platformRole = rawRole switch
+        // Só PLATFORM_ADMIN; NONE, ausente ou desconhecido é 400.
+        if (rawRole != nameof(PlatformRole.PLATFORM_ADMIN))
         {
-            "PLATFORM_ADMIN" => PlatformRole.PLATFORM_ADMIN,
-            "SUPPORT_AGENT" => PlatformRole.SUPPORT_AGENT,
-            _ => throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado")
-        };
+            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+        }
 
         // Mesma regra de formato do login e do EP-15 (PRS-11): inválido é 422 ERR-VAL-003 (catálogo).
         var email = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
 
-        // Autorização: token com act é negado primeiro; depois só PLATFORM_ADMIN.
-        if (authContext.ActorUserId.HasValue || authContext.PlatformRole != PlatformRole.PLATFORM_ADMIN)
+        // Autorização: só PLATFORM_ADMIN.
+        if (authContext.PlatformRole != PlatformRole.PLATFORM_ADMIN)
         {
             throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
         }
@@ -73,7 +71,7 @@ public static class CreatePlatformUserEndpoint
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var created = provisioner.CreateUserAccount(email, name, CredentialModeTemporaryPassword, platformRole);
+        var created = provisioner.CreateUserAccount(email, name, CredentialModeTemporaryPassword, PlatformRole.PLATFORM_ADMIN);
 
         // Auditoria sem e-mail, nome nem senha.
         auditLog.Append(AuditEventType.USER_CREATED, created.UserId, callerId, null, null, null, new { platform_role = rawRole });

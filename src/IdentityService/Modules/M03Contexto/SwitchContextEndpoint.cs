@@ -26,12 +26,6 @@ public static class SwitchContextEndpoint
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        // RN-51: Reject tokens with act claim
-        if (authContext.ActorUserId != null || authContext.TicketId != null)
-        {
-            throw new ApiErrorException("ERR-CTX-007", "Violação de isolamento de contexto ou permissão insuficiente");
-        }
-
         var requestData = await ReadAndValidateJsonAsync(httpContext.Request);
 
         // Layer 6: Business logic
@@ -135,8 +129,7 @@ public static class SwitchContextEndpoint
             AllowedTenants: allowedTenants,
             ActiveScope: requestData.TargetScope,
             Roles: roles,
-            Permissions: permissions,
-            Act: null
+            Permissions: permissions
         );
 
         var issuedToken = tokenIssuer.Issue(claims);

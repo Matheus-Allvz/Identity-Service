@@ -130,54 +130,16 @@ public class M07ChavesTests
     }
 
     [Fact(Timeout = 60000)]
-    public async Task CA_11_4_Borda_ValidacaoInvariantes_Impersonation()
-    {
-        var issuer = CreateIssuer();
-        var tenantId = Guid.NewGuid();
-        var groupId = Guid.NewGuid();
-        var act = new ActorClaim(Guid.NewGuid(), "TICKET-12345");
-
-        // Impersonation with FamilyId present must throw ArgumentException
-        var invalidClaims = new AccessTokenClaims(
-            Sub: Guid.NewGuid(),
-            FamilyId: Guid.NewGuid(),
-            PlatformRole: PlatformRole.NONE,
-            ViewMode: ViewMode.SINGLE,
-            GroupId: groupId,
-            TenantId: tenantId,
-            AllowedTenants: new[] { tenantId },
-            ActiveScope: OperationalScope.BUYER,
-            Roles: new[] { "BUYER_OPERATOR" },
-            Permissions: new[] { "orders:read" },
-            Act: act
-        );
-
-        Assert.Throws<ArgumentException>(() => issuer.Issue(invalidClaims));
-
-        // Valid impersonation token
-        var validClaims = invalidClaims with { FamilyId = null };
-        var token = issuer.Issue(validClaims);
-        var parts = token.AccessToken.Split('.');
-        using var payloadDoc = JsonDocument.Parse(Base64UrlEncoder.Decode(parts[1]));
-
-        Assert.False(payloadDoc.RootElement.TryGetProperty("fid", out _));
-        Assert.True(payloadDoc.RootElement.TryGetProperty("act", out var actElem));
-        Assert.Equal(act.Sub.ToString("D"), actElem.GetProperty("sub").GetString());
-        Assert.Equal("TICKET-12345", actElem.GetProperty("ticket_id").GetString());
-        await Task.CompletedTask;
-    }
-
-    [Fact(Timeout = 60000)]
     public async Task CA_11_5_Borda_ValidacaoInvariantes_TokenOrdinario()
     {
         var issuer = CreateIssuer();
         var tenantId = Guid.NewGuid();
         var groupId = Guid.NewGuid();
 
-        // Ordinary token with null FamilyId must throw ArgumentException
-        var invalidClaims = new AccessTokenClaims(
+        var familyId = Guid.NewGuid();
+        var validClaims = new AccessTokenClaims(
             Sub: Guid.NewGuid(),
-            FamilyId: null,
+            FamilyId: familyId,
             PlatformRole: PlatformRole.NONE,
             ViewMode: ViewMode.SINGLE,
             GroupId: groupId,
@@ -187,12 +149,6 @@ public class M07ChavesTests
             Roles: new[] { "BUYER_OPERATOR" },
             Permissions: new[] { "orders:read" }
         );
-
-        Assert.Throws<ArgumentException>(() => issuer.Issue(invalidClaims));
-
-        // Valid ordinary token
-        var familyId = Guid.NewGuid();
-        var validClaims = invalidClaims with { FamilyId = familyId };
         var token = issuer.Issue(validClaims);
         var parts = token.AccessToken.Split('.');
         using var payloadDoc = JsonDocument.Parse(Base64UrlEncoder.Decode(parts[1]));

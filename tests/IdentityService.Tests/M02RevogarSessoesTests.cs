@@ -119,14 +119,13 @@ public class M02RevogarSessoesTests
         return await redis.GetDatabase().KeyExistsAsync($"denylist:user:{userId:D}");
     }
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null, ActorClaim? act = null,
-        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null,        Guid? adminTenant = null, IReadOnlyList<string>? permissions = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         var scoped = adminTenant != null;
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? familyId ?? Guid.NewGuid() : null,
+            FamilyId: familyId ?? Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: scoped ? ViewMode.SINGLE : ViewMode.NONE,
             GroupId: scoped ? Guid.NewGuid() : null,
@@ -134,8 +133,7 @@ public class M02RevogarSessoesTests
             AllowedTenants: scoped ? [adminTenant!.Value] : [],
             ActiveScope: scoped ? OperationalScope.TENANT_ADMIN : null,
             Roles: [],
-            Permissions: permissions ?? [],
-            Act: act)).AccessToken;
+            Permissions: permissions ?? [])).AccessToken;
     }
 
     private static async Task<HttpResponseMessage> Delete(HttpClient client, string bearer, Guid target, Guid? session = null)
@@ -274,22 +272,5 @@ public class M02RevogarSessoesTests
         Assert.True(await DenylistedAsync(titular));
         var meta = JsonDocument.Parse(Assert.Single(await AuditAsync(titular)).Meta).RootElement;
         Assert.Equal(("ALL", 2), (meta.GetProperty("scope").GetString(), meta.GetProperty("sessions_revoked").GetInt32()));
-    }
-
-    // AC-012.8: com act (suporte) as duas rotas dão 403 e nada muda.
-    [Fact(Timeout = 120000)]
-    public async Task AC_012_8_ComAct_403NasDuasRotas()
-    {
-        var titular = await SeedUserAsync();
-        var admin = await SeedUserAsync("PLATFORM_ADMIN");
-        var (s, _) = await SeedSessionAsync(titular);
-        await using var factory = Criar();
-        var client = factory.CreateClient();
-        var act = Token(titular, act: new ActorClaim(admin, "TCK-123"));
-
-        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, act, titular, s)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Delete(client, act, titular)).StatusCode);
-        Assert.Equal("ACTIVE", await StatusOfAsync(s));
-        Assert.Empty(await AuditAsync(titular));
     }
 }

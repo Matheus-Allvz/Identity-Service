@@ -31,7 +31,7 @@ public static class ListMembersEndpoint
         var search = ReadSearch(query);
 
         // C14: admin no tenant com membro:listar; tenant fora do alcance → 404 (RT-2).
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar, isWrite: false);
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar);
 
         if (!await dbContext.Tenants.AsNoTracking().AnyAsync(t => t.Id == tenantId, cancellationToken))
         {

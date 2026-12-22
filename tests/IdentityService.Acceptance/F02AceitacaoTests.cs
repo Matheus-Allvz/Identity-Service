@@ -1580,14 +1580,13 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
             IEnumerable<string>? roles = null,
             IEnumerable<string>? permissions = null,
             Guid? fid = null,
-            (Guid sub, string ticketId)? act = null,
             long? iat = null,
             long? exp = null)
         {
             long nowSec = iat ?? _clock.GetUtcNow().ToUnixTimeSeconds();
             long expSec = exp ?? (nowSec + 900);
 
-            var effectiveFid = fid ?? (act.HasValue ? (Guid?)null : Guid.CreateVersion7());
+            var effectiveFid = fid ?? Guid.CreateVersion7();
 
             Guid? effectiveTenantId = tenantId;
             var allowedList = allowedTenants?.ToList();
@@ -1627,19 +1626,7 @@ public sealed class F02AceitacaoTests : IClassFixture<F02AceitacaoTests.F02Fixtu
                     : new JsonArray()
             };
 
-            if (effectiveFid.HasValue)
-            {
-                payloadObj["fid"] = effectiveFid.Value.ToString("D");
-            }
-
-            if (act.HasValue)
-            {
-                payloadObj["act"] = new JsonObject
-                {
-                    ["sub"] = act.Value.sub.ToString("D"),
-                    ["ticket_id"] = act.Value.ticketId
-                };
-            }
+            payloadObj["fid"] = effectiveFid.ToString("D");
 
             var signingCredentials = new SigningCredentials(
                 new RsaSecurityKey(_rsa) { KeyId = "key-2026-01" },

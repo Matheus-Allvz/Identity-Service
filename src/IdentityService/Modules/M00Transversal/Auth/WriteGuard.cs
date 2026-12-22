@@ -10,27 +10,16 @@ namespace IdentityService.Modules.M00Transversal.Auth;
 /// </summary>
 public static class WriteGuard
 {
-    /// <summary>Escrita com <c>act</c> (impersonation) → <c>403 ERR-CTX-007</c> (RT-3). Leituras aceitam <c>act</c>.</summary>
-    public static void DenyImpersonatedWrite(IAuthContext auth)
-    {
-        ArgumentNullException.ThrowIfNull(auth);
-        if (auth.ActorUserId.HasValue)
-            throw Forbidden();
-    }
-
     /// <summary>
     /// Regra "admin no tenant": <c>PLATFORM_ADMIN</c> ou (<c>active_scope = TENANT_ADMIN</c> e <paramref name="permission"/>
     /// no token) → senão <c>403 ERR-CTX-007</c>. Passada essa etapa, ator que não é PLATFORM_ADMIN com
-    /// <paramref name="tenantId"/> fora de <c>allowed_tenants</c> → <c>404 ERR-CTX-008</c> (AC-001.6, RT-2). Em escrita, o
-    /// <c>act</c> é recusado antes de tudo. Devolve se o ator é PLATFORM_ADMIN.
+    /// <paramref name="tenantId"/> fora de <c>allowed_tenants</c> → <c>404 ERR-CTX-008</c> (AC-001.6, RT-2).
+    /// Devolve se o ator é PLATFORM_ADMIN.
     /// </summary>
-    public static bool RequireTenantAdmin(IAuthContext auth, Guid tenantId, string permission, bool isWrite)
+    public static bool RequireTenantAdmin(IAuthContext auth, Guid tenantId, string permission)
     {
         ArgumentNullException.ThrowIfNull(auth);
         ArgumentException.ThrowIfNullOrWhiteSpace(permission);
-
-        if (isWrite)
-            DenyImpersonatedWrite(auth);
 
         if (IsPlatformAdmin(auth))
             return true;
@@ -44,25 +33,21 @@ public static class WriteGuard
         return false;
     }
 
-    /// <summary>Rotas só de <c>PLATFORM_ADMIN</c> (EP-30, EP-31, EP-47) → senão <c>403 ERR-CTX-007</c>; <c>act</c> em escrita → 403.</summary>
-    public static void RequirePlatformAdmin(IAuthContext auth, bool isWrite)
+    /// <summary>Rotas só de <c>PLATFORM_ADMIN</c> (EP-30, EP-31, EP-47) → senão <c>403 ERR-CTX-007</c>.</summary>
+    public static void RequirePlatformAdmin(IAuthContext auth)
     {
         ArgumentNullException.ThrowIfNull(auth);
-        if (isWrite)
-            DenyImpersonatedWrite(auth);
         if (!IsPlatformAdmin(auth))
             throw Forbidden();
     }
 
     /// <summary>
     /// Rotas do titular (<c>sub = userId</c>), com ou sem <c>PLATFORM_ADMIN</c> (EP-33/34/45: sim; EP-35/46: só o titular)
-    /// → senão <c>403 ERR-CTX-007</c>; <c>act</c> em escrita → 403. Devolve se o ator é o titular.
+    /// → senão <c>403 ERR-CTX-007</c>. Devolve se o ator é o titular.
     /// </summary>
-    public static bool RequireSelf(IAuthContext auth, Guid userId, bool allowPlatformAdmin, bool isWrite)
+    public static bool RequireSelf(IAuthContext auth, Guid userId, bool allowPlatformAdmin)
     {
         ArgumentNullException.ThrowIfNull(auth);
-        if (isWrite)
-            DenyImpersonatedWrite(auth);
         var isSelf = auth.UserId == userId;
         if (!isSelf && !(allowPlatformAdmin && IsPlatformAdmin(auth)))
             throw Forbidden();

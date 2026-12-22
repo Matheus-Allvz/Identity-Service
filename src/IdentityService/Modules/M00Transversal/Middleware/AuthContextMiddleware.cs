@@ -120,16 +120,6 @@ public partial class AuthContextMiddleware
                 throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
             }
 
-            if (parsedClaims.ActorUserId.HasValue)
-            {
-                var actorRevokedAt = await denylist.GetUserRevokedAtAsync(parsedClaims.ActorUserId.Value);
-                if (actorRevokedAt.HasValue && parsedClaims.Iat <= actorRevokedAt.Value)
-                {
-                    IdentityTelemetry.DenylistHit("user");
-                    throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
-                }
-            }
-
             // RG-08 denylist:tenant check
             if (parsedClaims.AllowedTenants.Count > 0)
             {
@@ -156,8 +146,6 @@ public partial class AuthContextMiddleware
                 mutable.ActiveScope = parsedClaims.ActiveScope;
                 mutable.Roles = parsedClaims.Roles;
                 mutable.Permissions = parsedClaims.Permissions;
-                mutable.ActorUserId = parsedClaims.ActorUserId;
-                mutable.TicketId = parsedClaims.TicketId;
                 mutable.Iat = parsedClaims.Iat;
                 mutable.Exp = parsedClaims.Exp;
 
@@ -182,8 +170,6 @@ public partial class AuthContextMiddleware
     {
         return path.Equals("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase) ||
-               path.Equals("/api/v1/auth/introspect", StringComparison.OrdinalIgnoreCase) ||
-               path.Equals("/api/v1/auth/token", StringComparison.OrdinalIgnoreCase) ||
                // NEW-13: EP-24 e EP-25 são anônimas e ignoram Authorization, como o EP-16.
                path.Equals("/api/v1/auth/password-reset/request", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/password-reset/confirm", StringComparison.OrdinalIgnoreCase) ||
@@ -208,8 +194,6 @@ public partial class AuthContextMiddleware
             return true;
         if (path.Equals("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
             return true;
-        if (path.Equals("/api/v1/auth/impersonate", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            return true;
         if (path.Equals("/api/v1/tenants", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
             return true;
         if (path.Equals("/api/v1/economic-groups", StringComparison.OrdinalIgnoreCase) && method.Equals("POST", StringComparison.OrdinalIgnoreCase))
@@ -227,7 +211,6 @@ public partial class AuthContextMiddleware
         if (path.Equals("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/auth/switch-context", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/v1/auth/impersonate", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/tenants", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/roles", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/v1/users", StringComparison.OrdinalIgnoreCase))
@@ -320,35 +303,13 @@ public partial class AuthContextMiddleware
                 }
             }
 
-            Guid? actorUserId = null;
-            string? ticketId = null;
-            bool hasAct = root.TryGetProperty("act", out var actElem) && actElem.ValueKind == JsonValueKind.Object;
-            if (hasAct)
-            {
-                if (actElem.TryGetProperty("sub", out var actSub) &&
-                    actElem.TryGetProperty("ticket_id", out var actTicket))
-                {
-                    actorUserId = Guid.Parse(actSub.GetString()!);
-                    ticketId = actTicket.GetString();
-                }
-            }
-
-            Guid? familyId = null;
-            bool hasFid = root.TryGetProperty("fid", out var fElem) && fElem.ValueKind == JsonValueKind.String;
-            if (hasFid)
-            {
-                familyId = Guid.Parse(fElem.GetString()!);
-            }
-
-            // Check invariantes
-            if (hasAct && hasFid)
+            // A sessão é obrigatória, e token com delegação (act) não é aceito.
+            if (root.TryGetProperty("act", out _))
             {
                 throw new ApiErrorException("ERR-AUTH-002");
             }
-            if (!hasAct && !hasFid)
-            {
-                throw new ApiErrorException("ERR-AUTH-002");
-            }
+
+            var familyId = Guid.Parse(root.GetProperty("fid").GetString()!);
 
             if (viewMode == ViewMode.NONE)
             {
@@ -385,9 +346,7 @@ public partial class AuthContextMiddleware
                 activeScope,
                 roles,
                 permissions,
-                familyId,
-                actorUserId,
-                ticketId);
+                familyId);
         }
         catch (Exception ex) when (ex is not ApiErrorException)
         {
@@ -408,7 +367,5 @@ public partial class AuthContextMiddleware
         OperationalScope? ActiveScope,
         IReadOnlyList<string> Roles,
         IReadOnlyList<string> Permissions,
-        Guid? FamilyId,
-        Guid? ActorUserId,
-        string? TicketId);
+        Guid FamilyId);
 }

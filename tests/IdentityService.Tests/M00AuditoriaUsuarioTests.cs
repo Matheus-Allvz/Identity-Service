@@ -70,7 +70,7 @@ public class M00AuditoriaUsuarioTests
             Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: platformRole,
             ViewMode: tenantId.HasValue ? ViewMode.SINGLE : ViewMode.NONE, GroupId: tenantId.HasValue ? Guid.NewGuid() : null, TenantId: tenantId,
             AllowedTenants: allowedTenants ?? (tenantId.HasValue ? [tenantId.Value] : []),
-            ActiveScope: scope, Roles: [], Permissions: permissions ?? [], Act: null)).AccessToken;
+            ActiveScope: scope, Roles: [], Permissions: permissions ?? [])).AccessToken;
     }
 
     private sealed record Scenario(Guid TenantA, Guid TenantB, Guid PlatformAdmin, Guid Admin, Guid Target, Guid Outsider);

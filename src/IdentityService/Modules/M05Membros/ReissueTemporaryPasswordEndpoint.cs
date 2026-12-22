@@ -80,7 +80,7 @@ public static class ReissueTemporaryPasswordEndpoint
     }
 
     /// <summary>
-    /// Passos 3 a 5 do EP-17, também usados pelo EP-43 (reenviar convite): <c>act</c> → 403; PLATFORM_ADMIN ou C15
+    /// Passos 3 a 5 do EP-17, também usados pelo EP-43 (reenviar convite): PLATFORM_ADMIN ou C15
     /// (<c>usuario:criar</c>); vínculo ativo no tenant e C17. Devolve o grupo do tenant.
     /// </summary>
     internal static async Task<Guid> AuthorizeAsync(
@@ -91,12 +91,7 @@ public static class ReissueTemporaryPasswordEndpoint
         ITenantIsolation tenantIsolation,
         CancellationToken cancellationToken)
     {
-        // Passo 3: autorização. Token com act é negado primeiro; depois PLATFORM_ADMIN ou C15.
-        if (authContext.ActorUserId.HasValue)
-        {
-            throw Forbidden();
-        }
-
+        // Passo 3: autorização. PLATFORM_ADMIN ou C15.
         var isPlatformAdmin = authContext.PlatformRole == PlatformRole.PLATFORM_ADMIN;
         var isTenantAdmin = authContext.ViewMode != ViewMode.NONE &&
                             authContext.ActiveScope == OperationalScope.TENANT_ADMIN &&

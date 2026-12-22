@@ -135,12 +135,12 @@ public class M01ConfirmarTrocaEmailTests
     private async Task<IDatabase> RedisAsync() =>
         (await ConnectionMultiplexer.ConnectAsync(_fixture.GetRedisConnectionString())).GetDatabase();
 
-    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, ActorClaim? act = null)
+    private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
         return issuer.Issue(new AccessTokenClaims(
             Sub: userId,
-            FamilyId: act == null ? Guid.NewGuid() : null,
+            FamilyId: Guid.NewGuid(),
             PlatformRole: role,
             ViewMode: ViewMode.NONE,
             GroupId: null,
@@ -148,8 +148,7 @@ public class M01ConfirmarTrocaEmailTests
             AllowedTenants: [],
             ActiveScope: null,
             Roles: [],
-            Permissions: [],
-            Act: act)).AccessToken;
+            Permissions: [])).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Post(HttpClient client, string bearer, string path, string json)
@@ -197,7 +196,7 @@ public class M01ConfirmarTrocaEmailTests
     }
 
     // AC-007.4: código certo troca o e-mail, apaga o código, audita {field, old_email, new_email} e publica PROFILE_UPDATED
-    // sem dado pessoal; corpo fora do contrato → 400; PLATFORM_ADMIN e act → 403 (só o titular confirma).
+    // sem dado pessoal; corpo fora do contrato → 400; PLATFORM_ADMIN → 403 (só o titular confirma).
     [Fact(Timeout = 120000)]
     public async Task AC_007_4_CodigoCorreto_TrocaEmail_AuditaEPublica_SoOTitular()
     {
@@ -212,8 +211,6 @@ public class M01ConfirmarTrocaEmailTests
         await Is(await Post(client, Token(titular.Id), $"/api/v1/users/{titular.Id:D}/email-change/confirm", """{"code":"x","y":1}"""),
             HttpStatusCode.BadRequest, "ERR-VAL-001");
         await Is(await Confirmar(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), titular.Id, code), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        await Is(await Confirmar(client, Token(titular.Id, act: new ActorClaim(admin.Id, "TCK-123")), titular.Id, code),
-            HttpStatusCode.Forbidden, "ERR-CTX-007");
 
         var body = await Is(await Confirmar(client, Token(titular.Id), titular.Id, code.ToLowerInvariant()), HttpStatusCode.OK);
         using (var doc = JsonDocument.Parse(body))

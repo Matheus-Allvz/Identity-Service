@@ -9,7 +9,6 @@ using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M03Contexto;
-using IdentityService.Modules.M06Impersonation;
 using IdentityService.Modules.M07Chaves;
 using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M08Acessos;
@@ -60,7 +59,6 @@ public class M09LogoutTests
         builder.Services.AddM01Login();
         builder.Services.AddM02Refresh();
         builder.Services.AddM03Contexto();
-        builder.Services.AddM06Impersonation();
         builder.Services.AddM07Chaves();
         builder.Services.AddM08Acessos();
         builder.Services.AddM09Logout();
@@ -74,7 +72,6 @@ public class M09LogoutTests
         app.MapM01Login();
         app.MapM02Refresh();
         app.MapM03Contexto();
-        app.MapM06Impersonation();
         app.MapM07Chaves();
         app.MapM09Logout();
 
@@ -95,7 +92,6 @@ public class M09LogoutTests
         OperationalScope? activeScope = null,
         IReadOnlyList<string>? roles = null,
         IReadOnlyList<string>? permissions = null,
-        ActorClaim? act = null,
         SecurityKey? signingKeyOverride = null)
     {
         var key = signingKeyOverride ?? _signingKey.SigningKey;
@@ -117,15 +113,7 @@ public class M09LogoutTests
             ["permissions"] = (permissions ?? []).ToArray()
         };
 
-        if (act != null)
-        {
-            payloadDict["act"] = new Dictionary<string, object?>
-            {
-                ["sub"] = act.Sub.ToString("D"),
-                ["ticket_id"] = act.TicketId
-            };
-        }
-        else if (familyId.HasValue)
+        if (familyId.HasValue)
         {
             payloadDict["fid"] = familyId.Value.ToString("D");
         }
@@ -232,68 +220,6 @@ public class M09LogoutTests
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.LOGOUT && a.UserId == userId);
             Assert.NotNull(audit);
             Assert.Equal("{}", audit.Metadata);
-        }
-    }
-
-    [Fact(Timeout = 60000)]
-    public async Task CA_05_2_Borda_LogoutDeSessaoSobImpersonationComCorpoVazioETicketNoLimite()
-    {
-        await _fixture.CleanDatabaseAsync();
-        var now = _timeProvider.GetUtcNow();
-
-        var agentId = Guid.Parse("018f0003-0000-7000-8000-000000000099");
-        var targetUserId = Guid.Parse("018f0003-0000-7000-8000-000000000001");
-        var groupId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid();
-
-        await using (var db = _fixture.CreateDbContext())
-        {
-            var agent = new UserAccount { Id = agentId, Email = "agente99@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Agente Suporte", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.SUPPORT_AGENT, CreatedAt = now, UpdatedAt = now };
-            var target = new UserAccount { Id = targetUserId, Email = "alvo01@example.test", PasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g", Name = "Utilizador Alvo", Status = UserStatus.ACTIVE, PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now };
-            var group = new EconomicGroup { Id = groupId, Name = "GRP1", Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var tenant = new Tenant { Id = tenantId, GroupId = groupId, Cnpj = "99000001000101", LegalName = "TEN1", BranchType = BranchType.HQ, GeoLat = 0, GeoLng = 0, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-            var member = new TenantMember { Id = Guid.NewGuid(), TenantId = tenantId, UserId = targetUserId, IsOwner = true, CanViewGroup = true, Status = EntityStatus.ACTIVE, CreatedAt = now, UpdatedAt = now };
-
-            db.UserAccounts.AddRange(agent, target);
-            db.EconomicGroups.Add(group);
-            db.Tenants.Add(tenant);
-            db.TenantMembers.Add(member);
-            await db.SaveChangesAsync();
-        }
-
-        var iat = now.ToUnixTimeSeconds();
-        var exp = iat + 900;
-        var jti = "JTI-02";
-        var act = new ActorClaim(agentId, "SUP-12345678"); // exactly 12 chars
-        var jwt = CreateCustomJwt(jti, targetUserId, familyId: null, iat, exp, act: act);
-
-        await using var app = CreateTestApp();
-        await app.StartAsync();
-        var client = app.GetTestClient();
-
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
-        req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-
-        var response = await client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-
-        // Redis key denylist:jti:JTI-02 has value 1
-        var redisMux = ConnectionMultiplexer.Connect(_fixture.GetRedisConnectionString());
-        var redisDb = redisMux.GetDatabase();
-        var denylistVal = await redisDb.StringGetAsync($"denylist:jti:{jti}");
-        Assert.Equal("1", denylistVal.ToString());
-
-        // refresh_token untouched
-        await using (var db = _fixture.CreateDbContext())
-        {
-            var countRt = await db.RefreshTokens.CountAsync();
-            Assert.Equal(0, countRt);
-
-            var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.LOGOUT && a.UserId == targetUserId);
-            Assert.NotNull(audit);
-            Assert.Equal(agentId, audit.ActorUserId);
-            Assert.Equal("SUP-12345678", audit.TicketId);
         }
     }
 

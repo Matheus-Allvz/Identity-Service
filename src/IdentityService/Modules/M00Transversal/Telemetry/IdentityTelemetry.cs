@@ -86,9 +86,8 @@ public static class IdentityTelemetry
     public static void ProtectionRefused(string rule) =>
         ProtectionRefusedCounter.Add(1, new KeyValuePair<string, object?>("rule", rule));
 
-    // kind: user | impersonation | service
-    public static void TokenIssued(string kind, string viewMode) =>
-        TokensIssuedCounter.Add(1, new KeyValuePair<string, object?>("kind", kind), new KeyValuePair<string, object?>("view_mode", viewMode));
+    public static void TokenIssued(string viewMode) =>
+        TokensIssuedCounter.Add(1, new KeyValuePair<string, object?>("view_mode", viewMode));
 
     public static void Problem(string code, int status) =>
         ProblemsCounter.Add(1, new KeyValuePair<string, object?>("code", code), new KeyValuePair<string, object?>("status", status));

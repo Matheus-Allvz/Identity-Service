@@ -25,7 +25,7 @@ public static class GetMemberEndpoint
         }
 
         // C14, igual ao EP-26: admin no tenant com membro:listar; tenant fora do alcance → 404.
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar, isWrite: false);
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar);
 
         var detail = await MemberDetail.LoadAsync(dbContext, tenantId, memberId, cancellationToken)
             ?? throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");

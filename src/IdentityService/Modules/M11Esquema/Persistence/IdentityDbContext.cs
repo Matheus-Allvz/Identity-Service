@@ -22,7 +22,6 @@ public class IdentityDbContext : DbContext
     public DbSet<MemberRole> MemberRoles => Set<MemberRole>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
-    public DbSet<ServiceAccount> ServiceAccounts => Set<ServiceAccount>();
 
     public IdentityDbContext(
         DbContextOptions<IdentityDbContext> options,
@@ -150,7 +149,7 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_user_account_password_hash", "starts_with(password_hash, '$argon2id$v=19$m=19456,t=2,p=1$')");
                 t.HasCheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
                 t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED','DELETED')");
-                t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','SUPPORT_AGENT','PLATFORM_ADMIN')");
+                t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','PLATFORM_ADMIN')");
                 t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
                 t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
                 t.HasCheckConstraint("ck_user_account_temporary_password", "must_change_password = (temporary_password_expires_at IS NOT NULL)");
@@ -374,7 +373,7 @@ public class IdentityDbContext : DbContext
 
             entity.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','IMPERSONATION_STARTED','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','SERVICE_TOKEN_ISSUED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED'," +
+                t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','CONTEXT_SWITCHED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','TENANT_CREATED','MEMBER_ADDED','TENANT_STATUS_CHANGED','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED'," +
                     "'MEMBER_ROLES_CHANGED','MEMBER_REMOVED','MEMBER_UPDATED','MEMBER_STATUS_CHANGED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED'," +
                     "'SESSIONS_LISTED','ROLE_CREATED','ROLE_UPDATED','ROLE_DELETED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','MEMBER_SESSIONS_REVOKED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ticket_id", "ticket_id IS NULL OR ticket_id ~ '^[A-Z]{2,10}-[0-9]{1,10}$'");
@@ -383,41 +382,6 @@ public class IdentityDbContext : DbContext
             });
         });
 
-        // ENT-11 service_account (NEW-06)
-        modelBuilder.Entity<ServiceAccount>(entity =>
-        {
-            entity.ToTable("service_account");
-            entity.HasKey(e => e.Id).HasName("pk_service_account");
-            entity.Property(e => e.ClientId).HasMaxLength(64).IsRequired();
-            entity.Property(e => e.ClientSecretHash).HasMaxLength(255).IsRequired();
-            entity.Property(e => e.TenantId).IsRequired();
-            entity.Property(e => e.RoleId).IsRequired();
-            entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(16).HasDefaultValue(EntityStatus.ACTIVE).IsRequired();
-            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
-            entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz").IsRequired();
-
-            entity.HasOne(e => e.Tenant)
-                .WithMany()
-                .HasForeignKey(e => e.TenantId)
-                .HasConstraintName("fk_service_account_tenant_id")
-                .OnDelete(DeleteBehavior.Restrict);
-
-            entity.HasOne(e => e.Role)
-                .WithMany()
-                .HasForeignKey(e => e.RoleId)
-                .HasConstraintName("fk_service_account_role_id")
-                .OnDelete(DeleteBehavior.Restrict);
-
-            entity.HasIndex(e => e.ClientId).IsUnique().HasDatabaseName("uq_service_account_client_id");
-            entity.HasIndex(e => e.TenantId).HasDatabaseName("ix_service_account_tenant_id");
-
-            entity.ToTable(t =>
-            {
-                t.HasCheckConstraint("ck_service_account_client_id", "client_id ~ '^[a-z0-9][a-z0-9-]{2,63}$'");
-                t.HasCheckConstraint("ck_service_account_client_secret_hash", "starts_with(client_secret_hash, '$argon2id$v=19$m=19456,t=2,p=1$')");
-                t.HasCheckConstraint("ck_service_account_status", "status IN ('ACTIVE','SUSPENDED')");
-            });
-        });
         // Layer 2 Isolation Filters
         _tenantIsolation?.ApplyQueryFilters(modelBuilder, this);
     }
@@ -425,12 +389,10 @@ public class IdentityDbContext : DbContext
     private sealed class DefaultAuthContext : IAuthContext
     {
         public string? Jti => null;
-        public string? TicketId => null;
         public Guid? UserId => null;
         public Guid? FamilyId => null;
         public Guid? GroupId => null;
         public Guid? ActiveTenantId => null;
-        public Guid? ActorUserId => null;
         public long? Iat => null;
         public long? Exp => null;
         public PlatformRole? PlatformRole => null;

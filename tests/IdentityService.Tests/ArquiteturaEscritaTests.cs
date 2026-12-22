@@ -6,8 +6,8 @@ namespace IdentityService.Tests;
 /// <summary>
 /// Gestão de usuários, T-021: teste de arquitetura (b) do TDD §7 (RT-3, RT-8). Toda rota de escrita (POST, PUT, PATCH,
 /// DELETE) registrada num <c>ModuleRegistration</c> tem de estar na lista das rotas novas da gestão de usuários, e então
-/// o handler precisa passar pelo C14 e negar <c>act</c> (<c>WriteGuard.Require*(..., isWrite: true)</c> ou
-/// <c>WriteGuard.DenyImpersonatedWrite</c>), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
+/// o handler precisa passar pelo C14 (<c>WriteGuard.Require*</c> ou <c>IsPlatformAdmin</c>, ou a autorização comum de
+/// EP-41/42 ou de EP-17/43), ou estar na lista fechada das rotas anteriores à gestão. Uma rota de escrita
 /// nova que não esteja em nenhuma das duas listas, ou que esteja na lista nova sem o guarda, quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
@@ -37,8 +37,8 @@ public class ArquiteturaEscritaTests
     // autenticação/sessão do próprio usuário. Handler novo de escrita não entra aqui: entra em GuardedHandlers.
     private static readonly HashSet<string> LegacyHandlers = new(StringComparer.Ordinal)
     {
-        "LoginEndpoint", "ChangePasswordEndpoint", "IntrospectEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
-        "ImpersonateEndpoint", "LogoutEndpoint", "TokenEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
+        "LoginEndpoint", "ChangePasswordEndpoint", "RefreshEndpoint", "SwitchContextEndpoint",
+        "LogoutEndpoint", "RequestPasswordResetEndpoint", "ConfirmPasswordResetEndpoint", "AcceptInviteEndpoint",
         "CreatePlatformUserEndpoint", "ReissuePlatformUserPasswordEndpoint",
         "CreateTenantEndpoint", "CreateEconomicGroupEndpoint", "TenantStatusEndpoint", "UserStatusEndpoint",
         "AddMemberEndpoint", "CreateUserEndpoint", "ReissueTemporaryPasswordEndpoint",
@@ -47,11 +47,12 @@ public class ArquiteturaEscritaTests
     private static readonly Regex WriteRoute = new(
         @"\.Map(?:Post|Put|Patch|Delete)\(\s*[^,]+,\s*(\w+)\.HandleAsync", RegexOptions.Compiled);
 
-    private static readonly Regex DeniesAct = new(
-        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin|Self)\([^;]*isWrite:\s*true|DenyImpersonatedWrite\()", RegexOptions.Compiled);
+    private static readonly Regex PassesGuard = new(
+        @"WriteGuard\.(?:Require(?:TenantAdmin|PlatformAdmin|Self)|IsPlatformAdmin)\(|(?:RevokeSessionsAuth|ReissueTemporaryPasswordEndpoint)\.AuthorizeAsync\(",
+        RegexOptions.Compiled);
 
     [Fact]
-    public void Toda_rota_de_escrita_nova_passa_pelo_C14_e_nega_act()
+    public void Toda_rota_de_escrita_nova_passa_pelo_C14()
     {
         var root = FindRepoRoot();
         var modules = Path.Combine(root, "src", "IdentityService", "Modules");
@@ -70,13 +71,13 @@ public class ArquiteturaEscritaTests
                     continue;
                 if (!GuardedHandlers.Contains(handler))
                 {
-                    violations.Add($"{handler}: rota de escrita fora das listas (nova rota sem C14/act?)");
+                    violations.Add($"{handler}: rota de escrita fora das listas (nova rota sem C14?)");
                     continue;
                 }
 
                 var file = Directory.EnumerateFiles(modules, handler + ".cs", SearchOption.AllDirectories).SingleOrDefault();
-                if (file is null || !DeniesAct.IsMatch(File.ReadAllText(file)))
-                    violations.Add($"{handler}: não chama WriteGuard com isWrite: true nem DenyImpersonatedWrite");
+                if (file is null || !PassesGuard.IsMatch(File.ReadAllText(file)))
+                    violations.Add($"{handler}: não chama o guarda de escrita");
             }
         }
 
@@ -88,13 +89,14 @@ public class ArquiteturaEscritaTests
     }
 
     [Theory]
-    [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar, isWrite: true);", true)]
-    [InlineData("WriteGuard.RequirePlatformAdmin(authContext, isWrite: true);", true)]
-    [InlineData("WriteGuard.DenyImpersonatedWrite(authContext);", true)]
-    [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroListar, isWrite: false);", false)]
+    [InlineData("WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar);", true)]
+    [InlineData("WriteGuard.RequirePlatformAdmin(authContext);", true)]
+    [InlineData("var isPlatformAdmin = WriteGuard.IsPlatformAdmin(authContext);", true)]
+    [InlineData("await RevokeSessionsAuth.AuthorizeAsync(targetUserId, dbContext, authContext, ct);", true)]
+    [InlineData("throw RevokeSessionsAuth.NotFound();", false)]
     [InlineData("authContext.AuthorizeTenantWrite(tenantId);", false)]
-    public void Detector_de_negacao_de_act_reconhece_o_guarda(string code, bool expected) =>
-        Assert.Equal(expected, DeniesAct.IsMatch(code));
+    public void Detector_reconhece_o_guarda(string code, bool expected) =>
+        Assert.Equal(expected, PassesGuard.IsMatch(code));
 
     private static string FindRepoRoot()
     {

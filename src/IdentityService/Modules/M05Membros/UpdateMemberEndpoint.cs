@@ -36,8 +36,8 @@ public static class UpdateMemberEndpoint
         bool? newOwner = root.TryGetProperty("is_owner", out _) ? MemberLinkValidation.ReadBoolean(root, "is_owner") : null;
         bool? newView = root.TryGetProperty("can_view_group", out _) ? MemberLinkValidation.ReadBoolean(root, "can_view_group") : null;
 
-        // C14: act → 403 (AC-006.9); admin no tenant com membro:editar (AC-006.7); tenant fora do alcance → 404 (AC-006.8).
-        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar, isWrite: true);
+        // C14: admin no tenant com membro:editar (AC-006.7); tenant fora do alcance → 404 (AC-006.8).
+        WriteGuard.RequireTenantAdmin(authContext, tenantId, PermissionCatalog.MembroEditar);
         authContext.AuthorizeTenantWrite(tenantId);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);

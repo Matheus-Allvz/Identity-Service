@@ -42,8 +42,6 @@ public class AuditLog : IAuditLog
         string? ticketId,
         object? metadata)
     {
-        var finalActorUserId = _authContext.ActorUserId ?? actorUserId;
-        var finalTicketId = _authContext.ActorUserId != null ? _authContext.TicketId : ticketId;
 
         var metadataJson = metadata != null
             ? JsonSerializer.Serialize(metadata, JsonOptions)
@@ -54,10 +52,10 @@ public class AuditLog : IAuditLog
             Id = Guid.CreateVersion7(_timeProvider.GetUtcNow()),
             EventType = eventType,
             UserId = userId,
-            ActorUserId = finalActorUserId,
+            ActorUserId = actorUserId,
             TenantId = tenantId,
             GroupId = groupId,
-            TicketId = finalTicketId,
+            TicketId = ticketId,
             IpAddress = _authContext.IpAddress,
             CorrelationId = _authContext.CorrelationId,
             Metadata = metadataJson,
@@ -66,7 +64,7 @@ public class AuditLog : IAuditLog
 
         _dbContext.AuthAuditLogs.Add(logEntry);
 
-        RecordMutation(eventType, userId, finalActorUserId, tenantId);
+        RecordMutation(eventType, userId, actorUserId, tenantId);
     }
 
     // T-049: toda mutação da gestão de usuários passa por aqui; uma métrica e uma linha de log por evento.
