@@ -29,7 +29,7 @@ public static class UserDataExportEndpoint
         if (!Guid.TryParseExact(user_id, "D", out var targetId))
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
 
-        var isSelf = WriteGuard.RequireSelf(authContext, targetId, allowPlatformAdmin: true);
+        var isSelf = await WriteGuard.RequireSelfAsync(httpContext, targetId, allowPlatformAdmin: true);
 
         var user = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetId)

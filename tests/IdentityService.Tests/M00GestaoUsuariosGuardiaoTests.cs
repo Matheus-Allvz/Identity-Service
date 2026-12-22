@@ -22,11 +22,7 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
     private static readonly Guid Self = Guid.Parse("01900000-0000-7000-8000-0000000000c1");
     private static readonly Guid Other = Guid.Parse("01900000-0000-7000-8000-0000000000c2");
 
-    private static AuthContext PlatformAdmin() => new() { UserId = Self, PlatformRole = PlatformRole.PLATFORM_ADMIN };
-
-    private static AuthContext CommonUser() => new() { UserId = Self, PlatformRole = PlatformRole.NONE };
-
-    /// <summary>Conta do ator com este papel e uma sessão ativa no banco, que é onde o filtro confere.</summary>
+    /// <summary>Conta do ator com este papel e uma sessão ativa no banco, que é onde o guardião confere.</summary>
     private async Task<Guid> SeedSelfAsync(PlatformRole role)
     {
         await fixture.CleanDatabaseAsync();
@@ -36,18 +32,8 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
         return fixture.OpenSession(Self);
     }
 
-    private static string? Outcome(Action action)
-    {
-        try { action(); return null; }
-        catch (ApiErrorException ex) { return ex.Code; }
-    }
-
-    [Fact]
-    public void RT_1_Matriz_SoPlatformAdmin()
-    {
-        Assert.Null(Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformRole.PLATFORM_ADMIN)));
-        Assert.Equal("ERR-CTX-007", Outcome(() => WriteGuard.RequirePlatformAdmin(PlatformRole.NONE)));
-    }
+    private ServiceProvider Services(AuthContext auth) => new ServiceCollection().AddSingleton<IAuthContext>(auth)
+        .AddSingleton(TimeProvider.System).AddScoped(_ => fixture.CreateDbContext()).BuildServiceProvider();
 
     [Theory]
     [InlineData(false, PlatformRole.PLATFORM_ADMIN, "ERR-AUTH-002")]
@@ -58,8 +44,7 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
     {
         var auth = new AuthContext { IsAuthenticated = authenticated, PlatformRole = role };
         if (authenticated) (auth.UserId, auth.FamilyId) = (Self, await SeedSelfAsync(role!.Value));
-        await using var services = new ServiceCollection().AddSingleton<IAuthContext>(auth).AddSingleton(TimeProvider.System)
-            .AddScoped(_ => fixture.CreateDbContext()).BuildServiceProvider();
+        await using var services = Services(auth);
         var context = EndpointFilterInvocationContext.Create(new DefaultHttpContext { RequestServices = services });
         var reached = false;
 
@@ -79,16 +64,27 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
     [InlineData("EP-35", false)]
     [InlineData("EP-45", true)]
     [InlineData("EP-46", false)]
-    public void RT_1_Matriz_Titular(string routes, bool allowPlatformAdmin)
+    public async Task RT_1_Matriz_Titular(string routes, bool allowPlatformAdmin)
     {
         _ = routes;
-        string? Run(IAuthContext auth, Guid target) =>
-            Outcome(() => WriteGuard.RequireSelf(auth, target, allowPlatformAdmin));
+        // Papel do banco; o do token vai trocado, porque não pode contar.
+        async Task<string> RunAsync(PlatformRole role, Guid target)
+        {
+            var auth = new AuthContext
+            {
+                IsAuthenticated = true, UserId = Self, FamilyId = await SeedSelfAsync(role),
+                PlatformRole = role == PlatformRole.NONE ? PlatformRole.PLATFORM_ADMIN : PlatformRole.NONE
+            };
+            await using var services = Services(auth);
+            var context = new DefaultHttpContext { RequestServices = services };
+            try { return await WriteGuard.RequireSelfAsync(context, target, allowPlatformAdmin) ? "titular" : "admin"; }
+            catch (ApiErrorException ex) { return ex.Code; }
+        }
 
-        Assert.Null(Run(CommonUser(), Self));
-        Assert.True(WriteGuard.RequireSelf(CommonUser(), Self, allowPlatformAdmin));
-        Assert.Equal("ERR-CTX-007", Run(CommonUser(), Other));
-        Assert.Equal(allowPlatformAdmin ? null : "ERR-CTX-007", Run(PlatformAdmin(), Other));
+        Assert.Equal("titular", await RunAsync(PlatformRole.NONE, Self));
+        Assert.Equal("titular", await RunAsync(PlatformRole.PLATFORM_ADMIN, Self));
+        Assert.Equal("ERR-CTX-007", await RunAsync(PlatformRole.NONE, Other));
+        Assert.Equal(allowPlatformAdmin ? "admin" : "ERR-CTX-007", await RunAsync(PlatformRole.PLATFORM_ADMIN, Other));
     }
 
     [Fact(Timeout = 60000)]
@@ -101,7 +97,6 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddScoped(_ => fixture.CreateDbContext());
 
-        AuthContext current = CommonUser();
         var family = await SeedSelfAsync(PlatformRole.NONE);
         await using var app = builder.Build();
         app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
@@ -110,15 +105,14 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
             // No lugar do AuthContextMiddleware: copia a identidade do teste para o contexto da requisição.
             var auth = (AuthContext)ctx.RequestServices.GetRequiredService<IAuthContext>();
             auth.IsAuthenticated = true;
-            auth.UserId = current.UserId;
+            auth.UserId = Self;
             auth.FamilyId = family;
-            auth.PlatformRole = current.PlatformRole;
             return next(ctx);
         });
         // As rotas só usam o grupo ou o guardião; nenhuma regra própria.
-        app.MapGet("/teste/{userId:guid}", (Guid userId, IAuthContext auth) =>
+        app.MapGet("/teste/{userId:guid}", async (Guid userId, HttpContext http) =>
         {
-            WriteGuard.RequireSelf(auth, userId, allowPlatformAdmin: false);
+            await WriteGuard.RequireSelfAsync(http, userId, allowPlatformAdmin: false);
             return Results.Ok();
         });
         app.MapAdministration().MapDelete("/teste/{userId:guid}", (Guid userId) => Results.NoContent());
@@ -139,7 +133,6 @@ public class M00GestaoUsuariosGuardiaoTests(TestcontainersFixture fixture)
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Get, Other));
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Delete, Self));
 
-        current = PlatformAdmin();
         family = await SeedSelfAsync(PlatformRole.PLATFORM_ADMIN);
         Assert.Equal((HttpStatusCode.NoContent, null), await Call(HttpMethod.Delete, Other));
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), await Call(HttpMethod.Get, Other));

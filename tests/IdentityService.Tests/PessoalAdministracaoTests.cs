@@ -41,6 +41,10 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
         "PUT /api/v1/projects/{id}/access/{user_id}",
     ];
 
+    // Tudo o que as rotas de conta e de administração podem gravar no banco.
+    private const string StateSql = "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM project t), " +
+        "(SELECT string_agg(t::text, ',' ORDER BY user_id, project_id) FROM project_access t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), (SELECT count(*) FROM auth_audit_log))";
+
     private WebApplicationFactory<Program> CreateFactory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -114,9 +118,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
 
         // Direto no banco, sem denylist: o token do administrador continua assinado, válido e com o papel antigo.
         await ScalarAsync(cut.Replace("@u", $"'{adminId}'").Replace("@outra", $"'{otherId}'"));
-        const string state = "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM project t), " +
-            "(SELECT string_agg(t::text, ',' ORDER BY user_id, project_id) FROM project_access t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), (SELECT count(*) FROM auth_audit_log))";
-        var before = await ScalarAsync(state);
+        var before = await ScalarAsync(StateSql);
 
         // Pedidos que gravariam.
         foreach (var (method, path, json) in new[]
@@ -140,7 +142,97 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
             Assert.True((status, code) == (response.Status, Code(response.Body)), $"{route}: {response.Status} {Code(response.Body)}");
         }
 
-        Assert.Equal(before, await ScalarAsync(state));
+        Assert.Equal(before, await ScalarAsync(StateSql));
+    }
+
+    /// <summary>As rotas do titular, tiradas do app: têm a conta no caminho e não são do grupo de administração.</summary>
+    private static List<(string Method, string Path)> OwnerRoutes(WebApplicationFactory<Program> factory)
+    {
+        var routes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText!.Contains("{user_id}") && e.Metadata.GetMetadata<RequirePlatformAdmin>() is null)
+            .SelectMany(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Select(m => (m, e.RoutePattern.RawText!)))
+            .ToList();
+        Assert.Equal(8, routes.Count);
+        return routes;
+    }
+
+    /// <summary>Pedido válido, que leria ou gravaria se a autorização deixasse passar.</summary>
+    private static Task<(HttpStatusCode Status, JsonElement Body)> SendOwnerAsync(HttpClient client, (string Method, string Path) route, Guid target, Guid session) =>
+        SendJsonAsync(client, route.Method, route.Path.Replace("{user_id}", $"{target}").Replace("{session_id}", $"{session}"), route.Path.Split('/')[^1] switch
+        {
+            "{user_id}" => """{"name":"Nome Trocado"}""",
+            "email-change" => $$"""{"new_email":"{{Guid.NewGuid():N}}@example.test"}""",
+            "confirm" => """{"code":"ABCD-2345"}""",
+            _ => null
+        });
+
+    [Theory(Timeout = 120000)]
+    [Trait("Category", "e2e")]
+    [InlineData("UPDATE refresh_token SET status = 'REVOKED', revoked_at = now() WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE refresh_token SET created_at = now() - interval '8 days', expires_at = now() - interval '1 second' WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE refresh_token SET user_id = @outra WHERE user_id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE user_account SET status = 'SUSPENDED' WHERE id = @u", HttpStatusCode.Unauthorized, "ERR-AUTH-002")]
+    [InlineData("UPDATE user_account SET platform_role = 'NONE' WHERE id = @u", HttpStatusCode.Forbidden, "ERR-CTX-007")]
+    public async Task AC_005_4_rotas_do_titular_conferem_sessao_e_papel_no_banco(string cut, HttpStatusCode status, string code)
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var (adminId, adminEmail) = await SeedAsync("PLATFORM_ADMIN");
+        var (otherId, _) = await SeedAsync("NONE");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginTokenAsync(client, adminEmail));
+
+        // Direto no banco, sem denylist: o token segue assinado, válido e com o papel antigo.
+        await ScalarAsync(cut.Replace("@u", $"'{adminId}'").Replace("@outra", $"'{otherId}'"));
+        // Outra sessão da mesma conta não vale pela do token; e a rota de revogar uma sessão tem o que revogar.
+        var sessions = new Dictionary<Guid, Guid> { [otherId] = fixture.OpenSession(otherId), [adminId] = fixture.OpenSession(adminId) };
+        var redis = factory.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+        string RedisKeys() => string.Join(',', redis.GetServer(redis.GetEndPoints()[0]).Keys(pattern: "*").Select(k => k.ToString())
+            .Where(k => k.Contains($"{adminId}") || k.Contains($"{otherId}")).Order());
+        var before = (await ScalarAsync(StateSql), RedisKeys());
+
+        // Sessão fora de uso: nem sobre a própria conta. Rebaixado: segue titular, mas não alcança conta alheia.
+        var wrong = new List<string>();
+        foreach (var target in status == HttpStatusCode.Unauthorized ? new[] { otherId, adminId } : [otherId])
+        {
+            foreach (var route in OwnerRoutes(factory))
+            {
+                var response = await SendOwnerAsync(client, route, target, sessions[target]);
+                if ((status, code) != (response.Status, Code(response.Body)))
+                    wrong.Add($"{route.Method} {route.Path} ({(target == adminId ? "própria" : "alheia")}): {(int)response.Status} {Code(response.Body)}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, $"passaram: {string.Join("; ", wrong)}");
+        Assert.Equal(before, (await ScalarAsync(StateSql), RedisKeys()));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_4_rotas_do_titular_aceitam_o_promovido_com_token_antigo_menos_nas_que_sao_so_do_titular()
+    {
+        await using var factory = CreateFactory();
+        var client = factory.CreateClient();
+        var (id, email) = await SeedAsync("NONE");
+        var (otherId, _) = await SeedAsync("NONE");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginTokenAsync(client, email));
+        var routes = OwnerRoutes(factory);
+        async Task<string[]> RefusedAsync(Guid target)
+        {
+            var refused = new List<string>();
+            foreach (var route in routes)
+            {
+                if ((await SendOwnerAsync(client, route, target, fixture.OpenSession(target))).Status is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+                    refused.Add(route.Path.Split('/')[^1]);
+            }
+
+            return [.. refused.Order(StringComparer.Ordinal)];
+        }
+
+        Assert.Equal(8, (await RefusedAsync(otherId)).Length);
+
+        await ScalarAsync($"UPDATE user_account SET platform_role = 'PLATFORM_ADMIN' WHERE id = '{id}'");
+
+        Assert.Equal(["anonymization-request", "confirm"], await RefusedAsync(otherId));
     }
 
     [Fact(Timeout = 60000)]

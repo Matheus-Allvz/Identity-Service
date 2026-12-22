@@ -34,7 +34,7 @@ public static class UpdateUserEndpoint
         var name = await ReadNameAsync(httpContext.Request, cancellationToken);
 
         // C14: nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 

@@ -36,7 +36,7 @@ public static class RevokeSessionEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        var isSelf = await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
 
         // Dono da família: o revogador não confere isso; sem esta checagem outra sessão seria derrubada.
         var now = timeProvider.GetUtcNow();

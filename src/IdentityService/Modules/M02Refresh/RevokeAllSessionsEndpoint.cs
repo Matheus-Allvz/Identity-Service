@@ -28,7 +28,7 @@ public static class RevokeAllSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        var isSelf = await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
         if (!isSelf && !await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken))
         {
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");

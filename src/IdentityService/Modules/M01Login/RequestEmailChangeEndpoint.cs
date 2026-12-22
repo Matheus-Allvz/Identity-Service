@@ -46,7 +46,7 @@ public static class RequestEmailChangeEndpoint
         var newEmail = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
 
         // C14: nem titular nem PLATFORM_ADMIN → 403.
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
 
         // Envio desligado → 503, sem gravar nada (§4.6.6).
         if (!mail.SendingEnabled)

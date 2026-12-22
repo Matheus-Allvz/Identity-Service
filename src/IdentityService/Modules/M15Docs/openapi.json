@@ -781,7 +781,7 @@
         "tags": ["Governança"],
         "operationId": "revokeUserSession",
         "summary": "Revogar uma sessão do usuário",
-        "description": "Titular ou `PLATFORM_ADMIN`. Sessão inexistente ou de outro usuário → `404`, sem revogar nada. Revoga a família: o refresh dela passa a dar `401`. As outras sessões continuam, e o access token da sessão revogada vale até expirar (no máximo 15 minutos), seja quem for que revogue. Auditoria `SESSION_REVOKED` `{session_id, scope: ONE}`. `204` sem corpo.",
+        "description": "Titular ou `PLATFORM_ADMIN`. Sessão inexistente ou de outro usuário → `404`, sem revogar nada. Revoga a família: o refresh dela passa a dar `401`. As outras sessões continuam. O access token da sessão revogada passa a dar `401` nas rotas de administração, nas do titular e em `/auth/me/projects`, que conferem a sessão no banco, seja quem for que revogue. Auditoria `SESSION_REVOKED` `{session_id, scope: ONE}`. `204` sem corpo.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }, { "name": "session_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {

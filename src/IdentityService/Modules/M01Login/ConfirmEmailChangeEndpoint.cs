@@ -46,7 +46,7 @@ public static class ConfirmEmailChangeEndpoint
         var codeInput = await ReadCodeAsync(httpContext.Request, cancellationToken);
 
         // C14: só o titular (o código prova a posse do novo endereço).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: false);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)

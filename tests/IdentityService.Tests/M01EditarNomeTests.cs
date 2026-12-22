@@ -66,7 +66,7 @@ public class M01EditarNomeTests
     private string Token(Guid userId, PlatformRole role = PlatformRole.NONE)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: Guid.NewGuid(), PlatformRole: role)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId), PlatformRole: role)).AccessToken;
     }
 
     private static Task<HttpResponseMessage> Patch(HttpClient client, string bearer, Guid target, string json)

@@ -35,7 +35,7 @@ public static class AnonymizationRequestEndpoint
         // A nota é só validada e descartada: não vai à auditoria nem ao log (texto livre pode ter dado pessoal).
         await ValidateBodyAsync(httpContext.Request, cancellationToken);
 
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: false);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
