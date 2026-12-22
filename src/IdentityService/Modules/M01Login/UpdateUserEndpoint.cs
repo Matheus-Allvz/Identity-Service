@@ -5,7 +5,6 @@ using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -39,9 +38,7 @@ public static class UpdateUserEndpoint
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var user = await dbContext.UserAccounts
-            .FromSql($"SELECT * FROM user_account WHERE id = {targetUserId} FOR UPDATE")
-            .SingleOrDefaultAsync(cancellationToken);
+        var user = await dbContext.LockUserAccountAsync(targetUserId, cancellationToken);
         // Conta inexistente ou excluída → 404 (C1, linha 6).
         if (user is null || !AccountStatusRule.AppearsInListing(user.Status))
         {

@@ -1456,6 +1456,29 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     }
 
     /// <summary>
+    /// Ordem forçada: com a tabela de auditoria segura, os dois param depois de travar a conta alvo e antes de gravar o
+    /// evento, cuja chave estrangeira aponta para a conta de quem pede, travada pelo outro.
+    /// </summary>
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_dois_administradores_renomeiam_um_ao_outro_sem_deadlock()
+    {
+        await fixture.CleanDatabaseAsync();
+        var a = await InsertUserAsync("Admin A", "a-admin@example.test", role: "PLATFORM_ADMIN");
+        var b = await InsertUserAsync("Admin B", "b-admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var (clientA, clientB) = (ClientFor(factory, a), ClientFor(factory, b));
+
+        var responses = await RunQueuedAsync("LOCK TABLE auth_audit_log IN SHARE MODE",
+            () => clientA.PatchAsync($"{UsersPath}/{b}", Json(new { name = "Novo B" })),
+            () => clientB.PatchAsync($"{UsersPath}/{a}", Json(new { name = "Novo A" })));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], responses.Select(r => r.StatusCode));
+        Assert.Equal("Novo A,Novo B", await ScalarAsync("SELECT string_agg(name, ',' ORDER BY name) FROM user_account"));
+        Assert.Equal("2", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type = 'USER_UPDATED'"));
+    }
+
+    /// <summary>
     /// Segura a trava, espera cada pedido ficar bloqueado (<c>pg_blocking_pids</c>) antes de mandar o seguinte e só então solta.
     /// </summary>
     private async Task<HttpResponseMessage[]> RunQueuedAsync(string holdSql, params Func<Task<HttpResponseMessage>>[] requests)
