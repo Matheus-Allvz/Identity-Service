@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace IdentityService.Tests;
@@ -28,10 +30,33 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
 
     private readonly TestTimeProvider _time = new();
     private readonly Guid _userId = Guid.NewGuid();
+    private readonly HookedPasswordHasher _hasher = new();
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
 
     private sealed record Session(string Access, string Refresh);
+
+    /// <summary>Hasher real com ganchos: o que o teste faz no gancho acontece durante o Argon2 do pedido.</summary>
+    private sealed class HookedPasswordHasher : IPasswordHasher
+    {
+        private readonly PasswordHasher _inner = new();
+        public Action? OnVerify { get; set; }
+        public Action? OnHash { get; set; }
+
+        public string HashPassword(string password)
+        {
+            OnHash?.Invoke();
+            return _inner.HashPassword(password);
+        }
+
+        public bool VerifyPassword(string password, string passwordHash)
+        {
+            OnVerify?.Invoke();
+            return _inner.VerifyPassword(password, passwordHash);
+        }
+
+        public void VerifyPasswordDummy(string password) => _inner.VerifyPasswordDummy(password);
+    }
 
     public async Task InitializeAsync()
     {
@@ -45,12 +70,12 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
             {
                 s.AddSingleton<ISigningKey>(new TestSigningKey("key-2026-01"));
                 s.AddSingleton<TimeProvider>(_time);
+                s.AddSingleton<IPasswordHasher>(_hasher);
             });
         });
         _client = _factory.CreateClient();
 
-        using var scope = _factory.Services.CreateScope();
-        var hash = scope.ServiceProvider.GetRequiredService<IPasswordHasher>().HashPassword(Password);
+        var hash = _hasher.HashPassword(Password);
         var now = _time.GetUtcNow();
         await using var db = fixture.CreateDbContext();
         db.UserAccounts.AddRange(
@@ -64,6 +89,8 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
     private async Task<(HttpStatusCode Status, string? Code, Session? Session)> PostAsync(string path, object body)
     {
         using var response = await _client.PostAsJsonAsync(path, body);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return (response.StatusCode, null, null);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = doc.RootElement;
         return response.IsSuccessStatusCode
@@ -374,5 +401,259 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
             Assert.Equal(HttpStatusCode.NoContent, results[1]);
             await AssertSessionDeadAsync(a.Refresh);
         }
+    }
+
+    // ---------- ordem forçada ----------
+
+    private async Task ExecAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Roda <paramref name="sql"/> em uma transação do teste com a linha da conta travada, dispara o pedido, espera ele
+    /// ficar parado em uma trava do banco e só então confirma: o pedido corre sempre no meio da outra gravação.
+    /// </summary>
+    private async Task<T> DuringAsync<T>(string sql, Func<Task<T>> request)
+    {
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand($"SELECT id FROM user_account WHERE id = '{_userId}' FOR NO KEY UPDATE; {sql}", conn, tx))
+            await cmd.ExecuteNonQueryAsync();
+
+        var pending = Task.Run(request);
+        await using (var probe = new NpgsqlConnection(fixture.GetConnectionString()))
+        {
+            await probe.OpenAsync();
+            await using var blocked = new NpgsqlCommand($"SELECT count(*) FROM pg_stat_activity WHERE {conn.ProcessID} = ANY (pg_blocking_pids(pid))", probe);
+            for (var i = 0; (long)(await blocked.ExecuteScalarAsync())! == 0; i++)
+            {
+                Assert.True(i < 500 && !pending.IsCompleted, "o pedido não esperou a trava da conta");
+                await Task.Delay(20);
+            }
+        }
+
+        await tx.CommitAsync();
+        return await pending;
+    }
+
+    private async Task<(HttpStatusCode Status, int? Revoked)> RevokeAllAsync(string access)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/users/{_userId:D}/sessions");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
+        using var response = await _client.SendAsync(request);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return (response.StatusCode, doc.RootElement.TryGetProperty("sessions_revoked", out var n) ? n.GetInt32() : null);
+    }
+
+    // O refresh já girou o token, mas ainda não confirmou, quando chega o "revogar todas".
+    [Fact(Timeout = 120000)]
+    public async Task Revogar_todas_no_meio_de_um_refresh_alcanca_o_token_novo()
+    {
+        var admin = await LoginAsync(AdminEmail);
+        var a = await LoginAsync();
+        var family = (await FamilyOfAsync(a.Refresh)).Single().FamilyId;
+
+        var result = await DuringAsync(
+            $"UPDATE refresh_token SET status = 'CONSUMED', consumed_at = created_at WHERE family_id = '{family}'; " +
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, created_at, expires_at) " +
+            $"SELECT gen_random_uuid(), family_id, user_id, '{Hash("sucessor")}', 'ACTIVE', created_at, expires_at FROM refresh_token WHERE family_id = '{family}'",
+            () => RevokeAllAsync(admin.Access));
+
+        Assert.Equal((HttpStatusCode.OK, 1), result);
+        Assert.Equal(2, (await FamilyOfAsync(a.Refresh)).Count);
+        await AssertSessionDeadAsync(a.Refresh);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task Revogar_todas_nao_conta_sessao_encerrada_no_meio()
+    {
+        var admin = await LoginAsync(AdminEmail);
+        var a = await LoginAsync();
+        await LoginAsync();
+        var family = (await FamilyOfAsync(a.Refresh)).Single().FamilyId;
+
+        var result = await DuringAsync(
+            $"UPDATE refresh_token SET status = 'REVOKED', revoked_at = created_at WHERE family_id = '{family}'",
+            () => RevokeAllAsync(admin.Access));
+
+        Assert.Equal((HttpStatusCode.OK, 1), result);
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task Refresh_repetido_na_janela_com_conta_na_denylist_recusa()
+    {
+        var a = await LoginAsync();
+        await RefreshAsync(a.Refresh);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        using (var scope = _factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IdentityService.Modules.M00Transversal.Redis.IDenylist>().BlockUserAsync(_userId);
+
+        await AssertRefusedAsync(a.Refresh, HttpStatusCode.Forbidden, "ERR-AUTH-004");
+        await AssertSessionDeadAsync(a.Refresh);
+    }
+
+    // ---------- a conta muda durante o Argon2 ----------
+
+    private static readonly string OtherHash = new PasswordHasher().HashPassword("OutraSenhaSegura123!");
+
+    private const string Suspend = "status = 'SUSPENDED', locked_until = NULL";
+    private const string Delete = "status = 'DELETED', deleted_at = now(), status_before_delete = 'ACTIVE', locked_until = NULL";
+
+    /// <summary>Durante a conferência da senha do próximo pedido, outra conexão altera a conta e confirma.</summary>
+    private void ChangeAccountDuringVerify(string set) => _hasher.OnVerify = () =>
+    {
+        _hasher.OnVerify = null;
+        ExecAsync($"UPDATE user_account SET {set} WHERE id = '{_userId}'").GetAwaiter().GetResult();
+    };
+
+    private Task<(HttpStatusCode Status, string? Code, Session? Session)> TryChangePasswordAsync(string current, string next = "SenhaNovaSegura123!") =>
+        PostAsync("/api/v1/auth/change-password", new { email = Email, current_password = current, new_password = next });
+
+    private Task MarkPasswordChangePendingAsync() => ExecAsync(
+        $"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = '{_time.GetUtcNow().AddHours(72):O}' WHERE id = '{_userId}'");
+
+    private async Task<UserAccount> AccountAsync()
+    {
+        await using var db = fixture.CreateDbContext();
+        return await db.UserAccounts.AsNoTracking().SingleAsync(u => u.Id == _userId);
+    }
+
+    public static TheoryData<string, HttpStatusCode, string> MudancasNoMeio => new()
+    {
+        { $"password_hash = '{OtherHash}'", HttpStatusCode.Unauthorized, "ERR-AUTH-001" },
+        { "email = 'novo@example.test'", HttpStatusCode.Unauthorized, "ERR-AUTH-001" },
+        { Suspend, HttpStatusCode.Forbidden, "ERR-AUTH-004" },
+        { Delete, HttpStatusCode.Unauthorized, "ERR-AUTH-001" },
+        { "status = 'LOCKED', failed_login_attempts = 5, locked_until = '2027-01-01'", HttpStatusCode.Unauthorized, "ERR-AUTH-001" },
+    };
+
+    // A senha estava certa quando foi lida; o que vale é a conta na hora de gravar.
+    [Theory(Timeout = 120000)]
+    [MemberData(nameof(MudancasNoMeio))]
+    public async Task Login_com_a_conta_alterada_durante_o_hash_nao_abre_sessao(string set, HttpStatusCode status, string code)
+    {
+        ChangeAccountDuringVerify(set);
+        var depois = await StatusAndCodeAsync(TryLoginAsync());
+
+        Assert.Equal((status, code), depois);
+        await using var db = fixture.CreateDbContext();
+        Assert.False(await db.RefreshTokens.AnyAsync(r => r.UserId == _userId));
+        Assert.Equal(0, await AuditCountAsync(AuditEventType.LOGIN_SUCCESS));
+    }
+
+    [Theory(Timeout = 120000)]
+    [MemberData(nameof(MudancasNoMeio))]
+    public async Task Troca_de_senha_com_a_conta_alterada_durante_o_hash_nao_troca(string set, HttpStatusCode status, string code)
+    {
+        // A trava vencida é o caso em que o pedido gravaria ACTIVE por cima do estado novo.
+        await MarkPasswordChangePendingAsync();
+        await ExecAsync($"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '{_time.GetUtcNow().AddMinutes(-1):O}' WHERE id = '{_userId}'");
+        ChangeAccountDuringVerify(set);
+
+        Assert.Equal((status, code), await StatusAndCodeAsync(TryChangePasswordAsync(Password)));
+
+        var user = await AccountAsync();
+        Assert.True(user.MustChangePassword);
+        Assert.False(new PasswordHasher().VerifyPassword("SenhaNovaSegura123!", user.PasswordHash));
+        Assert.Equal(0, await AuditCountAsync(AuditEventType.PASSWORD_CHANGED));
+        if (set == Suspend || set == Delete)
+            Assert.Equal(set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, user.Status);
+    }
+
+    // O segundo hash da troca (o da senha nova) também roda sem segurar a trava: a suspensão no meio dele vale.
+    [Fact(Timeout = 120000)]
+    public async Task Troca_de_senha_com_suspensao_durante_o_hash_da_senha_nova_nao_troca()
+    {
+        await MarkPasswordChangePendingAsync();
+        _hasher.OnHash = () =>
+        {
+            _hasher.OnHash = null;
+            ExecAsync($"UPDATE user_account SET {Suspend} WHERE id = '{_userId}'").GetAwaiter().GetResult();
+        };
+
+        Assert.Equal((HttpStatusCode.Forbidden, "ERR-AUTH-004"), await StatusAndCodeAsync(TryChangePasswordAsync(Password)));
+        var user = await AccountAsync();
+        Assert.Equal((UserStatus.SUSPENDED, true), (user.Status, user.MustChangePassword));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData(false, Suspend, HttpStatusCode.Forbidden, "ERR-AUTH-004")]
+    [InlineData(false, Delete, HttpStatusCode.Unauthorized, "ERR-AUTH-001")]
+    [InlineData(true, Suspend, HttpStatusCode.Forbidden, "ERR-AUTH-004")]
+    [InlineData(true, Delete, HttpStatusCode.Unauthorized, "ERR-AUTH-001")]
+    public async Task Quinta_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio(bool changePassword, string set, HttpStatusCode status, string code)
+    {
+        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 4 WHERE id = '{_userId}'");
+        ChangeAccountDuringVerify(set);
+
+        var fifth = changePassword ? TryChangePasswordAsync("SenhaErrada123!") : TryLoginAsync(password: "SenhaErrada123!");
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), await StatusAndCodeAsync(fifth));
+        var user = await AccountAsync();
+        Assert.Equal((set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, 4, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        Assert.Equal((0, 1), (await AuditCountAsync(AuditEventType.USER_LOCKED), await AuditCountAsync(AuditEventType.LOGIN_FAILED)));
+
+        // Passado o prazo da trava que não houve, a senha certa não reativa a conta.
+        _time.Advance(TimeSpan.FromMinutes(16));
+        Assert.Equal((status, code), await StatusAndCodeAsync(TryLoginAsync()));
+    }
+
+    [Theory(Timeout = 120000)]
+    [InlineData(4, false)]
+    [InlineData(8, false)]
+    [InlineData(8, true)]
+    public async Task Senhas_erradas_simultaneas_contam_todas_ate_travar(int total, bool changePassword)
+    {
+        // A barreira solta as conferências juntas: todas leram a conta antes de qualquer uma gravar.
+        using var barrier = new Barrier(total);
+        _hasher.OnVerify = () => Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(60)));
+
+        var results = await Task.WhenAll(Enumerable.Range(0, total).Select(_ => Task.Run(() =>
+            StatusAndCodeAsync(changePassword ? TryChangePasswordAsync("SenhaErrada123!") : TryLoginAsync(password: "SenhaErrada123!")))));
+        _hasher.OnVerify = null;
+
+        Assert.All(results, r => Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), r));
+        var user = await AccountAsync();
+        var locks = total >= 5;
+        Assert.Equal((locks ? UserStatus.LOCKED : UserStatus.ACTIVE, Math.Min(total, 5)), (user.Status, user.FailedLoginAttempts));
+        Assert.Equal(locks ? _time.GetUtcNow().AddMinutes(15) : null, user.LockedUntil);
+        Assert.Equal(locks ? 1 : 0, await AuditCountAsync(AuditEventType.USER_LOCKED));
+        Assert.Equal(locks ? total - 1 : total, await AuditCountAsync(AuditEventType.LOGIN_FAILED));
+    }
+
+    // ---------- administração no meio da 5ª senha errada ----------
+
+    [Theory(Timeout = 120000)]
+    [InlineData("suspender", UserStatus.SUSPENDED)]
+    [InlineData("reativar", UserStatus.ACTIVE)]
+    [InlineData("destravar", UserStatus.ACTIVE)]
+    [InlineData("excluir", UserStatus.DELETED)]
+    public async Task Administracao_no_meio_da_trava_por_senha_grava_estado_coerente(string operation, UserStatus expected)
+    {
+        var admin = await LoginAsync(AdminEmail);
+        var path = $"/api/v1/users/{_userId:D}";
+        using var request = operation switch
+        {
+            "excluir" => new HttpRequestMessage(HttpMethod.Delete, path),
+            "destravar" => new HttpRequestMessage(HttpMethod.Post, $"{path}/unlock"),
+            _ => new HttpRequestMessage(HttpMethod.Patch, $"{path}/status")
+            {
+                Content = JsonContent.Create(new { status = expected.ToString(), reason = "motivo do teste" })
+            }
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.Access);
+
+        using var response = await DuringAsync(
+            $"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '{_time.GetUtcNow().AddMinutes(15):O}' WHERE id = '{_userId}'",
+            () => _client.SendAsync(request));
+
+        Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode}");
+        var user = await AccountAsync();
+        Assert.Equal((expected, 0, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
     }
 }
