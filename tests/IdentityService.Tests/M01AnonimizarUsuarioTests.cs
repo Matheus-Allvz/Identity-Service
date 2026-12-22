@@ -371,6 +371,7 @@ public class M01AnonimizarUsuarioTests
         Assert.Equal(1, await CountAuditAsync(alvo.Id, "USER_ANONYMIZED"));
         Assert.Equal("TCK-77", await TextAsync("SELECT ticket_id FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id));
         var meta = await TextAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_ANONYMIZED'", alvo.Id);
+        Assert.DoesNotContain("@", meta);
         using (var doc = JsonDocument.Parse(meta))
         {
             Assert.True(doc.RootElement.GetProperty("request_found").GetBoolean());

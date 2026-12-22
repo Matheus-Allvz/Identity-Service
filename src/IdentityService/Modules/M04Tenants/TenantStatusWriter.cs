@@ -40,7 +40,6 @@ public class TenantStatusWriter : ITenantStatusWriter
         return new TenantStatusChange(
             previousStatus,
             tenant.GroupId,
-            tenant.Cnpj,
             tenant.UpdatedAt
         );
     }

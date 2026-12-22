@@ -21,17 +21,15 @@ using Xunit;
 
 namespace IdentityService.Tests;
 
-/// <summary>NEW-09: /metrics, IDs X-Ray, logs JSON (CA-NEW09.1 a .17).</summary>
+/// <summary>NEW-09: /metrics, IDs X-Ray e logs JSON (CA-NEW09.1 a .17).</summary>
 [Trait("Fase", "NEW09")]
 [Collection("SharedContainers")]
 public class Observabilidade09Tests
 {
-    private static readonly Regex Traceparent = new("^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$", RegexOptions.Compiled);
     private const string Hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA";
 
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
-    private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 11, 2, 22, 0, 0, TimeSpan.Zero));
 
     public Observabilidade09Tests(TestcontainersFixture fixture)
     {

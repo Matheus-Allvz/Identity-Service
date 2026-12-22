@@ -908,7 +908,6 @@ public class M04TenantsTests
             Assert.NotNull(result);
             Assert.Equal(EntityStatus.ACTIVE, result.Previous);
             Assert.Equal(groupId, result.GroupId);
-            Assert.Equal("99000001000101", result.Cnpj);
             Assert.Equal(_timeProvider.GetUtcNow(), result.UpdatedAt);
 
             await db.SaveChangesAsync();
@@ -916,6 +915,7 @@ public class M04TenantsTests
             var updatedTenant = await db.Tenants.FindAsync(tenantId);
             Assert.NotNull(updatedTenant);
             Assert.Equal(EntityStatus.SUSPENDED, updatedTenant.Status);
+            Assert.Equal("99000001000101", updatedTenant.Cnpj);
             Assert.Equal(_timeProvider.GetUtcNow(), updatedTenant.UpdatedAt);
         }
     }

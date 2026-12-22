@@ -224,6 +224,9 @@ public class M12EstadoTenantTests
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.TENANT_STATUS_CHANGED && a.TenantId == tenantId);
             Assert.NotNull(audit);
             Assert.Equal(adminId, audit.UserId);
+            using var meta = JsonDocument.Parse(audit.Metadata!);
+            Assert.Equal("SUSPENDED", meta.RootElement.GetProperty("status").GetString());
+            Assert.Equal("Fraude cadastral", meta.RootElement.GetProperty("reason").GetString());
         }
 
         // Assert Redis denylist:tenant

@@ -213,6 +213,9 @@ public class M10EstadoUsuarioTests
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(a => a.EventType == AuditEventType.USER_STATUS_CHANGED && a.UserId == targetUserId);
             Assert.NotNull(audit);
             Assert.Equal(adminId, audit.ActorUserId);
+            using var meta = JsonDocument.Parse(audit.Metadata!);
+            Assert.Equal("SUSPENDED", meta.RootElement.GetProperty("status").GetString());
+            Assert.Equal("12345", meta.RootElement.GetProperty("reason").GetString());
             Assert.Null(audit.GroupId);
         }
 

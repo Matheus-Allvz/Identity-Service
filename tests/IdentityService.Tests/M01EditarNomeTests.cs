@@ -129,7 +129,7 @@ public class M01EditarNomeTests
     private Task<List<string>> AuditAsync(Guid id) =>
         RowsAsync("SELECT metadata::text FROM auth_audit_log WHERE user_id = @id AND event_type::text = 'USER_UPDATED'", id);
 
-    // AC-007.10: auditoria com valores anterior e novo, EV-07 PROFILE_UPDATED sem dado pessoal; o PLATFORM_ADMIN também edita.
+    // AC-007.10: auditoria com valores anterior e novo; o PLATFORM_ADMIN também edita.
     [Fact(Timeout = 120000)]
     public async Task AC_007_1_TitularEPlatformAdmin_AtualizamNome_EAuditam()
     {
