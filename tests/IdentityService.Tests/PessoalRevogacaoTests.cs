@@ -604,7 +604,8 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
 
         Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), await StatusAndCodeAsync(last));
         var user = await AccountAsync();
-        Assert.Equal((set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, 49, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        // A suspensa conta a falha e chega ao teto, sem travar (T-014d); a excluída não conta.
+        Assert.Equal((set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, set == Suspend ? 50 : 49, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
         Assert.Equal((0, 1), (await AuditCountAsync(AuditEventType.USER_LOCKED), await AuditCountAsync(AuditEventType.LOGIN_FAILED)));
 
         // Passado o prazo da trava que não houve, a senha certa não reativa a conta.
