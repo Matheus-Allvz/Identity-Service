@@ -577,7 +577,9 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     [Fact]
     public async Task Projeto_com_endereco_invalido_fica_fora_da_lista_sem_derrubar_os_outros()
     {
-        string[] invalidos = ["\"/marca-relativa\"", "\"http://marca.exemplo.test\"", "\"javascript:alert('marca')\"", "\"https://\"", "\"\"", "null"];
+        string[] invalidos = ["\"/marca-relativa\"", "\"http://marca.exemplo.test\"", "\"javascript:alert('marca')\"", "\"https://\"", "\"\"", "null",
+            // Fora do domínio do cookie: gravados pela API, que não conhece esse domínio.
+            "\"https://marca.test\"", "\"https://planner.exemplo.test.marca.test\"", "\"https://planner.exemplo.test@marca.test\"", "\"https://marcaexemplo.test\""];
         var projetos = invalidos.Select((url, i) => $$"""{"slug":"ruim-{{i}}","name":"Ruim","url":{{url}},"icon":"","role":"USER"}""")
             .Append($$"""{"slug":"planner","name":"Planner","url":"{{Planner}}","icon":"","role":"USER"}""");
         var corpo = $$"""{"user":{"id":"{{UserId}}","email":"{{Email}}","name":"Pessoa Teste","platform_role":"NONE"},"projects":[{{string.Join(',', projetos)}}]}""";

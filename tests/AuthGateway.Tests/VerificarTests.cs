@@ -181,7 +181,11 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         MandaEntrar(barrado, fora + "/");
         Assert.Equal("/?aviso=endereco", (await navegador.GetAsync(barrado.Destino![Publico.Length..])).Destino);
         Assert.Equal("/?aviso=endereco", (await navegador.GetAsync("/entrar?voltar=" + Uri.EscapeDataString("https://malexemplo.test/"))).Destino);
-        Assert.Contains($"href=\"{fora}/\"", (await navegador.GetAsync("/")).Html);
+        // Nem o portal leva até lá: quem administra o log vê por quê.
+        var portal = await navegador.GetAsync("/");
+        Assert.DoesNotContain("fora.test", portal.Html);
+        Assert.DoesNotContain("malexemplo.test", portal.Html);
+        Assert.Contains(Logs.Linhas, l => l.StartsWith("Warning: Projeto fora fora da lista"));
     }
 
     [Theory]

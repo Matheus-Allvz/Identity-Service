@@ -122,7 +122,7 @@ public interface IIdentityClient
     Task<IdentityResult<AdminProject>> SetProjectStatusAsync(GatewaySession session, Guid projectId, bool active, IPAddress clientIp);
 }
 
-public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
+public sealed class IdentityClient(HttpClient http, GatewaySettings settings, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
 {
     public const string InvalidFormat = "ERR-VAL-003";
     public const string LimitReached = "ERR-REQ-005";
@@ -196,13 +196,13 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
             var valid = new List<ProjectView>();
             foreach (var project in projects)
             {
-                if (Uri.TryCreate(project.Url, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps)
+                if (Uri.TryCreate(project.Url, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps && ReturnUrl.IsInDomain(url, settings.CookieDomain))
                 {
                     valid.Add(new(project.Slug, project.Name, url, project.Icon, project.Role));
                 }
                 else
                 {
-                    logger.LogWarning("Projeto {Slug} fora da lista: o endereço cadastrado não é https absoluto.", project.Slug);
+                    logger.LogWarning("Projeto {Slug} fora da lista: o endereço cadastrado não é https absoluto, dentro do domínio do cookie.", project.Slug);
                 }
             }
 
