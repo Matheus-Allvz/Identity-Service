@@ -323,8 +323,7 @@ public class M01PlatformAdminBootstrapE2ETests
     private static string NewPassword() => "Senha#Admin-" + Guid.NewGuid().ToString("N");
 
     private static Task<HttpResponseMessage> LoginAsync(HttpClient client, string email, string password) =>
-        client.PostAsync("/api/v1/auth/login",
-            new StringContent(JsonSerializer.Serialize(new { email, password }), Encoding.UTF8, "application/json"));
+        SegundoFator.EntrarAsync(client, email, password);
 
     private static Task<string> AdminCount(string cs) =>
         ScalarAsync(cs, "SELECT count(*) FROM user_account WHERE platform_role = 'PLATFORM_ADMIN'");

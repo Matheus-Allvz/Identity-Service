@@ -244,7 +244,7 @@ public class PasswordResetConfirmaTests
 
     private static async Task<(string Access, string Refresh)> LoginAsync(HttpClient client, string email, string password)
     {
-        var login = await client.PostAsync("/api/v1/auth/login", Json(new { email, password }));
+        var login = await SegundoFator.EntrarAsync(client, email, password);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         using var doc = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
         return (doc.RootElement.GetProperty("access_token").GetString()!, doc.RootElement.GetProperty("refresh_token").GetString()!);

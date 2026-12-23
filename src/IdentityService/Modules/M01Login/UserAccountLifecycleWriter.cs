@@ -138,7 +138,11 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
         user.LockedUntil = null;
         user.MustChangePassword = false;
         user.TemporaryPasswordExpiresAt = null;
+        user.TotpSecretEnc = null;
+        user.MfaEnabledAt = null;
+        user.LastTotpStep = 0;
         user.UpdatedAt = now;
+        await _dbContext.RecoveryCodes.Where(r => r.UserId == userId).ExecuteDeleteAsync(cancellationToken);
 
         return new AccountAnonymizeResult(AccountAnonymizeOutcome.Anonymized, previouslyDeleted);
     }

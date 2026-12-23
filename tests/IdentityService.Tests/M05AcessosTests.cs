@@ -311,8 +311,8 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         Assert.Equal(HttpStatusCode.OK, empty.Status);
         Assert.True(empty.NoStore);
         Assert.Equal(["user", "projects"], Keys(empty.Body));
-        Assert.Equal(["id", "email", "name", "platform_role"], Keys(empty.Body.GetProperty("user")));
-        Assert.Equal($$"""{"id":"{{user}}","email":"bruno@example.test","name":"Bruno","platform_role":"NONE"}""", empty.Body.GetProperty("user").GetRawText());
+        Assert.Equal(["id", "email", "name", "platform_role", "mfa_enabled"], Keys(empty.Body.GetProperty("user")));
+        Assert.Equal($$"""{"id":"{{user}}","email":"bruno@example.test","name":"Bruno","platform_role":"NONE","mfa_enabled":false}""", empty.Body.GetProperty("user").GetRawText());
         Assert.Equal(0, empty.Body.GetProperty("projects").GetArrayLength());
 
         // Criados fora de ordem: a lista sai por sort_order e nome.
@@ -541,9 +541,10 @@ public class M05AcessosTests(TestcontainersFixture fixture)
 
     private static async Task<HttpClient> LoginAsync(WebApplicationFactory<Program> factory, string email)
     {
-        var login = await SendAsync(factory.CreateClient(), HttpMethod.Post, "/api/v1/auth/login", JsonSerializer.Serialize(new { email, password = Password }));
-        Assert.Equal(HttpStatusCode.OK, login.Status);
-        return WithToken(factory, login.Body.GetProperty("access_token").GetString()!);
+        var login = await SegundoFator.EntrarAsync(factory.CreateClient(), email, Password);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        using var body = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        return WithToken(factory, body.RootElement.GetProperty("access_token").GetString()!);
     }
 
     private async Task<(HttpClient Client, Guid Id)> AdminAsync(WebApplicationFactory<Program> factory)

@@ -183,7 +183,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - What: login de conta com segundo fator, ou de administrador sem ele, responde `200 { mfa_required: true, mfa_token, enroll }` sem tokens. `enroll` gera o segredo, `confirm` ativa, devolve 10 códigos e **cria a sessão**; `verify` aceita código TOTP ou de recuperação.
 - Interfaces:
   - `static class Totp { static string Compute(ReadOnlySpan<byte> secret, long step); static long? Match(ReadOnlySpan<byte> secret, string code, DateTimeOffset now, long lastStep); }` — devolve o passo aceito em ±1, sempre maior que `lastStep`
-  - `interface ISecretProtector { byte[] Protect(byte[] plain); byte[] Unprotect(byte[] data); }` — AES-GCM, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
+  - `interface ISecretProtector { byte[] Protect(byte[] plain, Guid userId); byte[] Unprotect(byte[] data, Guid userId); }` — AES-GCM com a conta como dado associado, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
   - `POST /auth/mfa/enroll { mfa_token }` → `{ secret_base32, otpauth_uri }`; `/confirm { mfa_token, code }` → sessão e `recovery_codes`; `/verify { mfa_token, code }` → sessão
 - Where: `Modules/M01Login/SegundoFator/`; colunas de `user_account` e tabela `recovery_code`.
 - Satisfies: AC-006.1 a AC-006.4 `[e2e]`, AC-006.5 (login).
@@ -192,7 +192,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
 - Requisito: senha certa sem o segundo fator não grava `LOGIN_SUCCESS`; o evento sai só quando a sessão nasce, senão o `last_login_at` da lista de contas mostra um acesso que não houve.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-011 — Gerir o segundo fator (EP-57, EP-58) e comando de socorro
 - What: administrador zera o de alguém; a pessoa gera novos códigos, troca de aparelho ou desliga, com senha e código atual. Comando `dotnet IdentityService.dll recuperar-conta <email>` zera o segundo fator, destrava e revoga as sessões, com auditoria.
@@ -201,9 +201,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-010
 - Done when: administrador não desliga o próprio (`409 ERR-CTX-009`); gerar códigos invalida os antigos; o aparelho antigo só para de valer depois do `confirm` do novo.
 - Tests: `SegundoFatorGestaoTests.cs` — `AC_005_2_zerar_revoga_sessoes`, `AC_006_5_...`, `AC_006_6_...`, `Comando_recuperar_conta_...`.
-- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidir entre `recuperar-conta` gerar senha temporária e `change-password` aceitar conta ativa com a senha atual.
+- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidido: `recuperar-conta <email> --nova-senha` gera uma senha temporária, trocada no `change-password`, que não mudou.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -223,6 +223,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
 - Requisito (decidir aqui): a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada.
 - Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
+- Requisito: a cota de 20 pedidos por IP do segundo fator vale para o IP que o gateway repassar; os testes contra o Identity real variam o IP.
+- Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
 - Gate: padrão.
 - Status: todo
 
@@ -246,6 +248,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
 - Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
 - Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
+- Requisito: decidir pelo `code` do erro (ver T-012); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: a tela impede o envio duplo do `confirm`, porque só a primeira resposta traz os códigos de recuperação.
 - Gate: padrão.
 - Status: todo
 
@@ -271,6 +275,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
 - Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
 - Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
+- Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.
 - Status: todo
 
@@ -287,6 +292,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
 - Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
 - Requisito: as imagens rodam com usuário sem root.
+- Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
 - Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
@@ -432,3 +438,10 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-009 | Só montagem. Revogam ou mudam status dentro de transação: `M02RefreshTests.cs`, `M02RefreshEscopoTests.cs`, `M10EstadoUsuarioTests.cs` (`T009_RevogadorContaFamiliasEmVezDeLinhas`), `M01LoginTests.cs` (`CA_01_7_Borda_...`) e `F01AceitacaoTests.cs` (`CA_04_7_...`). Gravam a sessão do token (`OpenSession`): `M00ExportarDadosTests.cs`, `M01EditarNomeTests.cs`, `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M02ListarSessoesTests.cs` e `M02RevogarSessoesTests.cs`, onde `AC_012_6_AC_012_7_...` pede com uma das duas sessões contadas. As listas fechadas de rotas ganham `GET /api/v1/users` | A trava da conta exige transação; token sem sessão no banco dá 401 |
 | Revisão da F2 | `M01RegraStatusContaTests.cs`: só as asserções de `CountsPasswordFailureFilter` em `P2_conta_falha_de_senha` e de `CanReceiveCodeFilter` em `P4_recebe_codigo`; os dois testes seguem com a versão em memória | Os dois filtros só tinham chamador em teste e saíram |
 | Revisão da F2 | Nenhum removido. `M01ExcluirUsuarioTests.cs` (`AC_005_17_...`) e `M01AnonimizarUsuarioTests.cs` (`AC_015_6_...`) ganham um administrador com convite pendente, que não conta | Acréscimo, nada saiu |
+| T-010 | Nenhum removido. Entram como administrador e passam a fazer o segundo passo pelo auxiliar `Fixtures/SegundoFator.cs`, com as mesmas asserções: `M01PlatformAdminBootstrapTests.cs`, `M05AcessosTests.cs`, `M08ContaExcluidaSessaoTests.cs`, `PasswordResetConfigTests.cs`, `PasswordResetConfirmaTests.cs`, `PessoalAdministracaoTests.cs`, `PessoalRevogacaoTests.cs` e `PessoalSemKafkaTests.cs`. Em `M01ContasPessoalTests.cs`, `AC_005_2_senha_temporaria_ContaCriada_...` confere também que o administrador recebe `mfa_token` e o convidado, a sessão | Administrador não recebe sessão só com a senha |
+| T-010 | Nenhum removido. Listas fechadas: `ArquiteturaEscritaTests.cs` ganha as 3 rotas; `M11EsquemaTests.cs`, a tabela `recovery_code` e as permissões dela (`identity_app` tem `DELETE` nela e `UPDATE` só em `used_at`); `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`, o tipo `MFA_ENABLED`; `M00ExportarDadosTests.cs`, o campo `mfa_enabled`. `TestcontainersFixture.cs` limpa `recovery_code` e `AcceptanceEnvironmentFixture.cs` define `MFA_ENCRYPTION_KEY` | Acréscimo, nada saiu |
+| T-010, rodada 1 | Nenhum removido. Mudam de sentido em `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_vale_o_ultimo_segredo` vira `..._ou_simultaneo_devolve_o_mesmo_segredo`, e `Limite_por_IP_e_o_das_outras_rotas_anonimas` vira `Acima_da_cota_por_IP_responde_429_sem_gastar_o_token` | Repetir o `enroll` invalidava o QR já lido; o segundo fator tem cota própria, com `429` acima dela |
+| T-011 | Nenhum removido. Listas fechadas: `ArquiteturaEscritaTests.cs` ganha as 4 rotas de `/api/v1/auth/me/mfa`; `PessoalAdministracaoTests.cs`, `DELETE /api/v1/users/{user_id}/mfa`, também entre as que não leem corpo; `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`, os tipos `MFA_DEVICE_CHANGED`, `MFA_DISABLED` e `MFA_RECOVERY_CODES_GENERATED`; `M02AccessRevokerTests.cs`, a operação `OtherFamilies`, com o `FakeStore` recebendo a família que fica | Acréscimo, nada saiu |
+| T-011 | Nenhum removido. `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_ou_simultaneo_devolve_o_mesmo_segredo` baixa o prazo do token para 2 minutos antes do `enroll` | Com o prazo cheio, não provava que o `enroll` não o estende |
+| T-011, rodada 1 | Nenhum removido. `M05AcessosTests.cs` e `M01ContasPessoalTests.cs` esperam `mfa_enabled` no contrato exato; `M01ExcluirUsuarioTests.cs`, as chaves `mfa:device*` entre as apagadas | Acréscimo, nada saiu |
+| F3, revisão final | Nenhum removido. `SegundoFatorGestaoTests.cs`: `Excluir_e_anonimizar_apagam_o_cadastro_pendente` confere também `mfa:wrong`, e o teste do `recuperar-conta`, a contagem zerada. `Fixtures/SegundoFator.cs`: com o relógio real, o código começa no passo atual | Acréscimo, e fim da falha na virada dos 30 segundos |

@@ -1,6 +1,7 @@
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M01Login.UserCodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -14,16 +15,19 @@ public static class ModuleRegistration
 {
     public static IServiceCollection AddM01Login(this IServiceCollection services, IConfiguration? configuration = null)
     {
-        // Com configuração explícita, um TEMP_PASSWORD_TTL_HOURS inválido falha já aqui (a aplicação não sobe).
+        // Com configuração explícita, um valor inválido (MFA_ENCRYPTION_KEY, TEMP_PASSWORD_TTL_HOURS) falha já aqui: a
+        // aplicação não sobe.
         if (configuration != null)
         {
             services.AddSingleton(TemporaryPasswordTtl.Resolve(configuration));
             services.AddSingleton(UserCodeTtls.Resolve(configuration));
+            services.AddSingleton<ISecretProtector>(AesGcmSecretProtector.Resolve(configuration));
         }
         else
         {
             services.AddSingleton(sp => TemporaryPasswordTtl.Resolve(sp.GetRequiredService<IConfiguration>()));
             services.AddSingleton(sp => UserCodeTtls.Resolve(sp.GetRequiredService<IConfiguration>()));
+            services.AddSingleton<ISecretProtector>(sp => AesGcmSecretProtector.Resolve(sp.GetRequiredService<IConfiguration>()));
         }
 
         services.AddSingleton<ITemporaryPasswordStrategy, RandomTemporaryPasswordStrategy>();
@@ -35,6 +39,12 @@ public static class ModuleRegistration
         services.AddSingleton<IUserPendingCodes, RedisUserPendingCodes>();
         services.AddSingleton<IUserCodeStore, RedisUserCodeStore>();
         services.AddSingleton<UserCodes.UserCodes>();
+        services.AddScoped<LoginSession>();
+        services.AddSingleton<MfaTokenStore>();
+        services.AddScoped<SecondFactor>();
+        services.AddScoped<SecondFactorReset>();
+        services.AddScoped<SecondFactorLogin>();
+        services.AddScoped<SecondFactorManagement>();
         return services;
     }
 
@@ -63,6 +73,8 @@ public static class ModuleRegistration
         app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync);
         app.MapPost(AnonymizationRequestEndpoint.Path, AnonymizationRequestEndpoint.HandleAsync);
         app.MapPasswordReset();
+        app.MapSecondFactorLogin();
+        app.MapSecondFactorManagement();
 
         var admin = app.MapAdministration();
         admin.MapGet(CreateUserEndpoint.Path, ListUsersEndpoint.HandleAsync);
@@ -70,6 +82,7 @@ public static class ModuleRegistration
         admin.MapPost(ResendInviteEndpoint.Path, ResendInviteEndpoint.HandleAsync);
         admin.MapPost(ReissueTemporaryPasswordEndpoint.Path, ReissueTemporaryPasswordEndpoint.HandleAsync);
         admin.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
+        admin.MapDelete(ResetSecondFactorEndpoint.Path, ResetSecondFactorEndpoint.HandleAsync);
         admin.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
         admin.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
         admin.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync);

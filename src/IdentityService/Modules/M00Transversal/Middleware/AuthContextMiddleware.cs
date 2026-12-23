@@ -130,6 +130,10 @@ public partial class AuthContextMiddleware
     {
         return path.Equals("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase) ||
+               // ADR-27 §2.6: segundo passo do login; a credencial é o mfa_token do corpo.
+               path.Equals("/api/v1/auth/mfa/enroll", StringComparison.OrdinalIgnoreCase) ||
+               path.Equals("/api/v1/auth/mfa/confirm", StringComparison.OrdinalIgnoreCase) ||
+               path.Equals("/api/v1/auth/mfa/verify", StringComparison.OrdinalIgnoreCase) ||
                // NEW-13: EP-24, EP-25 e EP-44 são anônimas e ignoram Authorization, como o EP-16.
                path.Equals("/api/v1/auth/password-reset/request", StringComparison.OrdinalIgnoreCase) ||
                path.Equals("/api/v1/auth/password-reset/confirm", StringComparison.OrdinalIgnoreCase) ||

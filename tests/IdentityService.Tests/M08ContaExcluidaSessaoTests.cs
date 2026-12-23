@@ -140,7 +140,7 @@ public class M08ContaExcluidaSessaoTests
 
     private static async Task<(string AccessToken, string RefreshToken)> LoginAsync(HttpClient client, Conta conta)
     {
-        var response = await client.PostAsync("/api/v1/auth/login", Json(new { email = conta.Email, password = conta.Password }));
+        var response = await SegundoFator.EntrarAsync(client, conta.Email, conta.Password);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return (doc.RootElement.GetProperty("access_token").GetString()!, doc.RootElement.GetProperty("refresh_token").GetString()!);

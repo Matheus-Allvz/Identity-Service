@@ -15,10 +15,16 @@ namespace IdentityService.Modules.M01Login;
 /// </summary>
 public static class CredentialCheck
 {
-    /// <summary>A conta como foi lida antes do Argon2, sem rastreamento, e se a senha confere com o hash lido.</summary>
-    public sealed record Attempt(UserAccount Account, bool PasswordMatched);
+    /// <summary>
+    /// A conta como foi lida antes do Argon2, sem rastreamento, se a senha confere com o hash lido e o <c>metadata</c> do
+    /// <c>LOGIN_FAILED</c>, se houver.
+    /// </summary>
+    public sealed record Attempt(UserAccount Account, bool PasswordMatched, object? FailureMetadata);
 
-    /// <summary>Conta inexistente, excluída ou travada: verificação fictícia, <c>LOGIN_FAILED</c> e <c>ERR-AUTH-001</c>.</summary>
+    /// <summary>
+    /// Conta inexistente, excluída ou travada: verificação fictícia, <c>LOGIN_FAILED</c> e <c>ERR-AUTH-001</c>.
+    /// <paramref name="failureMetadata"/> diz na auditoria onde a senha foi pedida, fora do login.
+    /// </summary>
     public static async Task<Attempt> VerifyPasswordAsync(
         string normalizedEmail,
         string password,
@@ -26,7 +32,8 @@ public static class CredentialCheck
         IPasswordHasher passwordHasher,
         IAuditLog auditLog,
         TimeProvider timeProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        object? failureMetadata = null)
     {
         var account = await dbContext.UserAccounts.AsNoTracking()
             .FirstOrDefaultAsync(u => u.Email == normalizedEmail, cancellationToken);
@@ -34,10 +41,10 @@ public static class CredentialCheck
         if (account == null || !AcceptsAttempt(account, timeProvider.GetUtcNow()))
         {
             passwordHasher.VerifyPasswordDummy(password);
-            throw await RejectAsync(account?.Id, dbContext, auditLog, cancellationToken);
+            throw await RejectAsync(account?.Id, dbContext, auditLog, cancellationToken, metadata: failureMetadata);
         }
 
-        return new Attempt(account, passwordHasher.VerifyPassword(password, account.PasswordHash));
+        return new Attempt(account, passwordHasher.VerifyPassword(password, account.PasswordHash), failureMetadata);
     }
 
     /// <summary>
@@ -57,7 +64,7 @@ public static class CredentialCheck
         // E-mail trocado no meio: o endereço informado já não é desta conta.
         if (user == null || user.Email != attempt.Account.Email || !AcceptsAttempt(user, now))
         {
-            throw await RejectAsync(attempt.Account.Id, dbContext, auditLog, cancellationToken);
+            throw await RejectAsync(attempt.Account.Id, dbContext, auditLog, cancellationToken, metadata: attempt.FailureMetadata);
         }
 
         if (user.Status == UserStatus.LOCKED)
@@ -75,21 +82,10 @@ public static class CredentialCheck
             // C1: só ACTIVE/LOCKED contam falha. SUSPENDED nunca vira LOCKED.
             if (!AccountStatusRule.CountsPasswordFailure(user.Status))
             {
-                throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
+                throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, metadata: attempt.FailureMetadata);
             }
 
-            // O teto é o do check do banco: conta ACTIVE já com 5 falhas (só por UPDATE manual) também trava.
-            user.FailedLoginAttempts = Math.Min(user.FailedLoginAttempts + 1, 5);
-            user.UpdatedAt = now;
-            if (user.FailedLoginAttempts < 5)
-            {
-                throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
-            }
-
-            // 5.ª falha: trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
-            user.Status = UserStatus.LOCKED;
-            user.LockedUntil = now.AddSeconds(900);
-            throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, AuditEventType.USER_LOCKED);
+            throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, CountFailure(user, now), attempt.FailureMetadata);
         }
 
         if (AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.RejectAsSuspended)
@@ -101,15 +97,36 @@ public static class CredentialCheck
         return user;
     }
 
+    /// <summary>
+    /// Soma uma falha de login à conta travada na transação, da senha ou do segundo fator, e devolve o evento a auditar.
+    /// Quem chama já conferiu que a conta aceita login.
+    /// </summary>
+    public static AuditEventType CountFailure(UserAccount user, DateTimeOffset now)
+    {
+        // O teto é o do check do banco: conta ACTIVE já com 5 falhas (só por UPDATE manual) também trava.
+        user.FailedLoginAttempts = Math.Min(user.FailedLoginAttempts + 1, 5);
+        user.UpdatedAt = now;
+        if (user.FailedLoginAttempts < 5)
+        {
+            return AuditEventType.LOGIN_FAILED;
+        }
+
+        // 5.ª falha: trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
+        user.Status = UserStatus.LOCKED;
+        user.LockedUntil = now.AddSeconds(900);
+        return AuditEventType.USER_LOCKED;
+    }
+
     /// <summary>Audita, grava o que estiver pendente, confirma a transação aberta (se houver) e devolve o <c>ERR-AUTH-001</c> a lançar.</summary>
     public static async Task<ApiErrorException> RejectAsync(
         Guid? userId,
         IdentityDbContext dbContext,
         IAuditLog auditLog,
         CancellationToken cancellationToken,
-        AuditEventType eventType = AuditEventType.LOGIN_FAILED)
+        AuditEventType eventType = AuditEventType.LOGIN_FAILED,
+        object? metadata = null)
     {
-        auditLog.Append(eventType, userId, null, null, null);
+        auditLog.Append(eventType, userId, null, null, eventType == AuditEventType.LOGIN_FAILED ? metadata : null);
         await dbContext.SaveChangesAsync(cancellationToken);
         if (dbContext.Database.CurrentTransaction is { } transaction)
         {

@@ -17,6 +17,7 @@ public static class ErrorCatalog
         ["ERR-AUTH-005"] = (401, "Refresh token inválido, revogado ou expirado"),
         ["ERR-AUTH-006"] = (401, "Reuso de refresh token detetado e sessão revogada"),
         ["ERR-AUTH-011"] = (403, "Troca de palavra-passe obrigatória"),
+        ["ERR-AUTH-012"] = (401, "Segundo fator inválido ou expirado"),
         ["ERR-CTX-005"] = (409, "Conflito de unicidade de registo"),
         ["ERR-CTX-007"] = (403, "Permissão insuficiente"),
         ["ERR-CTX-008"] = (404, "Recurso de domínio não encontrado"),

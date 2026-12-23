@@ -33,6 +33,8 @@ public class M00GestaoUsuariosCatalogosTests
         AuditEventType.ANONYMIZATION_REQUESTED, AuditEventType.USER_ANONYMIZED, AuditEventType.DATA_EXPORTED,
         AuditEventType.PROJECT_CREATED, AuditEventType.PROJECT_UPDATED, AuditEventType.PROJECT_STATUS_CHANGED,
         AuditEventType.PROJECT_ACCESS_GRANTED, AuditEventType.PROJECT_ACCESS_ROLE_CHANGED, AuditEventType.PROJECT_ACCESS_REMOVED,
+        AuditEventType.MFA_ENABLED, AuditEventType.MFA_DEVICE_CHANGED, AuditEventType.MFA_DISABLED,
+        AuditEventType.MFA_RECOVERY_CODES_GENERATED,
     ];
 
     // ---------- ERR-CTX-009 ----------

@@ -1,11 +1,9 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
-using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
-using IdentityService.Modules.M02Refresh.Interface;
-using IdentityService.Modules.M07Chaves.Interface;
+using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
@@ -19,11 +17,9 @@ public static class LoginEndpoint
         HttpContext httpContext,
         IdentityDbContext dbContext,
         IPasswordHasher passwordHasher,
-        ISessionStore sessionStore,
-        ITokenIssuer tokenIssuer,
+        LoginSession loginSession,
         IAuditLog auditLog,
         TimeProvider timeProvider,
-        IAuthContext authContext,
         CancellationToken cancellationToken)
     {
         // 1. Read body and validate JSON
@@ -58,36 +54,20 @@ public static class LoginEndpoint
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
         }
 
-        // RN-34: Success
-        user.FailedLoginAttempts = 0;
-        user.LockedUntil = null;
-        user.UpdatedAt = now;
-
-        var newSession = await sessionStore.CreateFamilyAsync(user.Id, authContext.IpAddress, cancellationToken);
-        var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(user.Id, newSession.FamilyId, user.PlatformRole));
-
-        auditLog.Append(AuditEventType.LOGIN_SUCCESS, user.Id, null, null, null);
-        await dbContext.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
-
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.Pragma = "no-cache";
 
-        return Results.Ok(new
+        // ADR-27 §2.6: quem tem segundo fator, e o administrador, que é obrigado a ter, ainda não entrou. O contador de
+        // falhas continua como está e não há LOGIN_SUCCESS: senão a senha certa daria novas tentativas de código.
+        if (user.MfaEnabledAt != null || user.PlatformRole == PlatformRole.PLATFORM_ADMIN)
         {
-            access_token = issuedToken.AccessToken,
-            token_type = "Bearer",
-            expires_in = 900,
-            refresh_token = newSession.RefreshToken,
-            refresh_expires_in = 604800,
-            user = new
-            {
-                id = user.Id.ToString("D"),
-                email = user.Email,
-                name = user.Name,
-                platform_role = user.PlatformRole.ToString()
-            }
-        });
+            var token = await httpContext.RequestServices.GetRequiredService<MfaTokenStore>().IssueAsync(user);
+            await dbContext.SaveChangesAsync(cancellationToken); // a trava vencida que a senha certa desfez
+            await tx.CommitAsync(cancellationToken);
+            return Results.Ok(new { mfa_required = true, mfa_token = token, enroll = user.MfaEnabledAt == null });
+        }
+
+        return await loginSession.OpenAsync(user, auditMetadata: null, recoveryCodes: null, cancellationToken);
     }
 
     private static async Task<JsonElement> ReadAndValidateJsonAsync(HttpRequest request)

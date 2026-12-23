@@ -12,6 +12,9 @@ public interface ISessionStore
     /// </summary>
     Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default);
 
-    /// <summary>Revoga todas as famílias da pessoa e devolve quantas <b>famílias</b> (sessões) caíram, não linhas.</summary>
-    Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Revoga todas as famílias da pessoa, menos <paramref name="keepFamilyId"/>, e devolve quantas <b>famílias</b>
+    /// (sessões) caíram, não linhas.
+    /// </summary>
+    Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default, Guid? keepFamilyId = null);
 }

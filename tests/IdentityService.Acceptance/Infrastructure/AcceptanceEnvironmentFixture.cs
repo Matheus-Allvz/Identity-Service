@@ -51,6 +51,7 @@ public class AcceptanceEnvironmentFixture : IAsyncLifetime
         Environment.SetEnvironmentVariable("DB_CONNECTION_STRING", PostgreSql.GetConnectionString());
         Environment.SetEnvironmentVariable("REDIS_CONNECTION_STRING", RedisConnectionString);
         Environment.SetEnvironmentVariable("JWT_RSA_PRIVATE_KEY_PEM", JwtRsaPrivateKeyPem);
+        Environment.SetEnvironmentVariable("MFA_ENCRYPTION_KEY", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
 
         RedisMultiplexer = await ConnectionMultiplexer.ConnectAsync(RedisConnectionString);
         Relogio = new RelogioTeste();

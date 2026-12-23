@@ -2,6 +2,7 @@ using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
@@ -9,7 +10,8 @@ using Microsoft.AspNetCore.Http;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-37 (REQ-009): <c>POST /api/v1/users/{user_id}/unlock</c>. Só PLATFORM_ADMIN. Não revoga sessões. A gravação é da C2.
+/// EP-37 (REQ-009): <c>POST /api/v1/users/{user_id}/unlock</c>. Só PLATFORM_ADMIN. Não revoga sessões. Zera também os códigos
+/// errados do segundo fator. A gravação é da C2.
 /// </summary>
 public static class UnlockUserEndpoint
 {
@@ -21,6 +23,7 @@ public static class UnlockUserEndpoint
         IdentityDbContext dbContext,
         IAuthContext authContext,
         IUserAccountLifecycleWriter lifecycleWriter,
+        MfaTokenStore tokens,
         IAuditLog auditLog,
         CancellationToken cancellationToken)
     {
@@ -37,7 +40,7 @@ public static class UnlockUserEndpoint
             throw NotFound();
         }
 
-        if (result.Changed)
+        if (await tokens.ForgetWrongCodesAsync(targetUserId) || result.Changed)
         {
             auditLog.Append(
                 AuditEventType.USER_UNLOCKED,

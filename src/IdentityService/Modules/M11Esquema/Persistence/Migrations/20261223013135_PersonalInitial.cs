@@ -52,6 +52,9 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     deleted_by = table.Column<Guid>(type: "uuid", nullable: true),
                     anonymized_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: true),
                     status_before_delete = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: true),
+                    totp_secret_enc = table.Column<byte[]>(type: "bytea", nullable: true),
+                    mfa_enabled_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: true),
+                    last_totp_step = table.Column<long>(type: "bigint", nullable: false, defaultValue: 0L),
                     created_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false),
                     updated_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false)
                 },
@@ -64,6 +67,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     table.CheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
                     table.CheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
                     table.CheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
+                    table.CheckConstraint("ck_user_account_mfa", "(mfa_enabled_at IS NULL) = (totp_secret_enc IS NULL)");
                     table.CheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
                     table.CheckConstraint("ck_user_account_password_hash", "starts_with(password_hash, '$argon2id$v=19$m=19456,t=2,p=1$')");
                     table.CheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','PLATFORM_ADMIN')");
@@ -95,7 +99,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_auth_audit_log", x => x.id);
-                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
+                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED','MFA_DEVICE_CHANGED','MFA_DISABLED','MFA_RECOVERY_CODES_GENERATED')");
                     table.CheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                     table.CheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
                     table.ForeignKey(
@@ -140,6 +144,26 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
                         name: "fk_project_access_user_id",
+                        column: x => x.user_id,
+                        principalTable: "user_account",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "recovery_code",
+                columns: table => new
+                {
+                    user_id = table.Column<Guid>(type: "uuid", nullable: false),
+                    code_hash = table.Column<string>(type: "char(64)", nullable: false),
+                    used_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_recovery_code", x => new { x.user_id, x.code_hash });
+                    table.CheckConstraint("ck_recovery_code_code_hash", "code_hash ~ '^[0-9a-f]{64}$'");
+                    table.ForeignKey(
+                        name: "fk_recovery_code_user_id",
                         column: x => x.user_id,
                         principalTable: "user_account",
                         principalColumn: "id",
@@ -246,7 +270,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
             // SQL escrito à mão: o modelo do EF não o conhece. Ao REGENERAR esta migração, leve este bloco e o do Down.
 
-            // Papel da aplicação: sem DDL, DELETE só em project_access, e só insere e lê a auditoria. O USAGE é do schema em que a migração roda:
+            // Papel da aplicação: sem DDL, DELETE só em project_access e recovery_code, e só insere e lê a auditoria. O USAGE é do schema em que a migração roda:
             // num schema próprio (DB_SCHEMA), sem ele o serviço sobe e nenhuma consulta funciona.
             migrationBuilder.Sql(@"
 DO $$ BEGIN
@@ -260,6 +284,7 @@ DO $$ BEGIN
 END $$;
 GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token, project TO identity_app;
 GRANT SELECT, INSERT, DELETE, UPDATE (role) ON project_access TO identity_app;
+GRANT SELECT, INSERT, DELETE, UPDATE (used_at) ON recovery_code TO identity_app;
 GRANT SELECT, INSERT ON auth_audit_log TO identity_app;
 ");
 
@@ -307,6 +332,9 @@ GRANT EXECUTE ON FUNCTION anonymize_user_audit(uuid) TO identity_app;
 
             migrationBuilder.DropTable(
                 name: "project_access");
+
+            migrationBuilder.DropTable(
+                name: "recovery_code");
 
             migrationBuilder.DropTable(
                 name: "refresh_token");

@@ -89,6 +89,11 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
     private async Task<(HttpStatusCode Status, string? Code, Session? Session)> PostAsync(string path, object body)
     {
         using var response = await _client.PostAsJsonAsync(path, body);
+        return await ReadAsync(response);
+    }
+
+    private static async Task<(HttpStatusCode Status, string? Code, Session? Session)> ReadAsync(HttpResponseMessage response)
+    {
         if (response.StatusCode == HttpStatusCode.NoContent)
             return (response.StatusCode, null, null);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -98,8 +103,11 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
             : (response.StatusCode, root.GetProperty("code").GetString(), null);
     }
 
-    private Task<(HttpStatusCode Status, string? Code, Session? Session)> TryLoginAsync(string email = Email, string password = Password) =>
-        PostAsync("/api/v1/auth/login", new { email, password });
+    private async Task<(HttpStatusCode Status, string? Code, Session? Session)> TryLoginAsync(string email = Email, string password = Password)
+    {
+        using var response = await SegundoFator.EntrarAsync(_client, email, password, _time.GetUtcNow());
+        return await ReadAsync(response);
+    }
 
     private async Task<Session> LoginAsync(string email = Email) => (await TryLoginAsync(email)).Session!;
 

@@ -459,6 +459,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             Environment.SetEnvironmentVariable("REDIS_CONNECTION_STRING", _redisConn);
             Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Testing");
             Environment.SetEnvironmentVariable("JWT_RSA_PRIVATE_KEY_PEM", pem);
+            Environment.SetEnvironmentVariable("MFA_ENCRYPTION_KEY", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
 
             _redisMultiplexer = await ConnectionMultiplexer.ConnectAsync($"{_redisConn},allowAdmin=true");
 

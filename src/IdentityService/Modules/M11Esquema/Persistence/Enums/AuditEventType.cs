@@ -35,5 +35,11 @@ public enum AuditEventType
     // Acessos (feature 007, EP-53).
     PROJECT_ACCESS_GRANTED,
     PROJECT_ACCESS_ROLE_CHANGED,
-    PROJECT_ACCESS_REMOVED
+    PROJECT_ACCESS_REMOVED,
+
+    // Segundo fator (feature 007, EP-55 a EP-58).
+    MFA_ENABLED,
+    MFA_DEVICE_CHANGED,
+    MFA_DISABLED,
+    MFA_RECOVERY_CODES_GENERATED
 }

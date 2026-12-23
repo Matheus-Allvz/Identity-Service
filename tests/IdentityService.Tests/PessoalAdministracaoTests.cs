@@ -25,6 +25,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     [
         "DELETE /api/v1/projects/{id}/access/{user_id}",
         "DELETE /api/v1/users/{user_id}",
+        "DELETE /api/v1/users/{user_id}/mfa",
         "GET /api/v1/projects",
         "GET /api/v1/projects/{id}/access",
         "GET /api/v1/users",
@@ -253,7 +254,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     // Rotas de escrita que ignoram o corpo.
     private static readonly string[] BodylessRoutes =
     [
-        "DELETE /api/v1/projects/{id}/access/{user_id}", "DELETE /api/v1/users/{user_id}/sessions",
+        "DELETE /api/v1/projects/{id}/access/{user_id}", "DELETE /api/v1/users/{user_id}/mfa", "DELETE /api/v1/users/{user_id}/sessions",
         "DELETE /api/v1/users/{user_id}/sessions/{session_id}", "POST /api/v1/users/{user_id}/unlock",
     ];
 
@@ -409,7 +410,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     }
 
     private static async Task<string> LoginTokenAsync(HttpClient client, string email) =>
-        (await PostAsync(client, "/api/v1/auth/login", new { email, password = Password })).Body.GetProperty("access_token").GetString()!;
+        (await ReadAsync(await SegundoFator.EntrarAsync(client, email, Password))).GetProperty("access_token").GetString()!;
 
     private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string method, string path, string userId, string? token)
     {

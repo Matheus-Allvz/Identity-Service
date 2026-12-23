@@ -4,6 +4,7 @@ using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
+using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M02Refresh.Interface;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -26,6 +27,7 @@ public static class UserStatusEndpoint
         IAuthContext authContext,
         IUserAccountStatusWriter userAccountStatusWriter,
         IAccessRevoker accessRevoker,
+        MfaTokenStore tokens,
         IAuditLog auditLog,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
@@ -65,6 +67,11 @@ public static class UserStatusEndpoint
             // C4: todas as famílias de refresh (IF-01.4) e denylist:user (IF-04.2), antes do commit
             await accessRevoker.RevokeAsync(
                 RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
+        }
+        else
+        {
+            // Reativar destrava a conta, como o EP-37.
+            await tokens.ForgetWrongCodesAsync(targetUserId);
         }
 
         // Audit log USER_STATUS_CHANGED (IF-03.1)

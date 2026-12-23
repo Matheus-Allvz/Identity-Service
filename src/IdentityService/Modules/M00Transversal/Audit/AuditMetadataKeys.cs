@@ -22,8 +22,8 @@ public static class AuditMetadataKeys
             [AuditEventType.USER_RESTORED] = Set("restored_status"),
             [AuditEventType.USER_UPDATED] = Set("field", "old_name", "new_name", "old_email", "new_email"),
             [AuditEventType.EMAIL_CHANGE_REQUESTED] = Set("new_email"),
-            [AuditEventType.USER_UNLOCKED] = Set(),
-            [AuditEventType.SESSION_REVOKED] = Set("session_id", "scope", "sessions_revoked"),
+            [AuditEventType.USER_UNLOCKED] = Set("origin"),
+            [AuditEventType.SESSION_REVOKED] = Set("session_id", "scope", "sessions_revoked", "origin"),
             [AuditEventType.SESSIONS_LISTED] = Set("sessions_count"),
             [AuditEventType.INVITE_SENT] = Set("resend"),
             [AuditEventType.INVITE_ACCEPTED] = Set(),
@@ -36,6 +36,10 @@ public static class AuditMetadataKeys
             [AuditEventType.PROJECT_ACCESS_GRANTED] = Set("role"),
             [AuditEventType.PROJECT_ACCESS_ROLE_CHANGED] = Set("role"),
             [AuditEventType.PROJECT_ACCESS_REMOVED] = Set("role"),
+            [AuditEventType.MFA_ENABLED] = Set(),
+            [AuditEventType.MFA_DEVICE_CHANGED] = Set(),
+            [AuditEventType.MFA_DISABLED] = Set("origin"),
+            [AuditEventType.MFA_RECOVERY_CODES_GENERATED] = Set(),
         };
 
     /// <summary>Chaves permitidas dos tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
@@ -45,7 +49,9 @@ public static class AuditMetadataKeys
             [AuditEventType.USER_STATUS_CHANGED] = Set("status", "reason"),
             [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
             [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
+            [AuditEventType.TEMP_PASSWORD_REISSUED] = Set("origin"),
             [AuditEventType.LOGIN_FAILED] = Set("origin"),
+            [AuditEventType.LOGIN_SUCCESS] = Set("second_factor"),
         };
 
     /// <summary>

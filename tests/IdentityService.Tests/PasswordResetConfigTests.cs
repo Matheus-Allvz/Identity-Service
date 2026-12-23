@@ -194,7 +194,7 @@ public class PasswordResetConfigTests
         var wrong = await client.PostAsync("/api/v1/auth/login", Json(new { email, password = password + "x" }));
         results.Add($"login-errado:{(int)wrong.StatusCode}");
 
-        var login = await client.PostAsync("/api/v1/auth/login", Json(new { email, password }));
+        var login = await SegundoFator.EntrarAsync(client, email, password);
         results.Add($"login:{(int)login.StatusCode}");
         using var loginDoc = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
         var refreshToken = loginDoc.RootElement.GetProperty("refresh_token").GetString()!;

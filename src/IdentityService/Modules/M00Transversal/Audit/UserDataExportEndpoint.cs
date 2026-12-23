@@ -33,7 +33,7 @@ public static class UserDataExportEndpoint
 
         var user = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetId)
-            .Select(u => new { u.Id, u.Email, u.Name, u.Status, u.PlatformRole, u.CreatedAt, u.UpdatedAt })
+            .Select(u => new { u.Id, u.Email, u.Name, u.Status, u.PlatformRole, MfaEnabled = u.MfaEnabledAt != null, u.CreatedAt, u.UpdatedAt })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
 
@@ -70,6 +70,7 @@ public static class UserDataExportEndpoint
                 name = user.Name,
                 status = user.Status.ToString(),
                 platform_role = user.PlatformRole.ToString(),
+                mfa_enabled = user.MfaEnabled,
                 created_at = Format(user.CreatedAt),
                 updated_at = Format(user.UpdatedAt),
             },

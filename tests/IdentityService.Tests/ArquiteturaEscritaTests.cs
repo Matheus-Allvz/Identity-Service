@@ -30,8 +30,9 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
     [
         "GET /.well-known/jwks.json", "GET /health", "GET /health/live", "GET /health/ready", "GET /metrics",
         "GET /openapi.json", "GET /swagger",
-        // A credencial (senha, código ou refresh token) vem no corpo.
+        // A credencial (senha, código, mfa_token ou refresh token) vem no corpo.
         "POST /api/v1/auth/change-password", "POST /api/v1/auth/invite/accept", "POST /api/v1/auth/login",
+        "POST /api/v1/auth/mfa/confirm", "POST /api/v1/auth/mfa/enroll", "POST /api/v1/auth/mfa/verify",
         "POST /api/v1/auth/password-reset/confirm", "POST /api/v1/auth/password-reset/request", "POST /api/v1/auth/refresh",
     ];
 
@@ -40,9 +41,11 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
 
     private static readonly string[] OwnerRoutes =
     [
+        "DELETE /api/v1/auth/me/mfa",
         "DELETE /api/v1/users/{user_id}/sessions", "DELETE /api/v1/users/{user_id}/sessions/{session_id}",
         "GET /api/v1/users/{user_id}/data-export", "GET /api/v1/users/{user_id}/sessions",
-        "PATCH /api/v1/users/{user_id}", "POST /api/v1/users/{user_id}/anonymization-request",
+        "PATCH /api/v1/users/{user_id}", "POST /api/v1/auth/me/mfa/confirm", "POST /api/v1/auth/me/mfa/enroll",
+        "POST /api/v1/auth/me/mfa/recovery-codes", "POST /api/v1/users/{user_id}/anonymization-request",
         "POST /api/v1/users/{user_id}/email-change", "POST /api/v1/users/{user_id}/email-change/confirm",
     ];
 

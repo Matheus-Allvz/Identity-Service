@@ -97,7 +97,9 @@ public class AuditLog : IAuditLog
             or AuditEventType.TEMP_PASSWORD_REISSUED or AuditEventType.PASSWORD_CHANGED
             or AuditEventType.PROJECT_CREATED or AuditEventType.PROJECT_UPDATED
             or AuditEventType.PROJECT_STATUS_CHANGED or AuditEventType.PROJECT_ACCESS_GRANTED
-            or AuditEventType.PROJECT_ACCESS_ROLE_CHANGED or AuditEventType.PROJECT_ACCESS_REMOVED => ("other", eventType.ToString()),
+            or AuditEventType.PROJECT_ACCESS_ROLE_CHANGED or AuditEventType.PROJECT_ACCESS_REMOVED
+            or AuditEventType.MFA_ENABLED or AuditEventType.MFA_DEVICE_CHANGED or AuditEventType.MFA_DISABLED
+            or AuditEventType.MFA_RECOVERY_CODES_GENERATED => ("other", eventType.ToString()),
         _ => (null, "")
     };
 }
