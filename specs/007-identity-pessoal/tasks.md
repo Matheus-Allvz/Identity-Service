@@ -330,19 +330,16 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Status: done
 
 ### T-016b — Ações sobre a conta
-- What: na ficha da T-016a, senha temporária (mostrada uma vez), suspender, reativar, destravar, excluir, restaurar, anonimizar, sessões, segundo fator, troca de e-mail e os destaques de login suspeito.
+- What: na ficha da T-016a, senha temporária (mostrada uma vez), suspender, reativar, destravar, excluir, anonimizar, sessões, segundo fator, troca de e-mail e os logins que merecem atenção. `/admin/pessoas/excluidas` lista e restaura. Também os ajustes da revisão da T-016a: papel guardado de quem administra, projeto suspenso recadastrado, busca sem acento e e-mail com caractere invisível.
+- Where: `src/AuthGateway/Pages/AdminPessoaAcao*`, `AdminPessoaSessoes*`, `AdminPessoasExcluidas*`, `AdminPessoa.*`, `AdminPessoaNova.*`, `LoginHighlights.cs`, `AccountChanges.cs` e `IdentityClient.cs`; no Identity, `ListUsersEndpoint.cs`, `CredentialFormat.cs`, as duas rotas que recebem e-mail novo e `openapi.json`. Nada muda no banco.
 - Satisfies: AC-005.2 (telas), AC-005.5.
 - Depends on: T-016a
-- Done when: suspender, encerrar sessões e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
-- Tests: `AdminPessoasTests.cs` — `Senha_temporaria_aparece_uma_vez`.
-- Requisito: em conta de administrador, o painel pede a senha de quem age e a manda em `current_password`; em conta comum, não pede nem manda. Vale para gerar senha temporária, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
-- Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
-- Requisito: o painel destaca também a senha certa em conta suspensa: `LOGIN_FAILED` com `metadata.reason` igual a `account_suspended`. Aqui não há o que esperar, porque a conta suspensa nunca completa o login. O mesmo vale para `temporary_password_expired`, a senha temporária certa depois do prazo. `temporary_password`, dentro do prazo, é o caminho normal do primeiro acesso: só merece destaque sem um `PASSWORD_CHANGED` depois. Os outros `LOGIN_FAILED` não têm `reason`.
-- Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
-- Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
+- Done when: suspender, excluir, anonimizar, encerrar todas as sessões, zerar o segundo fator e gerar senha temporária pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
+- Tests: `AdminAcoesTests.cs` — `Senha_temporaria_aparece_uma_vez...`, `AC_005_5_...`; `AdminDestaquesTests.cs` e `LoginHighlightsTests.cs`, os logins; `M01ContasPessoalTests.cs` — `T016b_...`.
+- Decidido: os logins aparecem só na ficha. A marca na lista pediria um pedido por pessoa, porque a auditoria do Identity é por conta; faltaria uma rota só de administrador com os eventos de todas, por tipo e período.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -363,6 +360,7 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
   - um cliente bloqueado não barra outro.
 - Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
+- Requisito: a imagem do gateway tem as bibliotecas ICU e não usa globalização invariante. Sem elas a busca de pessoas não ignora acento, e nada falha para avisar. Conferir que "jose" acha "José".
 - Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
@@ -546,3 +544,5 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 | F4, revisão final | Nenhum removido. `PessoalRevogacaoTests.cs` (`Senhas_erradas_simultaneas_...`) e `PessoalTravaPorOrigemTests.cs` (`..._falhas_simultaneas_...`): a barreira solta as conferências de quatro em quatro, não todas juntas | O Identity confere no máximo quatro senhas ao mesmo tempo; o limite de falhas cai no meio da segunda leva |
 | F4, revisão final | `M01TrocaSenhaTests.cs`: `NEW08_LoginFailed_MetadataContinuaVazio` virou `NEW08_LoginFailed_SoASenhaCertaTemMotivo`, e a senha temporária vencida no `change-password` passa a ter motivo | A senha temporária certa passou a ficar na auditoria |
 | F4, revisão final | Nenhum removido. `M01ContasPessoalTests.cs`, `PasswordReset*Tests.cs`, `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs`: os assuntos, a assinatura e o `otpauth` esperados trocaram "Identity" por "Portal Allvz" | O nome visível mudou |
+| T-016b | Nenhum removido. `AdminPessoasTests.cs`: `Acessos_contam_...` deixa de esperar "continua entrando" para quem administra, e `Papel_de_quem_administra_o_portal_fica_guardado_sem_efeito` prova o texto novo; `E_mail_que_ja_existe_diz_o_que_se_sabe` espera o caminho das excluídas; `Telas_de_pessoas_...` deixa de exigir que a ficha não tenha "Suspender". Os apoios da classe passaram para a base `PessoasTests` | O texto se contradizia; a busca nas excluídas e as ações agora existem |
+| T-016b | Nenhum removido. `M01PedirTrocaEmailTests.cs` e `ContaTests.cs`: mais casos de e-mail recusado, com caractere invisível | Acréscimo, nada saiu |

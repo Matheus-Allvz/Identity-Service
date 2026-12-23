@@ -52,28 +52,17 @@ portal.localhost {
 
 Quem administra faz tudo pelo portal: em `Projetos`, cadastra o projeto e copia o trecho do Caddy; em `Pessoas`, convida e libera os projetos de cada um. A tela do projeto também mostra e muda quem tem acesso.
 
-Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce sem convite, e a tela avisa: gere uma senha temporária e entregue à pessoa, que a troca em `/trocar-senha`, no portal. A senha temporária ainda não tem tela, e por enquanto sai da API interna do Identity, na própria máquina. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
+Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce sem convite, e a tela avisa: na ficha da pessoa, use `Gerar senha temporária` e entregue a senha a ela, que a troca em `/trocar-senha`, no portal. A senha aparece uma vez só.
 
-```
-API=http://127.0.0.1:8080/api/v1
-JSON='Content-Type: application/json'
-
-# 1. Entrar: a senha devolve o mfa_token, e o código do aplicativo, o access_token, que vale 15 minutos.
-curl -s $API/auth/login -H "$JSON" -d @-        # {"email":"admin@example.com","password":"..."}
-curl -s $API/auth/mfa/verify -H "$JSON" -d @-   # {"mfa_token":"...","code":"123456"}
-read -rs TOKEN                                  # cole o access_token
-
-# 2. A senha temporária. O id é o fim do endereço da ficha da pessoa, no portal.
-curl -s $API/users/<id da pessoa>/temporary-password -H "Authorization: Bearer $TOKEN" -H "$JSON" -d '{}'
-```
+A ficha também suspende, destrava, exclui e anonimiza a conta, zera o segundo fator, troca o e-mail, encerra sessões e mostra os logins que merecem atenção. Conta excluída volta por `Pessoas`, em `Contas excluídas`; anonimizada, não.
 
 ### Com o envio de e-mails desligado
 
 Com `PASSWORD_RESET_ENABLED=false`, o portal continua abrindo os projetos, mas param de funcionar:
 
 - "Esqueci a senha" e a troca de uma senha comum, que usa o mesmo código por e-mail. A tela responde como sempre, e nenhum código chega. Quem administra o servidor resolve com `recuperar-conta --nova-senha`, abaixo;
-- o convite, inclusive o reenvio: use a senha temporária, que só vale para quem ainda não criou a própria senha;
-- a troca de e-mail da conta, que responde "fora do ar";
+- o convite, inclusive o reenvio: use a senha temporária da ficha, que só vale para quem ainda não criou a própria senha;
+- a troca de e-mail da conta, em `Minha conta` ou na ficha, que responde "fora do ar";
 - os avisos de senha e de e-mail alterados.
 
 ## Recuperar uma conta pelo servidor
