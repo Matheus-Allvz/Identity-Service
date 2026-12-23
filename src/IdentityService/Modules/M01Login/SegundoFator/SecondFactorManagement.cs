@@ -20,7 +20,8 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// A pessoa cuida do próprio segundo fator, com a sessão aberta (ADR-27 §2.6): liga ou troca de aparelho (EP-55), gera
 /// novos códigos e desliga (EP-58). Tudo pede a senha e, se a conta já tem segundo fator, um código dele; o erro conta para
 /// o bloqueio como no login. Conta, sessão e papel são relidos com a conta travada: o que mudou no meio do pedido vale.
-/// Senha errada, <c>401 ERR-AUTH-001</c>; código errado ou cadastro que não serve, <c>401 ERR-AUTH-012</c>.
+/// Senha errada, <c>401 ERR-AUTH-001</c>; código errado ou cadastro que não serve, <c>401 ERR-AUTH-012</c>; teto de
+/// códigos errados da conta ou da cota por IP, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorManagement(
     IdentityDbContext dbContext,
@@ -89,12 +90,11 @@ public sealed class SecondFactorManagement(
             throw SecondFactor.Invalid();
         }
 
-        if (factor.MatchPending(user, secretEnc, code) is not { } step)
+        if (await factor.MatchPendingAsync(user, secretEnc, code) is not { } step)
         {
             throw await factor.RejectCodeAsync(user);
         }
 
-        await tokens.DeleteDeviceAsync(user.Id);
         var codes = await factor.EnableAsync(user, secretEnc, step, user.Id, CancellationToken.None);
         user.UpdatedAt = timeProvider.GetUtcNow();
         await RevokeOthersAsync(user);

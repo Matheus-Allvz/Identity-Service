@@ -11,7 +11,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// Segundo passo do login (ADR-27 §2.6): EP-55 (<c>enroll</c> e <c>confirm</c>) para quem ainda não tem segundo fator e
 /// EP-56 (<c>verify</c>) para quem tem. Rotas anônimas: a credencial é o <c>mfa_token</c> do login. Token inválido,
 /// vencido, gasto ou de outra finalidade, código errado, conta que não pode mais entrar: sempre o mesmo
-/// <c>401 ERR-AUTH-012</c>. Acima da cota por IP, <c>429 ERR-REQ-005</c>.
+/// <c>401 ERR-AUTH-012</c>. Acima da cota por IP ou do teto de códigos errados da conta, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorLogin(
     IdentityDbContext dbContext,
@@ -68,12 +68,18 @@ public sealed class SecondFactorLogin(
         // A conta vale como está agora, com a trava: o que mudou depois da senha impede a sessão.
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var user = await dbContext.LockUserAccountAsync(pending.UserId, cancellationToken);
-        if (user == null || !CanContinue(user, pending))
+        if (user == null || user.AnonymizedAt != null)
+        {
+            // Conta que deixou de existir: como nas rotas que a procuram por e-mail, nada novo (nem o IP) fica ligado a ela.
+            throw SecondFactor.Invalid();
+        }
+
+        if (!CanContinue(user, pending))
         {
             throw await factor.RejectAsync(pending.UserId, AuditEventType.LOGIN_FAILED);
         }
 
-        var step = enroll ? factor.MatchPending(user, pending.SecretEnc!, code) : null;
+        var step = enroll ? await factor.MatchPendingAsync(user, pending.SecretEnc!, code) : null;
         var used = enroll ? (step == null ? null : "totp") : await factor.AcceptAsync(user, code, cancellationToken);
         if (used == null)
         {

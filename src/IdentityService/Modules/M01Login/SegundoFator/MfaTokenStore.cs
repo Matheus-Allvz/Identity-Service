@@ -20,6 +20,7 @@ public sealed record PendingLogin(string Raw, Guid UserId, string PasswordFinger
 public sealed class MfaTokenStore(IConnectionMultiplexer redis)
 {
     public const int MaxAttempts = 5;
+    private const int WrongCodesLimit = 100;
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan WrongCodesTtl = TimeSpan.FromHours(24);
     private const int RequestsPerIp = 20;
@@ -82,15 +83,27 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
 
     /// <summary>
     /// Códigos errados da conta, somados entre tokens. O prazo, longo, recomeça a cada erro: quem erra pouco e
-    /// espera também acaba somando falhas.
+    /// espera também acaba somando falhas. Passado o teto, o prazo não recomeça, e o bloqueio sempre acaba.
     /// </summary>
     public async Task<long> CountWrongCodeAsync(Guid userId)
     {
-        RedisKey key = $"mfa:wrong:{userId:D}";
-        var count = await Database.StringIncrementAsync(key);
-        await Database.KeyExpireAsync(key, WrongCodesTtl);
+        var count = await Database.StringIncrementAsync(WrongCodesKey(userId));
+        if (count <= WrongCodesLimit)
+        {
+            await Database.KeyExpireAsync(WrongCodesKey(userId), WrongCodesTtl);
+        }
+
         return count;
     }
+
+    /// <summary>A conta chegou ao teto de códigos errados e não aceita TOTP até o prazo vencer ou o contador ser zerado.</summary>
+    public async Task<bool> IsTotpBlockedAsync(Guid userId) =>
+        (long)await Database.StringGetAsync(WrongCodesKey(userId)) >= WrongCodesLimit;
+
+    /// <summary>Zera os códigos errados: código certo ou ação do administrador. Verdadeiro se havia o que zerar.</summary>
+    public Task<bool> ForgetWrongCodesAsync(Guid userId) => Database.KeyDeleteAsync(WrongCodesKey(userId));
+
+    internal static RedisKey WrongCodesKey(Guid userId) => $"mfa:wrong:{userId:D}";
 
     // Aparelho em cadastro numa sessão aberta. Chave própria, por conta: nada que as rotas anônimas recebam chega nela.
     // Quem chama tem a conta travada, então leitura, tentativa e troca não correm entre si.

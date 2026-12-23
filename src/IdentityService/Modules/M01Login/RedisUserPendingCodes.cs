@@ -27,7 +27,8 @@ public sealed class RedisUserPendingCodes : IUserPendingCodes
         $"email-change:code:{userId:D}",
         $"email-change:attempts:{userId:D}",
         $"email-change:limit:{userId:D}",
-        .. MfaTokenStore.DeviceKeys(userId)
+        .. MfaTokenStore.DeviceKeys(userId),
+        MfaTokenStore.WrongCodesKey(userId)
     ];
 
     public async Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default)

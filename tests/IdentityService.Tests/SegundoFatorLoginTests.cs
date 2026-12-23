@@ -412,6 +412,114 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.Equal("2", (string?)await _redis.GetDatabase().StringGetAsync(key));
     }
 
+    // ---- teto de códigos errados por conta ----
+
+    private RedisKey Errados(Conta conta) => $"mfa:wrong:{conta.Id}";
+
+    private async Task<long> ErradosAsync(Conta conta) => (long)await _redis.GetDatabase().StringGetAsync(Errados(conta));
+
+    private static void AssertBloqueado(Resposta resposta)
+    {
+        Assert.Equal((HttpStatusCode.TooManyRequests, "ERR-REQ-005"), (resposta.Status, resposta.Code));
+        Assert.True(resposta.Cache?.NoStore);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Travas_sucessivas_chegam_ao_teto_de_100_codigos_e_nem_o_certo_entra()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        for (var trava = 1; trava <= 4; trava++)
+        {
+            for (var login = 0; login < 5; login++)
+            {
+                var token = await SenhaAsync(conta); // a senha certa desfaz a trava vencida, mas não zera os códigos errados
+                for (var i = 0; i < 5; i++)
+                    AssertRecusado(await VerificarAsync(token, CodigoErrado(aparelho.Secret)));
+            }
+
+            Assert.Equal("5:LOCKED", await FalhasAsync(conta));
+            Assert.Equal(25 * trava, await ErradosAsync(conta));
+            _time.Advance(TimeSpan.FromMinutes(16));
+        }
+
+        // Certo ou errado, a recusa é a mesma: não soma, não renova o prazo, não audita e não gasta o código.
+        await _redis.GetDatabase().KeyExpireAsync(Errados(conta), TimeSpan.FromHours(1));
+        var before = await EventosAsync(conta);
+        var blocked = await SenhaAsync(conta);
+        AssertBloqueado(await VerificarAsync(blocked, CodigoErrado(aparelho.Secret)));
+        AssertBloqueado(await VerificarAsync(blocked, Codigo(aparelho.Secret)));
+        Assert.Equal(100, await ErradosAsync(conta));
+        await AssertPrazoAsync(Errados(conta)!, TimeSpan.FromHours(1));
+        Assert.Equal(before, await EventosAsync(conta));
+        Assert.Equal("1", await SessoesAsync(conta));
+
+        // Vencido o prazo, o mesmo código entra.
+        await _redis.GetDatabase().KeyDeleteAsync(Errados(conta));
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(blocked, Codigo(aparelho.Secret))).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Codigos_em_paralelo_perto_do_teto_nao_passam_dele()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        await _redis.GetDatabase().StringSetAsync(Errados(conta), 97, TimeSpan.FromHours(24));
+        var tokens = new List<string>();
+        for (var i = 0; i < 12; i++)
+            tokens.Add(await SenhaAsync(conta));
+
+        // Todos param na trava da conta: quem lesse a contagem antes dela leria 97.
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand($"UPDATE user_account SET updated_at = now() WHERE id = '{conta.Id}'", conn, tx))
+            await cmd.ExecuteNonQueryAsync();
+        var requests = tokens.Select(t => VerificarAsync(t, CodigoErrado(aparelho.Secret))).ToArray();
+        while (requests.All(r => !r.IsCompleted) && await SqlAsync("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") != "12")
+            await Task.Delay(20);
+        Assert.DoesNotContain(requests, r => r.IsCompleted);
+        await tx.CommitAsync();
+        var results = await Task.WhenAll(requests);
+
+        Assert.Equal(3, results.Count(r => r.Status == HttpStatusCode.Unauthorized));
+        Assert.All(results.Where(r => r.Status != HttpStatusCode.Unauthorized), AssertBloqueado);
+        Assert.Equal(100, await ErradosAsync(conta));
+        Assert.Equal("1:ACTIVE", await FalhasAsync(conta));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Codigo_de_recuperacao_vale_no_bloqueio_e_so_o_certo_zera()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        await _redis.GetDatabase().StringSetAsync(Errados(conta), 100, TimeSpan.FromHours(1));
+
+        // O errado conta para a trava da conta, mas não estica o bloqueio.
+        var token = await SenhaAsync(conta);
+        for (var i = 0; i < 5; i++)
+            AssertRecusado(await VerificarAsync(token, "AAAA-AAAA-AAAA-AAAA"));
+        Assert.Equal("1:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal(105, await ErradosAsync(conta));
+        await AssertPrazoAsync(Errados(conta)!, TimeSpan.FromHours(1));
+        AssertBloqueado(await VerificarAsync(await SenhaAsync(conta), Codigo(aparelho.Secret)));
+
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(await SenhaAsync(conta), aparelho.Codes[0])).Status);
+        Assert.False(await _redis.GetDatabase().KeyExistsAsync(Errados(conta)));
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(await SenhaAsync(conta), Codigo(aparelho.Secret))).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Teto_vale_no_cadastro_do_login_e_o_confirm_certo_zera()
+    {
+        var conta = await CriarAsync();
+        var (token, secret) = await CadastrarAsync(conta);
+        await _redis.GetDatabase().StringSetAsync(Errados(conta), 100, TimeSpan.FromHours(1));
+        AssertBloqueado(await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) }));
+        Assert.Equal("0", await SessoesAsync(conta));
+
+        await _redis.GetDatabase().StringSetAsync(Errados(conta), 99, TimeSpan.FromHours(1));
+        Assert.Equal(HttpStatusCode.OK, (await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) })).Status);
+        Assert.False(await _redis.GetDatabase().KeyExistsAsync(Errados(conta)));
+    }
+
     // ---- AC-006.4 ----
 
     [Fact(Timeout = 60000)]

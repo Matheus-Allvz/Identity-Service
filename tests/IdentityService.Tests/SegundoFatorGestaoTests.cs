@@ -478,13 +478,137 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         var (_, adminSessao, _) = await AdministradorAsync();
         var secret = await CadastrarAsync(sessao);
         AssertCodigoRecusado(await PedirAsync(Confirm, new { code = CodigoErrado(secret) }, sessao)); // cria o contador de tentativas
-        RedisKey[] keys = [$"mfa:device:{conta.Id}", $"mfa:device-attempts:{conta.Id}"];
-        Assert.Equal(2, await _redis.KeyExistsAsync(keys));
+        RedisKey[] keys = [$"mfa:device:{conta.Id}", $"mfa:device-attempts:{conta.Id}", $"mfa:wrong:{conta.Id}"];
+        Assert.Equal(3, await _redis.KeyExistsAsync(keys));
 
         var response = await PedirAsync(route.Replace("{id}", $"{conta.Id}"), "{}", adminSessao);
 
         Assert.True(response.Status == HttpStatusCode.NoContent, response.Text);
         Assert.Equal(0, await _redis.KeyExistsAsync(keys));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Token_do_login_usado_depois_de_anonimizar_nao_grava_nada_na_conta()
+    {
+        var (conta, _, aparelho) = await ComSegundoFatorAsync();
+        var (_, adminSessao, _) = await AdministradorAsync();
+        var token = (await LoginAsync(conta)).Get("mfa_token");
+        Assert.Equal(HttpStatusCode.NoContent, (await PedirAsync($"POST /api/v1/users/{conta.Id}/anonymize", "{}", adminSessao)).Status);
+        var before = await EventosAsync(conta, "true");
+
+        AssertCodigoRecusado(await AnonimaAsync("verify", new { mfa_token = token, code = Codigo(aparelho.Secret) }, "203.0.113.77"));
+
+        Assert.Equal(before, await EventosAsync(conta, "true"));
+        Assert.Equal("0", await SqlAsync("SELECT count(*) FROM auth_audit_log WHERE ip_address = '203.0.113.77'"));
+        Assert.False(await _redis.KeyExistsAsync($"mfa:wrong:{conta.Id}"));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Conta_restaurada_volta_com_o_segundo_fator_que_tinha()
+    {
+        var (conta, _, aparelho) = await ComSegundoFatorAsync();
+        var (_, adminSessao, _) = await AdministradorAsync();
+        var before = await FatorAsync(conta);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PedirAsync($"DELETE /api/v1/users/{conta.Id}", "{}", adminSessao)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PedirAsync($"POST /api/v1/users/{conta.Id}/restore", null, adminSessao)).Status);
+
+        Assert.Equal(before, await FatorAsync(conta));
+        Assert.Equal(HttpStatusCode.OK, (await EntrarComCodigoAsync(conta, Codigo(aparelho.Secret))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await EntrarComCodigoAsync(conta, aparelho.Codes[0])).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Ligar_pelo_login_descarta_o_cadastro_pendente_de_uma_sessao_aberta()
+    {
+        var (conta, sessao) = await ConvidadoAsync();
+        var pendente = await CadastrarAsync(sessao);
+        await SqlAsync($"UPDATE user_account SET platform_role = 'PLATFORM_ADMIN' WHERE id = '{conta.Id}'"); // nenhuma rota promove hoje
+        var token = (await LoginAsync(conta)).Get("mfa_token");
+        var secret = SegundoFator.FromBase32((await AnonimaAsync("enroll", new { mfa_token = token })).Get("secret_base32"));
+        Assert.Equal(HttpStatusCode.OK, (await AnonimaAsync("confirm", new { mfa_token = token, code = Codigo(secret) })).Status);
+        var before = await FatorAsync(conta);
+
+        AssertCodigoRecusado(await PedirAsync(Confirm, new { code = Codigo(pendente) }, sessao));
+
+        Assert.Equal(before, await FatorAsync(conta));
+        Assert.DoesNotContain("MFA_DEVICE_CHANGED", await EventosAsync(conta));
+    }
+
+    // ---- teto de códigos errados por conta ----
+
+    private static void AssertBloqueado(Resposta resposta) => AssertErro(resposta, HttpStatusCode.TooManyRequests, "ERR-REQ-005");
+
+    [Fact(Timeout = 60000)]
+    public async Task Teto_de_codigos_errados_vale_em_toda_a_gestao()
+    {
+        var (conta, sessao, aparelho) = await ComSegundoFatorAsync();
+        await CadastrarAsync(sessao, aparelho.Codes[0]);
+        var novo = await CadastrarAsync(sessao, aparelho.Codes[1]); // pendente, à espera do confirm
+        var before = await FatorAsync(conta);
+        var key = $"mfa:wrong:{conta.Id}";
+        await _redis.StringSetAsync(key, 100, TimeSpan.FromHours(1));
+
+        foreach (var route in new[] { Enroll, NewCodes, Disable })
+        foreach (var code in new[] { Codigo(aparelho.Secret), CodigoErrado(aparelho.Secret) })
+            AssertBloqueado(await PedirAsync(route, new { password = Password, code }, sessao));
+        AssertBloqueado(await PedirAsync(Confirm, new { code = Codigo(novo) }, sessao));
+        Assert.Equal(before, await FatorAsync(conta));
+        Assert.Equal("100", (string?)await _redis.StringGetAsync(key));
+        Assert.True(await _redis.KeyTimeToLiveAsync(key) <= TimeSpan.FromHours(1));
+        await AssertViva(sessao);
+
+        // O código de recuperação passa e zera; o confirm volta a valer.
+        await CadastrarAsync(sessao, aparelho.Codes[2]);
+        Assert.False(await _redis.KeyExistsAsync(key));
+        Assert.Equal(HttpStatusCode.OK, (await PedirAsync(Confirm, new { code = Codigo(novo) }, sessao)).Status);
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("login")]
+    [InlineData("gestão")]
+    [InlineData("confirm")]
+    public async Task Codigo_certo_zera_os_errados(string where)
+    {
+        var (conta, sessao, aparelho) = await ComSegundoFatorAsync();
+        var novo = where == "confirm" ? await CadastrarAsync(sessao, aparelho.Codes[0]) : [];
+        var key = $"mfa:wrong:{conta.Id}";
+        await _redis.StringSetAsync(key, 99, TimeSpan.FromHours(1));
+
+        var response = where switch
+        {
+            "login" => await EntrarComCodigoAsync(conta, Codigo(aparelho.Secret)),
+            "gestão" => await PedirAsync(NewCodes, new { password = Password, code = Codigo(aparelho.Secret) }, sessao),
+            _ => await PedirAsync(Confirm, new { code = Codigo(novo) }, sessao)
+        };
+
+        Assert.True(response.Status == HttpStatusCode.OK, response.Text);
+        Assert.False(await _redis.KeyExistsAsync(key));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("POST /api/v1/users/{id}/unlock", null, true)]
+    [InlineData("PATCH /api/v1/users/{id}/status", """{"status":"ACTIVE","reason":"pedido da pessoa"}""", true)]
+    [InlineData("PATCH /api/v1/users/{id}/status", """{"status":"SUSPENDED","reason":"pedido da pessoa"}""", false)]
+    [InlineData("DELETE /api/v1/users/{id}/mfa", null, true)]
+    public async Task Administrador_zera_os_codigos_errados(string route, string? body, bool clears)
+    {
+        var (conta, _, aparelho) = await ComSegundoFatorAsync();
+        var (_, adminSessao, _) = await AdministradorAsync();
+        var key = $"mfa:wrong:{conta.Id}";
+        await _redis.StringSetAsync(key, 100, TimeSpan.FromHours(1));
+
+        var response = await PedirAsync(route.Replace("{id}", $"{conta.Id}"), body, adminSessao);
+
+        Assert.True((int)response.Status is 200 or 204, response.Text);
+        Assert.Equal(!clears, await _redis.KeyExistsAsync(key));
+        if (route.EndsWith("/unlock"))
+        {
+            // Sem falha de senha a zerar, o destravamento ainda mudou a conta, e fica na auditoria uma vez.
+            await PedirAsync(route.Replace("{id}", $"{conta.Id}"), body, adminSessao);
+            Assert.Equal(1, Regex.Count(await EventosAsync(conta, "true"), "USER_UNLOCKED"));
+            Assert.Equal(HttpStatusCode.OK, (await EntrarComCodigoAsync(conta, Codigo(aparelho.Secret))).Status);
+        }
     }
 
     // ---- mfa_enabled nas telas ----
@@ -846,10 +970,12 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         var (vizinha, _, _) = await AdministradorAsync();
         await SqlAsync($"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '2100-01-01Z' WHERE id = '{conta.Id}'");
         var hash = await SqlAsync($"SELECT password_hash FROM user_account WHERE id = '{conta.Id}'");
+        await _redis.StringSetAsync($"mfa:wrong:{conta.Id}", 100, TimeSpan.FromHours(1));
 
         var result = await ComandoAsync(conta.Email.ToUpperInvariant());
 
         Assert.True(result.Exit == 0, result.Error);
+        Assert.False(await _redis.KeyExistsAsync($"mfa:wrong:{conta.Id}"));
         Assert.Equal("", result.Out); // a saída é só da senha, e ela não foi pedida
         Assert.Equal(SemFator, await FatorAsync(conta));
         Assert.Equal("0:ACTIVE", await FalhasAsync(conta));

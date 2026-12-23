@@ -2,7 +2,7 @@ namespace IdentityService.Modules.M01Login.Interface;
 
 /// <summary>
 /// Códigos pendentes da conta no Redis (C7, TDD §4.5): <c>pwreset:*</c>, <c>invite:*</c> e <c>email-change:*</c> do usuário, e o
-/// segundo fator em cadastro (<c>mfa:device*</c>).
+/// segundo fator em cadastro (<c>mfa:device*</c>) e os códigos errados dele (<c>mfa:wrong</c>).
 /// </summary>
 public interface IUserPendingCodes
 {

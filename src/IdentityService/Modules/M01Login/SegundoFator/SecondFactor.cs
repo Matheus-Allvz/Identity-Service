@@ -69,38 +69,68 @@ public sealed class SecondFactor(
 
     /// <summary>
     /// Código do segundo fator ativo, do aparelho ou de recuperação: gasta-o, por atualização condicional no banco, e diz qual
-    /// serviu; nada, se está errado ou já foi usado.
+    /// serviu; nada, se está errado ou já foi usado. No teto de códigos errados, só o de recuperação passa; o certo zera a conta deles.
     /// </summary>
     public async Task<string?> AcceptAsync(UserAccount user, string code, CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
-        if (Totp.Match(Unprotect(user.TotpSecretEnc!, user.Id), code, now, user.LastTotpStep) is { } step)
+        string used;
+        int spent;
+        if (RecoveryCodes.Hash(code) is { } hash)
         {
-            return await dbContext.UserAccounts
-                .Where(u => u.Id == user.Id && u.LastTotpStep < step)
-                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastTotpStep, step), cancellationToken) == 1 ? "totp" : null;
+            used = "recovery_code";
+            spent = await dbContext.RecoveryCodes
+                .Where(r => r.UserId == user.Id && r.CodeHash == hash && r.UsedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.UsedAt, now), cancellationToken);
+        }
+        else
+        {
+            await EnsureTotpAllowedAsync(user);
+            used = "totp";
+            spent = Totp.Match(Unprotect(user.TotpSecretEnc!, user.Id), code, now, user.LastTotpStep) is { } step
+                ? await dbContext.UserAccounts
+                    .Where(u => u.Id == user.Id && u.LastTotpStep < step)
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastTotpStep, step), cancellationToken)
+                : 0;
         }
 
-        if (RecoveryCodes.Hash(code) is not { } hash)
+        if (spent != 1)
         {
             return null;
         }
 
-        return await dbContext.RecoveryCodes
-            .Where(r => r.UserId == user.Id && r.CodeHash == hash && r.UsedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.UsedAt, now), cancellationToken) == 1 ? "recovery_code" : null;
+        await tokens.ForgetWrongCodesAsync(user.Id);
+        return used;
     }
 
     /// <summary>Código do aparelho que está sendo cadastrado: só TOTP do segredo pendente, que nunca foi usado.</summary>
-    public long? MatchPending(UserAccount user, byte[] secretEnc, string code) =>
-        Totp.Match(Unprotect(secretEnc, user.Id), code, timeProvider.GetUtcNow(), lastStep: 0);
+    public async Task<long?> MatchPendingAsync(UserAccount user, byte[] secretEnc, string code)
+    {
+        await EnsureTotpAllowedAsync(user);
+        return Totp.Match(Unprotect(secretEnc, user.Id), code, timeProvider.GetUtcNow(), lastStep: 0);
+    }
+
+    /// <summary>
+    /// Antes de conferir o código, para a resposta não dizer se ele estava certo. A trava da conta, que quem chama tem, faz os
+    /// pedidos simultâneos verem a contagem um do outro.
+    /// </summary>
+    private async Task EnsureTotpAllowedAsync(UserAccount user)
+    {
+        if (await tokens.IsTotpBlockedAsync(user.Id))
+        {
+            throw new ApiErrorException("ERR-REQ-005", "Limite de pedidos excedido");
+        }
+    }
 
     /// <summary>
     /// Liga o segundo fator com este segredo, ou troca o que havia, e devolve os códigos de recuperação novos.
-    /// <paramref name="step"/>, do código que confirmou o aparelho, não vale de novo.
+    /// <paramref name="step"/>, do código que confirmou o aparelho, não vale de novo. O cadastro pendente de uma sessão, seja
+    /// este ou outro, acaba aqui.
     /// </summary>
     public async Task<string[]> EnableAsync(UserAccount user, byte[] secretEnc, long step, Guid? actorUserId, CancellationToken cancellationToken)
     {
+        await tokens.DeleteDeviceAsync(user.Id);
+        await tokens.ForgetWrongCodesAsync(user.Id);
         auditLog.Append(user.MfaEnabledAt == null ? AuditEventType.MFA_ENABLED : AuditEventType.MFA_DEVICE_CHANGED, user.Id, actorUserId, null, null);
         user.TotpSecretEnc = secretEnc;
         user.MfaEnabledAt = timeProvider.GetUtcNow();
