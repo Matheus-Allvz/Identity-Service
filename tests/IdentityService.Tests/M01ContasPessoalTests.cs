@@ -1263,9 +1263,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
         Assert.Equal((HttpStatusCode.OK, true), (response.StatusCode, response.Headers.CacheControl?.NoStore));
         Assert.Equal(
-            $$"""{"items":[{"id":"{{ana}}","email":"ana@example.test","name":"Ana","platform_role":"NONE","status":"ACTIVE","pending_password_change":true,"last_login_at":"2026-01-02T03:04:05Z","projects":[""" +
+            $$"""{"items":[{"id":"{{ana}}","email":"ana@example.test","name":"Ana","platform_role":"NONE","status":"ACTIVE","pending_password_change":true,"mfa_enabled":false,"last_login_at":"2026-01-02T03:04:05Z","projects":[""" +
             """{"slug":"primeiro","role":"USER"},{"slug":"abc","role":"ADMIN"},{"slug":"zeta","role":"USER"},{"slug":"suspenso","role":"USER"}]},""" +
-            $$"""{"id":"{{admin}}","email":"zilda@example.test","name":"Zilda","platform_role":"PLATFORM_ADMIN","status":"ACTIVE","pending_password_change":false,"last_login_at":null,"projects":[]}],"page":1,"page_size":20,"total_items":2,"total_pages":1}""",
+            $$"""{"id":"{{admin}}","email":"zilda@example.test","name":"Zilda","platform_role":"PLATFORM_ADMIN","status":"ACTIVE","pending_password_change":false,"mfa_enabled":false,"last_login_at":null,"projects":[]}],"page":1,"page_size":20,"total_items":2,"total_pages":1}""",
             await response.Content.ReadAsStringAsync());
     }
 

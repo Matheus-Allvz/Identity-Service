@@ -35,6 +35,9 @@ public sealed class SecondFactorManagement(
 {
     public const string Path = "/api/v1/auth/me/mfa";
 
+    // Distingue na auditoria a senha errada daqui da errada no login.
+    private static readonly object ManagementOrigin = new { origin = "mfa_management" };
+
     // Handlers estáticos: o teste de arquitetura acha por eles o guarda deste arquivo.
     public static Task<IResult> EnrollAsync(HttpContext http, SecondFactorManagement management, CancellationToken ct) => management.Enroll(http, ct);
     public static Task<IResult> ConfirmAsync(HttpContext http, SecondFactorManagement management, CancellationToken ct) => management.Confirm(http, ct);
@@ -148,7 +151,7 @@ public sealed class SecondFactorManagement(
         CredentialFormat.ValidatePasswordPolicy(password);
         var email = await dbContext.UserAccounts.Where(u => u.Id == authContext.UserId).Select(u => u.Email).SingleOrDefaultAsync(cancellationToken)
             ?? throw SessionEnded();
-        var attempt = await CredentialCheck.VerifyPasswordAsync(email, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+        var attempt = await CredentialCheck.VerifyPasswordAsync(email, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken, ManagementOrigin);
         return attempt.Account.Id == authContext.UserId ? attempt : throw SessionEnded(); // o e-mail mudou de dono entre as duas leituras
     }
 
@@ -182,9 +185,8 @@ public sealed class SecondFactorManagement(
         }
     }
 
-    /// <summary>A quem o cadastro pendente serve: esta sessão, enquanto a senha e o segundo fator forem os de agora.</summary>
-    private string Owner(UserAccount user) =>
-        $"{authContext.FamilyId:D}|{PasswordResetCode.Fingerprint(user.PasswordHash)}|{user.MfaEnabledAt?.UtcTicks}";
+    /// <summary>A quem o cadastro pendente serve: esta sessão, enquanto a senha for a de agora.</summary>
+    private string Owner(UserAccount user) => $"{authContext.FamilyId:D}|{PasswordResetCode.Fingerprint(user.PasswordHash)}";
 
     private Task<int> RevokeOthersAsync(UserAccount user) =>
         accessRevoker.RevokeAsync(RevocationOperation.OtherFamilies, user.Id, authContext.FamilyId, CancellationToken.None);

@@ -16,7 +16,7 @@ Para quem perdeu o aparelho e os códigos de recuperação, e não tem outro adm
 dotnet IdentityService.dll recuperar-conta <email> [--nova-senha]
 ```
 
-O comando zera o segundo fator, destrava a conta e revoga as sessões dela. Com `--nova-senha`, também imprime, uma única vez, uma senha temporária: troque-a em `POST /api/v1/auth/change-password` e só então entre. Ele lê as variáveis de banco e Redis do serviço e dispensa a `MFA_ENCRYPTION_KEY`. Não reativa conta suspensa ou excluída. Sai com 0 se fez, 1 se o uso está errado ou a conta não existe, e 2 se a configuração, o banco ou o Redis falhou, sem gravar nada.
+O comando zera o segundo fator, destrava a conta e revoga as sessões dela. Com `--nova-senha`, também imprime, uma única vez, uma senha temporária: troque-a em `POST /api/v1/auth/change-password` e só então entre. Ele lê as variáveis de banco e Redis do serviço e dispensa a `MFA_ENCRYPTION_KEY`. Não reativa conta suspensa ou excluída. Sai com 0 se fez, 1 se o uso está errado ou a conta não existe, e 2 se falhou: a mensagem diz se o banco chegou a mudar, e basta rodar de novo.
 
 ## Testes
 

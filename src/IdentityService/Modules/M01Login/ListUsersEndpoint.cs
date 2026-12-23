@@ -39,6 +39,7 @@ public static class ListUsersEndpoint
                 u.PlatformRole,
                 u.Status,
                 u.MustChangePassword,
+                MfaEnabled = u.MfaEnabledAt != null,
                 LastLoginAt = dbContext.AuthAuditLogs
                     .Where(a => a.UserId == u.Id && a.EventType == AuditEventType.LOGIN_SUCCESS)
                     .Max(a => (DateTimeOffset?)a.CreatedAt),
@@ -57,6 +58,7 @@ public static class ListUsersEndpoint
             platform_role = u.PlatformRole.ToString(),
             status = u.Status.ToString(),
             pending_password_change = u.MustChangePassword,
+            mfa_enabled = u.MfaEnabled,
             last_login_at = u.LastLoginAt?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
             projects = u.Projects.Select(p => new { slug = p.Slug, role = p.Role.ToString() })
         }).ToList();

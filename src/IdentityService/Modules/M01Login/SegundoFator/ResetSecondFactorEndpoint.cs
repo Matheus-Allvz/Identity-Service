@@ -8,7 +8,8 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 
 /// <summary>
 /// EP-57 (AC-005.2): <c>DELETE /api/v1/users/{user_id}/mfa</c>, só para PLATFORM_ADMIN. Zera o segundo fator de outra
-/// pessoa e revoga todas as sessões dela. Conta sem segundo fator: nada muda, nem auditoria, mas o cadastro em andamento cai.
+/// pessoa e revoga todas as sessões dela. Conta sem segundo fator: nada muda, nem auditoria. O cadastro começado numa sessão
+/// aberta é descartado; o do login, preso ao <c>mfa_token</c> que a senha deu, segue até vencer.
 /// </summary>
 public static class ResetSecondFactorEndpoint
 {

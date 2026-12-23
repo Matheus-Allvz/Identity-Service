@@ -13,7 +13,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 public sealed class SecondFactorReset(IdentityDbContext dbContext, MfaTokenStore tokens, IAuditLog auditLog, TimeProvider timeProvider)
 {
     /// <summary>
-    /// Apaga o segredo, os códigos e o cadastro em andamento da conta travada por quem chama, que grava e confirma. Falso, e
+    /// Apaga o segredo, os códigos e o cadastro começado numa sessão aberta, da conta travada por quem chama, que grava e confirma. Falso, e
     /// sem auditoria, se ela não tinha segundo fator.
     /// </summary>
     public async Task<bool> ClearAsync(UserAccount user, Guid? actorUserId, object? auditMetadata, CancellationToken cancellationToken)

@@ -28,8 +28,8 @@ public static class RecoverAccountCommand
     private const string Origin = "server";
 
     /// <summary>
-    /// Devolve o código de saída: 0 feito; 1 uso errado ou conta não encontrada; 2 falha de configuração, banco ou Redis,
-    /// com tudo desfeito. A senha só vai para <paramref name="output"/>, depois do commit; o resto vai para <paramref name="error"/>.
+    /// Devolve o código de saída: 0 feito; 1 uso errado ou conta não encontrada; 2 falha, e a mensagem diz se o banco mudou.
+    /// A senha só vai para <paramref name="output"/>, depois do commit; o resto vai para <paramref name="error"/>.
     /// </summary>
     public static async Task<int> RunAsync(string[] args, IConfiguration configuration, TextWriter output, TextWriter error)
     {
@@ -47,6 +47,7 @@ public static class RecoverAccountCommand
             return 2;
         }
 
+        Recovered? done = null;
         try
         {
             // Os módulos do serviço, sem provedor de log: a saída é só do comando.
@@ -58,17 +59,55 @@ public static class RecoverAccountCommand
                 .AddM11Esquema(configuration)
                 .BuildServiceProvider();
             await using var scope = services.CreateAsyncScope();
-            return await RecoverAsync(scope.ServiceProvider, email, newPassword, output, error);
+            done = await RecoverAsync(scope.ServiceProvider, email, newPassword);
         }
         catch (Exception ex)
         {
-            // Só o tipo: a mensagem pode trazer valores da configuração.
-            error.WriteLine($"{Name}: falha ({ex.GetBaseException().GetType().Name}); nada foi gravado. Confira o banco, o Redis e as variáveis do serviço.");
-            return 2;
+            // Com o trabalho confirmado, só o descarte das conexões falhou: não muda nada. Só o tipo do erro: a mensagem
+            // pode trazer valores da configuração.
+            if (done == null)
+            {
+                error.WriteLine($"{Name}: falha ({ex.GetBaseException().GetType().Name}) antes de confirmar: o banco não mudou, a menos que a conexão tenha caído na própria confirmação.");
+                error.WriteLine($"{Name}: no Redis, os tokens de acesso e os códigos pendentes da conta podem já ter caído. Confira o banco, o Redis e as variáveis do serviço. Rode de novo.");
+                return 2;
+            }
         }
+
+        if (done == null)
+        {
+            error.WriteLine($"{Name}: conta não encontrada ou excluída.");
+            return 1;
+        }
+
+        if (done.Password != null)
+        {
+            try
+            {
+                output.WriteLine(done.Password);
+                output.Flush();
+            }
+            catch (Exception ex)
+            {
+                error.WriteLine($"{Name}: a senha foi trocada, mas não pôde ser mostrada ({ex.GetType().Name}). Rode de novo para gerar outra.");
+                return 2;
+            }
+
+            error.WriteLine($"{Name}: a senha temporária acima só aparece agora. Troque-a em POST /api/v1/auth/change-password antes de entrar.");
+        }
+
+        error.WriteLine($"{Name}: segundo fator zerado, conta destravada e {done.Sessions} sessão(ões) revogada(s).");
+        if (done.Suspended)
+        {
+            error.WriteLine($"{Name}: a conta continua suspensa; quem a reativa é um administrador.");
+        }
+
+        return 0;
     }
 
-    private static async Task<int> RecoverAsync(IServiceProvider services, string email, bool newPassword, TextWriter output, TextWriter error)
+    private sealed record Recovered(int Sessions, bool Suspended, string? Password);
+
+    /// <summary>Faz tudo numa transação e a confirma. Nulo, sem mudar nada, se a conta não existe ou está excluída.</summary>
+    private static async Task<Recovered?> RecoverAsync(IServiceProvider services, string email, bool newPassword)
     {
         PlatformAdminBootstrapper.ConfigureStartupContext(services);
         var dbContext = services.GetRequiredService<IdentityDbContext>();
@@ -79,8 +118,7 @@ public static class RecoverAccountCommand
         var unlocked = await services.GetRequiredService<IUserAccountLifecycleWriter>().UnlockAsync(userId);
         if (!unlocked.Found)
         {
-            error.WriteLine($"{Name}: conta não encontrada ou excluída.");
-            return 1;
+            return null;
         }
 
         if (unlocked.Changed)
@@ -108,20 +146,7 @@ public static class RecoverAccountCommand
         auditLog.Append(AuditEventType.SESSION_REVOKED, userId, null, null, new { scope = "ALL", sessions_revoked = revoked, origin = Origin });
         await dbContext.SaveChangesAsync();
         await tx.CommitAsync();
-
-        error.WriteLine($"{Name}: segundo fator zerado, conta destravada e {revoked} sessão(ões) revogada(s).");
-        if (!AccountStatusRule.CanUseSession(unlocked.Status))
-        {
-            error.WriteLine($"{Name}: a conta continua suspensa; quem a reativa é um administrador.");
-        }
-
-        if (password != null)
-        {
-            error.WriteLine($"{Name}: senha temporária abaixo, mostrada só agora. Troque-a em POST /api/v1/auth/change-password antes de entrar.");
-            output.WriteLine(password);
-        }
-
-        return 0;
+        return new Recovered(revoked, !AccountStatusRule.CanUseSession(unlocked.Status), password);
     }
 
     private static string? NormalizeEmail(string raw)

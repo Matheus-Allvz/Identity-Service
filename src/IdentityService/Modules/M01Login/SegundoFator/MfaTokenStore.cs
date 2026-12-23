@@ -112,7 +112,7 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
 
     public Task DeleteDeviceAsync(Guid userId) => Database.KeyDeleteAsync(DeviceKeys(userId));
 
-    private static RedisKey[] DeviceKeys(Guid userId) => [$"mfa:device:{userId:D}", $"mfa:device-attempts:{userId:D}"];
+    internal static RedisKey[] DeviceKeys(Guid userId) => [$"mfa:device:{userId:D}", $"mfa:device-attempts:{userId:D}"];
 
     private static RedisKey[] Keys(string token)
     {

@@ -424,6 +424,8 @@ public class M01ExcluirUsuarioTests
         Assert.True(await db.KeyExistsAsync($"pwreset:code:{outro:D}"), "códigos de outra conta ficam");
         Assert.Contains((RedisKey)$"invite:code:{alvo.Id:D}", keys);
         Assert.Contains((RedisKey)$"email-change:code:{alvo.Id:D}", keys);
+        Assert.Contains((RedisKey)$"mfa:device:{alvo.Id:D}", keys);
+        Assert.Contains((RedisKey)$"mfa:device-attempts:{alvo.Id:D}", keys);
     }
 
     [Fact(Timeout = 120000)]

@@ -15,6 +15,7 @@ using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -439,6 +440,93 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.Equal("0:SUSPENDED", await FalhasAsync(conta));
     }
 
+    [Fact(Timeout = 60000)]
+    public async Task AC_005_2_dois_administradores_se_zeram_ao_mesmo_tempo_sem_impasse()
+    {
+        var (ana, anaSessao, _) = await AdministradorAsync();
+        var (bia, biaSessao, _) = await AdministradorAsync();
+
+        // Os dois pedidos passam pelo filtro e esperam a trava da conta do outro; a soltura os põe para correr juntos.
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand($"UPDATE user_account SET updated_at = now() WHERE id IN ('{ana.Id}', '{bia.Id}')", conn, tx))
+            await cmd.ExecuteNonQueryAsync();
+        var requests = new[]
+        {
+            PedirAsync($"DELETE /api/v1/users/{bia.Id}/mfa", null, anaSessao),
+            PedirAsync($"DELETE /api/v1/users/{ana.Id}/mfa", null, biaSessao)
+        };
+        while (requests.All(r => !r.IsCompleted) && await SqlAsync("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") != "2")
+            await Task.Delay(20);
+        await tx.CommitAsync();
+
+        Assert.All(await Task.WhenAll(requests), r => Assert.True(r.Status == HttpStatusCode.NoContent, r.Text));
+        foreach (var conta in new[] { ana, bia })
+        {
+            Assert.Equal(SemFator, await FatorAsync(conta));
+            Assert.Equal("", await AtivasAsync(conta));
+        }
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("DELETE /api/v1/users/{id}")]
+    [InlineData("POST /api/v1/users/{id}/anonymize")]
+    public async Task Excluir_e_anonimizar_apagam_o_cadastro_pendente(string route)
+    {
+        var (conta, sessao) = await ConvidadoAsync();
+        var (_, adminSessao, _) = await AdministradorAsync();
+        var secret = await CadastrarAsync(sessao);
+        AssertCodigoRecusado(await PedirAsync(Confirm, new { code = CodigoErrado(secret) }, sessao)); // cria o contador de tentativas
+        RedisKey[] keys = [$"mfa:device:{conta.Id}", $"mfa:device-attempts:{conta.Id}"];
+        Assert.Equal(2, await _redis.KeyExistsAsync(keys));
+
+        var response = await PedirAsync(route.Replace("{id}", $"{conta.Id}"), "{}", adminSessao);
+
+        Assert.True(response.Status == HttpStatusCode.NoContent, response.Text);
+        Assert.Equal(0, await _redis.KeyExistsAsync(keys));
+    }
+
+    // ---- mfa_enabled nas telas ----
+
+    [Fact(Timeout = 60000)]
+    public async Task Mfa_enabled_acompanha_a_conta_nas_duas_leituras()
+    {
+        var (_, adminSessao, _) = await AdministradorAsync();
+        var (conta, sessao) = await ConvidadoAsync();
+
+        async Task AssertLigadoAsync(bool expected)
+        {
+            var mine = await PedirAsync("GET /api/v1/auth/me/projects", null, sessao);
+            Assert.Equal(expected, mine.Body.GetProperty("user").GetProperty("mfa_enabled").GetBoolean());
+            var list = await PedirAsync($"GET /api/v1/users?q={conta.Email}", null, adminSessao);
+            Assert.Equal(expected, Assert.Single(list.Body.GetProperty("items").EnumerateArray()).GetProperty("mfa_enabled").GetBoolean());
+        }
+
+        await AssertLigadoAsync(false);
+        var secret = await CadastrarAsync(sessao);
+        await AssertLigadoAsync(false); // pendente ainda não é ligado
+        Assert.Equal(HttpStatusCode.OK, (await PedirAsync(Confirm, new { code = Codigo(secret) }, sessao)).Status);
+        await AssertLigadoAsync(true);
+        Assert.Equal(HttpStatusCode.NoContent, (await PedirAsync(Disable, new { password = Password, code = Codigo(secret, 1) }, sessao)).Status);
+        await AssertLigadoAsync(false);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task AC_006_6_refresh_de_outra_sessao_e_recusado_depois_do_confirm()
+    {
+        var (conta, _) = await ConvidadoAsync();
+        var (mine, other) = (await LoginAsync(conta), await LoginAsync(conta));
+        var sessao = Abrir(mine);
+        var secret = await CadastrarAsync(sessao);
+        Assert.Equal(HttpStatusCode.OK, (await PedirAsync(Confirm, new { code = Codigo(secret) }, sessao)).Status);
+
+        var refused = await PedirAsync("POST /api/v1/auth/refresh", new { refresh_token = other.Get("refresh_token") });
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-005"), (refused.Status, refused.Code));
+        var renewed = await PedirAsync("POST /api/v1/auth/refresh", new { refresh_token = mine.Get("refresh_token") });
+        Assert.True(renewed.Status == HttpStatusCode.OK, renewed.Text);
+    }
+
     // ---- senha e código errados ----
 
     [Theory(Timeout = 60000)]
@@ -461,6 +549,11 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.Equal(before, await FatorAsync(conta));
         await AssertViva(sessao);
         Assert.Contains("USER_LOCKED", await EventosAsync(conta, "true"));
+
+        // Quatro falhas e a recusa com a conta travada dizem que foi na gestão; a do login segue sem origem.
+        var failures = await EventosAsync(conta, "event_type = 'LOGIN_FAILED'");
+        Assert.Equal(5, Regex.Count(failures, "LOGIN_FAILED:-:{\"origin\": \"mfa_management\"}"));
+        Assert.Equal(1, Regex.Count(failures, "LOGIN_FAILED:-:{}"));
     }
 
     [Theory(Timeout = 60000)]
@@ -779,10 +872,14 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
     public async Task Comando_recuperar_conta_com_nova_senha_imprime_uma_vez_e_exige_a_troca()
     {
         var (conta, sessao, _) = await ComSegundoFatorAsync();
+        var pending = RedisUserPendingCodes.Keys(conta.Id); // convite, redefinição de senha, troca de e-mail
+        foreach (var key in pending)
+            await _redis.StringSetAsync(key, "x", TimeSpan.FromMinutes(10));
 
         var result = await ComandoAsync($"{conta.Email} --nova-senha");
 
         Assert.True(result.Exit == 0, result.Error);
+        Assert.Equal(0, await _redis.KeyExistsAsync(pending));
         var temporary = result.Out.Trim();
         Assert.Matches(@"^\S{20}$", temporary);
         Assert.DoesNotContain(temporary, result.Error);
@@ -850,6 +947,68 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.Equal((2, ""), (result.Exit, result.Out));
         Assert.Equal(before, (await FatorAsync(conta), await AtivasAsync(conta), await SqlAsync($"SELECT password_hash FROM user_account WHERE id = '{conta.Id}'")));
         await AssertViva(sessao);
+    }
+
+    /// <summary>O comando no processo do teste, para trocar a saída.</summary>
+    private Task<int> ComandoLocalAsync(Conta conta, TextWriter output, TextWriter error) =>
+        RecoverAccountCommand.RunAsync([conta.Email, "--nova-senha"], new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DB_CONNECTION_STRING"] = fixture.GetConnectionString(),
+            ["REDIS_CONNECTION_STRING"] = fixture.GetRedisConnectionString()
+        }).Build(), output, error);
+
+    [Fact(Timeout = 60000)]
+    public async Task Comando_recuperar_conta_falha_antes_do_commit_diz_que_o_banco_nao_mudou_e_manda_repetir()
+    {
+        var (conta, _, _) = await ComSegundoFatorAsync();
+        var before = await SqlAsync($"SELECT u::text FROM user_account u WHERE id = '{conta.Id}'");
+        await _redis.StringSetAsync($"invite:code:{conta.Id}", "x", TimeSpan.FromMinutes(10));
+        var (output, error) = (new StringWriter(), new StringWriter());
+
+        // O banco só falha na gravação, depois de a denylist e o convite mudarem no Redis.
+        await SqlAsync("CREATE FUNCTION recusa_auditoria() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'VALOR-DO-BANCO'; END $$; " +
+                       "CREATE TRIGGER recusa_auditoria BEFORE INSERT ON auth_audit_log EXECUTE FUNCTION recusa_auditoria()");
+        try
+        {
+            Assert.Equal(2, await ComandoLocalAsync(conta, output, error));
+        }
+        finally
+        {
+            await SqlAsync("DROP FUNCTION recusa_auditoria CASCADE");
+        }
+
+        Assert.Equal("", output.ToString());
+        Assert.Contains("o banco não mudou", error.ToString());
+        Assert.Contains("Rode de novo", error.ToString());
+        Assert.DoesNotContain("VALOR-DO-BANCO", error.ToString());
+        Assert.Equal(before, await SqlAsync($"SELECT u::text FROM user_account u WHERE id = '{conta.Id}'"));
+        Assert.False(await _redis.KeyExistsAsync($"invite:code:{conta.Id}"));
+
+        Assert.Equal(0, await ComandoLocalAsync(conta, output, error));
+        Assert.Equal("ERR-AUTH-011", (await LoginAsync(conta, output.ToString().Trim())).Code);
+    }
+
+    private sealed class SaidaFechada : StringWriter
+    {
+        public override void WriteLine(string? value) => throw new IOException($"disco cheio ao escrever {value}");
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Comando_recuperar_conta_senha_que_nao_pode_ser_mostrada_diz_que_ela_mudou_e_manda_repetir()
+    {
+        var (conta, _, _) = await ComSegundoFatorAsync();
+        var (output, error) = (new StringWriter(), new StringWriter());
+
+        Assert.Equal(2, await ComandoLocalAsync(conta, new SaidaFechada(), error));
+
+        Assert.Contains("a senha foi trocada", error.ToString());
+        Assert.Contains("Rode de novo", error.ToString());
+        Assert.DoesNotContain("não mudou", error.ToString());
+        Assert.DoesNotContain("disco cheio", error.ToString()); // a mensagem pode trazer a senha
+        Assert.Equal("ERR-AUTH-001", (await LoginAsync(conta)).Code);
+
+        Assert.Equal(0, await ComandoLocalAsync(conta, output, error));
+        Assert.Equal("ERR-AUTH-011", (await LoginAsync(conta, output.ToString().Trim())).Code);
     }
 
     [Fact(Timeout = 60000)]

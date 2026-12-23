@@ -1,5 +1,6 @@
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.SegundoFator;
 using StackExchange.Redis;
 
 namespace IdentityService.Modules.M01Login;
@@ -25,7 +26,8 @@ public sealed class RedisUserPendingCodes : IUserPendingCodes
         $"invite:attempts:{userId:D}",
         $"email-change:code:{userId:D}",
         $"email-change:attempts:{userId:D}",
-        $"email-change:limit:{userId:D}"
+        $"email-change:limit:{userId:D}",
+        .. MfaTokenStore.DeviceKeys(userId)
     ];
 
     public async Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default)

@@ -311,8 +311,8 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         Assert.Equal(HttpStatusCode.OK, empty.Status);
         Assert.True(empty.NoStore);
         Assert.Equal(["user", "projects"], Keys(empty.Body));
-        Assert.Equal(["id", "email", "name", "platform_role"], Keys(empty.Body.GetProperty("user")));
-        Assert.Equal($$"""{"id":"{{user}}","email":"bruno@example.test","name":"Bruno","platform_role":"NONE"}""", empty.Body.GetProperty("user").GetRawText());
+        Assert.Equal(["id", "email", "name", "platform_role", "mfa_enabled"], Keys(empty.Body.GetProperty("user")));
+        Assert.Equal($$"""{"id":"{{user}}","email":"bruno@example.test","name":"Bruno","platform_role":"NONE","mfa_enabled":false}""", empty.Body.GetProperty("user").GetRawText());
         Assert.Equal(0, empty.Body.GetProperty("projects").GetArrayLength());
 
         // Criados fora de ordem: a lista sai por sort_order e nome.

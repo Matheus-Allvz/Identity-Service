@@ -120,7 +120,7 @@
         "tags": ["Autenticação"],
         "operationId": "enrollMySecondFactor",
         "summary": "Ligar o segundo fator ou trocar de aparelho (EP-55)",
-        "description": "Com a sessão aberta. Pede a senha e, se a conta já tem segundo fator, também `code`: o código do aplicativo ou um de recuperação, que fica gasto. Devolve o segredo do aparelho novo, pendente por 5 minutos e preso a esta sessão; o aparelho atual vale até `/api/v1/auth/me/mfa/confirm`. Repetir devolve o mesmo segredo e recomeça o prazo. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "description": "Com a sessão aberta. Pede a senha e, se a conta já tem segundo fator, também `code`: o código do aplicativo ou um de recuperação, que fica gasto. Devolve o segredo do aparelho novo, pendente por 5 minutos e preso a esta sessão; o aparelho atual vale até `/api/v1/auth/me/mfa/confirm`. Repetir devolve o mesmo segredo e recomeça o prazo. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -161,7 +161,7 @@
         "tags": ["Autenticação"],
         "operationId": "regenerateMyRecoveryCodes",
         "summary": "Gerar novos códigos de recuperação (EP-58)",
-        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Os códigos anteriores deixam de valer; o aparelho e as sessões continuam. Auditoria `MFA_RECOVERY_CODES_GENERATED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Os códigos anteriores deixam de valer; o aparelho e as sessões continuam. Auditoria `MFA_RECOVERY_CODES_GENERATED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -182,7 +182,7 @@
         "tags": ["Autenticação"],
         "operationId": "disableMySecondFactor",
         "summary": "Desligar o segundo fator (EP-58)",
-        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Apaga o segredo e os códigos e revoga as outras sessões; a atual continua. Recusado para `PLATFORM_ADMIN`, pelo papel no banco. Auditoria `MFA_DISABLED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Apaga o segredo e os códigos e revoga as outras sessões; a atual continua. Recusado para `PLATFORM_ADMIN`, pelo papel no banco. Auditoria `MFA_DISABLED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -634,7 +634,7 @@
           { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 320 } }
         ],
         "responses": {
-          "200": { "description": "Página de contas", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "name": { "type": "string" }, "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }, "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "pending_password_change": { "type": "boolean" }, "last_login_at": { "type": ["string", "null"], "format": "date-time", "description": "Último `LOGIN_SUCCESS` da auditoria; nulo se nunca entrou" }, "projects": { "type": "array", "items": { "type": "object", "properties": { "slug": { "type": "string" }, "role": { "enum": ["USER", "ADMIN"] } } } } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
+          "200": { "description": "Página de contas", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "name": { "type": "string" }, "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }, "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "pending_password_change": { "type": "boolean" }, "mfa_enabled": { "type": "boolean", "description": "Se a conta tem segundo fator ativo" }, "last_login_at": { "type": ["string", "null"], "format": "date-time", "description": "Último `LOGIN_SUCCESS` da auditoria; nulo se nunca entrou" }, "projects": { "type": "array", "items": { "type": "object", "properties": { "slug": { "type": "string" }, "role": { "enum": ["USER", "ADMIN"] } } } } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" }
@@ -963,7 +963,7 @@
         "tags": ["Governança"],
         "operationId": "resetUserSecondFactor",
         "summary": "Zerar o segundo fator de alguém (EP-57)",
-        "description": "Só `PLATFORM_ADMIN`, para outra pessoa. Apaga o segredo e os códigos de recuperação e revoga todas as sessões; o status da conta não muda. Conta sem segundo fator → `204` sem auditoria nem revogação, mas um cadastro em andamento é descartado. Auditoria `MFA_DISABLED`, com o administrador como autor.",
+        "description": "Só `PLATFORM_ADMIN`, para outra pessoa. Apaga o segredo e os códigos de recuperação e revoga todas as sessões; o status da conta não muda. Conta sem segundo fator → `204` sem auditoria nem revogação, mas o cadastro começado numa sessão aberta (`/api/v1/auth/me/mfa/enroll`) é descartado. O começado no login, preso ao `mfa_token` que a senha deu, segue até vencer. Auditoria `MFA_DISABLED`, com o administrador como autor.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -1123,12 +1123,13 @@
         "properties": {
           "user": {
             "type": "object",
-            "required": ["id", "email", "name", "platform_role"],
+            "required": ["id", "email", "name", "platform_role", "mfa_enabled"],
             "properties": {
               "id": { "$ref": "#/components/schemas/Uuid" },
               "email": { "type": "string" },
               "name": { "type": "string" },
-              "platform_role": { "$ref": "#/components/schemas/PlatformRole" }
+              "platform_role": { "$ref": "#/components/schemas/PlatformRole" },
+              "mfa_enabled": { "type": "boolean", "description": "Se a conta tem segundo fator ativo" }
             }
           },
           "projects": {

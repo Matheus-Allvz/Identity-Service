@@ -28,7 +28,7 @@ public static class MyProjectsEndpoint
         await using var tx = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
         var user = await dbContext.AccountWithLiveSession(authContext, timeProvider.GetUtcNow())
-            .Select(u => new { u.Id, u.Email, u.Name, u.PlatformRole })
+            .Select(u => new { u.Id, u.Email, u.Name, u.PlatformRole, MfaEnabled = u.MfaEnabledAt != null })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new ApiErrorException("ERR-AUTH-002", "Token de acesso ausente, inválido, expirado ou revogado");
 
@@ -45,7 +45,14 @@ public static class MyProjectsEndpoint
         httpContext.Response.Headers.Pragma = "no-cache";
         return Results.Ok(new
         {
-            user = new { id = user.Id.ToString("D"), email = user.Email, name = user.Name, platform_role = user.PlatformRole.ToString() },
+            user = new
+            {
+                id = user.Id.ToString("D"),
+                email = user.Email,
+                name = user.Name,
+                platform_role = user.PlatformRole.ToString(),
+                mfa_enabled = user.MfaEnabled
+            },
             projects = projects.Select(x => new
             {
                 slug = x.Project.Slug,
