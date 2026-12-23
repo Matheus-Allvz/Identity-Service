@@ -20,6 +20,8 @@ public class EntrarModel(
     {
         "senha-nova" => "Senha nova salva. Entre com ela.",
         "entrada-vencida" => "O tempo para digitar o código acabou, ou o login foi interrompido. Entre de novo com e-mail e senha.",
+        "aparelho-incerto" => "O aplicativo pode já estar cadastrado. Entre com e-mail e senha e use o código dele. "
+            + "Os códigos de recuperação podem ser gerados em Minha conta.",
         "codigos-esgotados" => "Foram códigos errados demais. Entre de novo com e-mail e senha.",
         _ => null
     };

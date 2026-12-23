@@ -8,7 +8,8 @@ public sealed record OpenedSession(GatewaySession Session, string Cookie);
 
 /// <summary>Abre e encerra a sessão do navegador, no gateway e no Identity juntos.</summary>
 public sealed class BrowserSession(
-    IIdentityClient identity, IGatewaySessions sessions, GatewaySettings settings, TimeProvider time, ILogger<BrowserSession> logger)
+    IIdentityClient identity, IGatewaySessions sessions, PendingLogins pendings, GatewaySettings settings, TimeProvider time,
+    ILogger<BrowserSession> logger)
 {
     /// <summary>
     /// O fim de todo login. Com os tokens já há uma sessão aberta no Identity: ou ela vira uma do gateway, no lugar da que o
@@ -54,9 +55,13 @@ public sealed class BrowserSession(
         }
     }
 
-    /// <summary>Encerra a sessão deste navegador, se houver. Redis fora lança, e o cookie fica: sem ele, ninguém mais a encerraria.</summary>
+    /// <summary>
+    /// Encerra a sessão deste navegador, se houver, e esquece o login pendente, com os códigos dele. Redis fora lança, e o cookie
+    /// da sessão fica: sem ele, ninguém mais a encerraria.
+    /// </summary>
     public async Task CloseAsync(HttpContext context)
     {
+        pendings.Drop(context);
         if (SessionCookie.Read(context.Request) is not { } cookie)
         {
             return;

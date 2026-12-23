@@ -8,10 +8,12 @@ public static class SessionCookie
     /// <summary>
     /// Lido do cabeçalho porque o <c>Request.Cookies</c> ignora maiúsculas: outro subdomínio plantaria <c>__secure-ma_sessao</c>,
     /// que o navegador não protege, e ele tomaria o lugar do verdadeiro. Com o nome repetido, vale o último: o navegador manda
-    /// antes o de caminho mais longo, e o verdadeiro tem o mais curto, <c>Path=/</c>.
+    /// antes o de caminho mais longo, e o verdadeiro tem o mais curto, <c>Path=/</c>. Só o espaço comum sai das pontas: com um
+    /// espaço Unicode na frente, o nome é outro, e o navegador também não o protege.
     /// </summary>
     public static string? Read(HttpRequest request, string name = Name) => request.Headers.Cookie
-        .SelectMany(header => (header ?? "").Split(';', StringSplitOptions.TrimEntries))
+        .SelectMany(header => (header ?? "").Split(';'))
+        .Select(cookie => cookie.Trim(' '))
         .LastOrDefault(cookie => cookie.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
 
     public static void Write(HttpResponse response, GatewaySettings settings, string value)

@@ -12,6 +12,7 @@ public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresA
 {
     private const int Waiting = 0, Delivered = 1, Discarded = 2;
     private int _state;
+    private readonly CancellationTokenSource _gone = new();
     private Func<Task>? _discard;
 
     public MfaChallenge Challenge => challenge;
@@ -20,7 +21,14 @@ public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresA
     public SemaphoreSlim Turn { get; } = new(1, 1);
     public MfaEnrollment? Enrollment { get; set; }
     public int Refusals { get; set; }
+
+    /// <summary>Um envio ficou sem resposta: o Identity pode já ter cadastrado o aparelho.</summary>
+    public bool Unsure { get; set; }
+
     public FirstAnswer? Answer { get; private set; }
+
+    /// <summary>Cancelado quando o login sai da memória: a pessoa desistiu, saiu, começou outro ou o prazo acabou.</summary>
+    public CancellationToken Gone => _gone.Token;
 
     internal DateTimeOffset ExpiresAt { get; set; } = expiresAt;
 
@@ -31,6 +39,7 @@ public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresA
 
     internal void Discard()
     {
+        _gone.Cancel();
         if (_discard != null && Interlocked.CompareExchange(ref _state, Discarded, Waiting) == Waiting)
         {
             _ = _discard();
@@ -115,7 +124,10 @@ public sealed class PendingLogins : IDisposable
         }
     }
 
-    /// <summary>Esquece o login pendente deste navegador, se houver, e apaga o cookie.</summary>
+    /// <summary>
+    /// Esquece o login pendente deste navegador, se houver, e apaga o cookie. Se ele já tinha saído, o navegador pode ter
+    /// começado outro em outra aba: a resposta de um envio antigo não apaga o cookie do novo.
+    /// </summary>
     public void Drop(HttpContext context)
     {
         if (SessionCookie.Read(context.Request, Name) is not { } cookie)
@@ -123,11 +135,15 @@ public sealed class PendingLogins : IDisposable
             return;
         }
 
-        context.Response.Cookies.Delete(Name, Options);
         lock (_logins)
         {
-            Remove(cookie);
+            if (!Remove(cookie))
+            {
+                return;
+            }
         }
+
+        context.Response.Cookies.Delete(Name, Options);
     }
 
     public void Dispose() => _timer.Dispose();
@@ -146,11 +162,14 @@ public sealed class PendingLogins : IDisposable
         }
     }
 
-    private void Remove(string cookie)
+    private bool Remove(string cookie)
     {
-        if (_logins.Remove(cookie, out var login))
+        if (!_logins.Remove(cookie, out var login))
         {
-            login.Discard();
+            return false;
         }
+
+        login.Discard();
+        return true;
     }
 }

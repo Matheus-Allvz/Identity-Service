@@ -110,7 +110,11 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
         new(Cliente(gateway ?? Gateway), ip);
 
     protected static HttpClient Cliente(WebApplicationFactory<Program> gateway) =>
-        new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
+        new(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+            RequestHeaderEncodingSelector = (_, _) => System.Text.Encoding.UTF8 // o navegador manda os bytes que o cookie tiver
+        })
         {
             BaseAddress = new Uri(gateway.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single().Replace("[::]", "127.0.0.1"))
         };
@@ -156,6 +160,9 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
 /// <summary>Uma resposta já lida.</summary>
 public sealed record Pagina(int Status, string? Destino, string Html, HttpResponseMessage Resposta)
 {
+    /// <summary>O HTML com os acentos no lugar dos códigos deles.</summary>
+    public string Texto => WebUtility.HtmlDecode(Html);
+
     public string Cabecalho(string nome) =>
         Resposta.Headers.TryGetValues(nome, out var valores) ? string.Join(", ", valores) : "";
 }

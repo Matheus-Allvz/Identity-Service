@@ -82,10 +82,17 @@ public abstract class TelasTests(TestcontainersFixture fixture) : GatewayTests(f
 
     protected static (int, string?) StatusEDestino(Pagina pagina) => (pagina.Status, pagina.Destino);
 
-    protected static void VoltaAoLogin(Navegador navegador, Pagina pagina, string aviso, string? voltar = null)
+    /// <param name="jaTinhaSaido">
+    /// O login já não estava na memória: a resposta não mexe no cookie, que pode ser de um login novo de outra aba. O antigo
+    /// não vale nada e some do navegador em 5 minutos.
+    /// </param>
+    protected static void VoltaAoLogin(Navegador navegador, Pagina pagina, string aviso, string? voltar = null, bool jaTinhaSaido = false)
     {
         Assert.Equal((302, $"/entrar?aviso={aviso}" + (voltar == null ? "" : "&voltar=" + Uri.EscapeDataString(voltar))), StatusEDestino(pagina));
-        Assert.DoesNotContain(Pendente, navegador.Cookies.Keys);
+        if (jaTinhaSaido)
+            Assert.DoesNotContain(Pendente, pagina.Cabecalho("Set-Cookie"));
+        else
+            Assert.DoesNotContain(Pendente, navegador.Cookies.Keys);
         Assert.DoesNotContain(Navegador.Sessao, navegador.Cookies.Keys);
     }
 

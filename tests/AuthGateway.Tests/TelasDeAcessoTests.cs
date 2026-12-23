@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AuthGateway.Tests;
@@ -233,7 +235,7 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
             await desiste.PreencherAsync(url, tela, ("Acao", "desistir"));
         };
         Assert.Equal(401, (await navegador.PreencherAsync(url, tela, ("Codigo", "000000"))).Status);
-        VoltaAoLogin(espera, await segundo!, "entrada-vencida");
+        VoltaAoLogin(espera, await segundo!, "entrada-vencida", jaTinhaSaido: true);
         Assert.Equal(1, Ponte.Chamadas("/mfa/confirm"));
     }
 
@@ -453,8 +455,8 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         await Gateway.DisposeAsync();
         await using var novo = SubirGateway();
         var depois = navegador.Trocar(Cliente(novo));
-        VoltaAoLogin(depois, await depois.PreencherAsync(url, tela, ("Codigo", "123456")), "entrada-vencida", Destino);
-        VoltaAoLogin(depois, await depois.GetAsync(url), "entrada-vencida", Destino);
+        VoltaAoLogin(depois, await depois.PreencherAsync(url, tela, ("Codigo", "123456")), "entrada-vencida", Destino, jaTinhaSaido: true);
+        VoltaAoLogin(depois, await depois.GetAsync(url), "entrada-vencida", Destino, jaTinhaSaido: true);
         var login = await depois.GetAsync("/entrar?aviso=entrada-vencida");
         Assert.Equal(200, login.Status);
         Assert.Contains("role=\"status\"", login.Html);
@@ -471,7 +473,7 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         var tela = await navegador.GetAsync(url);
         Assert.Equal(200, tela.Status);
         Relogio.Advance(TimeSpan.FromSeconds(1));
-        VoltaAoLogin(navegador, await navegador.PreencherAsync(url, tela, ("Codigo", Codigo(Admin))), "entrada-vencida");
+        VoltaAoLogin(navegador, await navegador.PreencherAsync(url, tela, ("Codigo", Codigo(Admin))), "entrada-vencida", jaTinhaSaido: true);
         Assert.Equal(0, Ponte.Chamadas("/mfa/verify"));
     }
 
@@ -507,8 +509,222 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         var guardado = Abrir(SegundoFator.NovoIp());
         guardado.Cookies[Pendente] = antigo;
         guardado.Cookies["__Host-ma_formulario"] = navegador.Cookies["__Host-ma_formulario"];
-        VoltaAoLogin(guardado, await guardado.PreencherAsync(url, tela, ("Codigo", Codigo(Admin))), "entrada-vencida", Destino);
+        VoltaAoLogin(guardado, await guardado.PreencherAsync(url, tela, ("Codigo", Codigo(Admin))), "entrada-vencida", Destino, jaTinhaSaido: true);
         Assert.Equal(0, Ponte.Chamadas("/mfa/verify"));
+    }
+
+    // ---- mais de uma aba, resposta perdida e saída ----
+
+    private Navegador OutraAba(Navegador navegador) => new(Cliente(Gateway), "198.51.100.20") { Cookies = new(navegador.Cookies) };
+
+    /// <summary>O navegador aceita o nome com um espaço destes na frente, de qualquer subdomínio: não é o <c>__Host-</c>.</summary>
+    [Theory]
+    [InlineData('\u2000')]
+    [InlineData('\u00A0')]
+    [InlineData('\u0085')]
+    [InlineData('\u3000')]
+    public async Task Cookie_plantado_com_espaco_unicode_nao_toma_o_lugar_do_verdadeiro(char espaco)
+    {
+        await CriarComSegundoFatorAsync();
+        await CriarAdminAsync("atacante@example.test");
+        var atacante = Abrir(SegundoFator.NovoIp());
+        await SenhaCertaAsync(atacante, "atacante@example.test");
+
+        // Sozinho não é login pendente nenhum.
+        var vitima = Abrir(SegundoFator.NovoIp());
+        vitima.Cookies[espaco + Pendente] = atacante.Cookies[Pendente];
+        Assert.Equal((302, "/entrar?aviso=entrada-vencida"), StatusEDestino(await vitima.GetAsync("/entrar/configurar")));
+
+        // Depois do verdadeiro, não o esconde.
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var url = await SenhaCertaAsync(navegador, Admin);
+        navegador.Cookies[espaco + Pendente] = "lixo";
+        Assert.Equal((302, "/"), StatusEDestino(await navegador.PreencherAsync(url, await navegador.GetAsync(url), ("Codigo", Codigo(Admin)))));
+        navegador.Cookies[espaco + Navegador.Sessao] = "lixo";
+        Assert.Equal(200, (await navegador.GetAsync("/")).Status);
+        var intruso = Abrir();
+        intruso.Cookies[espaco + Navegador.Sessao] = navegador.Cookies[Navegador.Sessao];
+        Assert.Equal((302, "/entrar"), StatusEDestino(await intruso.GetAsync("/")));
+    }
+
+    [Fact]
+    public async Task Resposta_de_um_envio_antigo_nao_apaga_o_login_novo_de_outra_aba()
+    {
+        await CriarComSegundoFatorAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var url = await SenhaCertaAsync(navegador, Admin);
+        var tela = await navegador.GetAsync(url);
+        var antiga = OutraAba(navegador);
+        await SenhaCertaAsync(navegador, Admin); // na aba nova: o login anterior sai
+
+        var resposta = await antiga.PreencherAsync(url, tela, ("Codigo", "123456"));
+        Assert.Equal((302, "/entrar?aviso=entrada-vencida"), StatusEDestino(resposta));
+        Assert.DoesNotContain(Pendente, resposta.Cabecalho("Set-Cookie"));
+        // Se a resposta mexesse no cookie, seria no do login novo, que segue valendo.
+        Assert.Equal((302, "/"), StatusEDestino(await navegador.PreencherAsync(url, await navegador.GetAsync(url), ("Codigo", Codigo(Admin)))));
+    }
+
+    [Theory]
+    [InlineData("/mfa/confirm")]
+    [InlineData("/me/projects")]
+    public async Task Desistir_durante_a_conclusao_mantem_a_sessao_que_ja_havia(string momento)
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var formulario = Navegador.Campos(await navegador.GetAsync("/entrar"), Admin, Senha);
+        await navegador.EntrarAsync(Email, Senha);
+        var url = (await navegador.PostAsync("/entrar", formulario)).Destino!;
+        var tela = await navegador.GetAsync(url);
+        LerAparelho(Admin, tela);
+        var outraAba = OutraAba(navegador);
+        Ponte.Depois = async rota =>
+        {
+            if (rota.EndsWith(momento))
+                Assert.Equal((302, "/entrar"), StatusEDestino(await outraAba.PreencherAsync(url, tela, ("Acao", "desistir"))));
+        };
+        var pronto = await navegador.PreencherAsync(url, tela, ("Codigo", Codigo(Admin)));
+        Ponte.Depois = _ => Task.CompletedTask;
+        Assert.Equal(10, Recuperacao(pronto).Length); // o aparelho já ficou cadastrado
+        Assert.Contains("entre de novo", pronto.Html);
+        Assert.Contains("Pessoa Teste", (await navegador.GetAsync("/")).Html);
+        Assert.Single(SessoesNoRedis());
+        Assert.Equal(1, await SessoesNoIdentityAsync());
+    }
+
+    [Fact]
+    public async Task Sair_esquece_o_login_pendente_e_os_codigos_dele()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador);
+        var codigo = Codigo(Admin);
+        Assert.Equal(10, Recuperacao(await navegador.PreencherAsync(url, tela, ("Codigo", codigo))).Length);
+        var guardado = OutraAba(navegador);
+        await navegador.SairAsync();
+        Assert.DoesNotContain(Pendente, navegador.Cookies.Keys);
+
+        // Nem com os cookies de antes.
+        foreach (var aba in new[] { navegador, guardado })
+        {
+            var repetido = await aba.PreencherAsync(url, tela, ("Codigo", codigo));
+            Assert.Equal((302, "/entrar?aviso=entrada-vencida"), StatusEDestino(repetido));
+            Assert.Empty(Recuperacao(repetido));
+        }
+
+        Assert.Empty(SessoesNoRedis());
+    }
+
+    [Fact]
+    public async Task Confirm_sem_resposta_que_ja_valeu_leva_ao_login_com_o_aviso_do_aplicativo()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador, voltar: Destino);
+        // Uma recusa comum, antes, não muda nada.
+        Assert.Equal(401, (await navegador.PreencherAsync(url, tela, ("Codigo", "123456"))).Status);
+        Ponte.Depois = rota => rota.EndsWith("/mfa/confirm") ? throw new HttpRequestException("a resposta se perdeu") : Task.CompletedTask;
+        var codigo = Codigo(Admin);
+        Assert.Equal(503, (await navegador.PreencherAsync(url, tela, ("Codigo", codigo))).Status);
+        Ponte.Depois = _ => Task.CompletedTask;
+
+        var recusado = await navegador.PreencherAsync(url, tela, ("Codigo", codigo));
+        VoltaAoLogin(navegador, recusado, "aparelho-incerto", Destino);
+        var login = await navegador.GetAsync(recusado.Destino!);
+        Assert.Contains("role=\"status\"", login.Html);
+        Assert.Contains("Minha conta", login.Html);
+        Assert.Contains("código dele", login.Texto);
+        url = await SenhaCertaAsync(navegador, Admin);
+        Assert.Equal("/entrar/codigo", url);
+        Assert.Equal((302, "/"), StatusEDestino(await navegador.PreencherAsync(url, await navegador.GetAsync(url), ("Codigo", Codigo(Admin)))));
+    }
+
+    [Fact]
+    public async Task Confirm_que_nao_chegou_ao_identity_pode_ser_reenviado()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador);
+        Ponte.Fora = rota => rota.EndsWith("/mfa/confirm");
+        var codigo = Codigo(Admin);
+        Assert.Equal(503, (await navegador.PreencherAsync(url, tela, ("Codigo", codigo))).Status);
+        Ponte.Fora = _ => false;
+        Assert.Equal(10, Recuperacao(await navegador.PreencherAsync(url, tela, ("Codigo", codigo))).Length);
+    }
+
+    /// <summary>
+    /// O login vence entre a procura e a entrega. O instante é curto demais para acertar de fora: o encerramento é chamado
+    /// direto, com o login ainda na tabela.
+    /// </summary>
+    [Fact]
+    public async Task Sessao_ja_encerrada_nao_e_entregue_ao_envio_repetido()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador);
+        var pedido = new Microsoft.AspNetCore.Http.DefaultHttpContext().Request;
+        pedido.Headers.Cookie = $"{Pendente}={navegador.Cookies[Pendente]}";
+        var login = Gateway.Services.GetRequiredService<PendingLogins>().Find(pedido)!;
+        var codigo = Codigo(Admin);
+        using var fechar = new CancellationTokenSource();
+        Ponte.Depois = async rota =>
+        {
+            if (!rota.EndsWith("/mfa/confirm"))
+                return;
+            await fechar.CancelAsync();
+            Assert.True(await EsperarAsync(() => Task.FromResult(Desistencias.Total > 0)));
+        };
+        var fechado = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["Codigo"] = codigo, [Navegador.Token] = Navegador.LerToken(tela) })
+        };
+        fechado.Headers.Add("Origin", Publico);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => navegador.EnviarAsync(fechado, [], fechar.Token));
+        Assert.True(await EsperarAsync(() => Task.FromResult(login.Answer != null)));
+        typeof(PendingLogin).GetMethod("Discard", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(login, null);
+
+        VoltaAoLogin(navegador, await navegador.PreencherAsync(url, tela, ("Codigo", codigo)), "entrada-vencida");
+        Assert.True(await EsperarAsync(async () => SessoesNoRedis().Length == 0 && await SessoesNoIdentityAsync() == 0));
+    }
+
+    [Theory]
+    [InlineData("projetos")]
+    [InlineData("redis")]
+    public async Task Codigo_certo_cuja_sessao_nao_abre_encerra_o_login_pendente(string fora)
+    {
+        await CriarComSegundoFatorAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var url = await SenhaCertaAsync(navegador, Admin);
+        var tela = await navegador.GetAsync(url);
+        if (fora == "projetos")
+            Ponte.Fora = rota => rota.EndsWith("/me/projects");
+        else
+            Pausa.AntesDeCriar = () => throw new StackExchange.Redis.RedisConnectionException(StackExchange.Redis.ConnectionFailureType.UnableToConnect, "fora");
+        Assert.Equal(503, (await navegador.PreencherAsync(url, tela, ("Codigo", Codigo(Admin)))).Status);
+        Assert.DoesNotContain(Pendente, navegador.Cookies.Keys);
+        Assert.Equal(0, await SessoesNoIdentityAsync());
+
+        // O mfa_token já foi gasto: insistir só daria "código incorreto".
+        (Ponte.Fora, Pausa.AntesDeCriar) = (_ => false, () => { });
+        Assert.Equal((302, "/entrar?aviso=entrada-vencida"), StatusEDestino(await navegador.PreencherAsync(url, tela, ("Codigo", Codigo(Admin)))));
+        Assert.Equal(1, Ponte.Chamadas("/mfa/verify"));
+    }
+
+    [Fact]
+    public async Task Prazo_do_login_pendente_conta_do_envio_e_nao_da_resposta()
+    {
+        await CriarComSegundoFatorAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        Ponte.Depois = rota =>
+        {
+            if (rota.EndsWith("/auth/login"))
+                Relogio.Advance(TimeSpan.FromSeconds(8));
+            return Task.CompletedTask;
+        };
+        var url = await SenhaCertaAsync(navegador, Admin);
+        Relogio.Advance(TimeSpan.FromSeconds(291));
+        Assert.Equal(200, (await navegador.GetAsync(url)).Status);
+        Relogio.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal((302, "/entrar?aviso=entrada-vencida"), StatusEDestino(await navegador.GetAsync(url)));
     }
 
     // ---- senha temporária ----
@@ -830,9 +1046,10 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         var navegador = Abrir();
         foreach (var (aviso, texto) in new[]
                  {
-                     ("senha-nova", "Senha nova salva"), ("entrada-vencida", "Entre de novo"), ("codigos-esgotados", "errados demais")
+                     ("senha-nova", "Senha nova salva"), ("entrada-vencida", "Entre de novo"), ("codigos-esgotados", "errados demais"),
+                     ("aparelho-incerto", "pode já estar cadastrado")
                  })
-            Assert.Contains(texto, (await navegador.GetAsync("/entrar?aviso=" + aviso)).Html);
+            Assert.Contains(texto, (await navegador.GetAsync("/entrar?aviso=" + aviso)).Texto);
         foreach (var texto in new[] { "Ligue+para+0800", "senha-nova&aviso=x", "" })
         {
             var tela = await navegador.GetAsync("/entrar?aviso=" + texto);

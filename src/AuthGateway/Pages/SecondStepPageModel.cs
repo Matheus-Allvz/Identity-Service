@@ -78,7 +78,13 @@ public abstract class SecondStepPageModel(IAntiforgery antiforgery, GatewaySetti
         var limited = answer.Code == IdentityClient.LimitReached;
         if (answer.Status == IdentityStatus.Unavailable && !limited)
         {
+            login.Unsure = login.Challenge.Enroll;
             return Reject(StatusCodes.Status503ServiceUnavailable, Unavailable);
+        }
+
+        if (login.Unsure && !limited)
+        {
+            return StartOver("aparelho-incerto");
         }
 
         // O Identity responde igual ao código errado e ao token que já não serve: quem conta os envios é o gateway.
@@ -97,7 +103,12 @@ public abstract class SecondStepPageModel(IAntiforgery antiforgery, GatewaySetti
         IdentityResult<OpenedSession> result;
         try
         {
-            result = await browser.OpenAsync(HttpContext, accepted.Tokens, CancellationToken.None);
+            result = await browser.OpenAsync(HttpContext, accepted.Tokens, login.Gone);
+        }
+        catch (OperationCanceledException)
+        {
+            // Desistiu durante a chamada: a sessão que o navegador já tinha continua.
+            result = new(IdentityStatus.Refused);
         }
         catch (Exception ex) when (ex is RedisException or RedisTimeoutException)
         {
