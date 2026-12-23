@@ -13,7 +13,7 @@ public enum LoginAttemptTreatment
     /// <summary>Confere o bloqueio: destrava se o prazo venceu, senão recusa como bloqueada.</summary>
     CheckLock,
 
-    /// <summary>Confere a senha; com a senha certa responde <c>ERR-AUTH-004</c>.</summary>
+    /// <summary>Confere a senha, se a conta não está no teto de falhas; com a senha certa responde <c>ERR-AUTH-004</c>.</summary>
     RejectAsSuspended,
 
     /// <summary>Tratada como inexistente: verificação fictícia + <c>ERR-AUTH-001</c>, sem contador, antes do bloco <c>LOCKED</c>.</summary>
@@ -45,7 +45,7 @@ public enum ReactivationPath
 public static class AccountStatusRule
 {
     // Conjuntos da tabela-verdade do §4.6.1. DELETED não está em nenhum: nada o trata como conta utilizável.
-    private static readonly UserStatus[] CountsFailureStatuses = [UserStatus.ACTIVE, UserStatus.LOCKED];
+    private static readonly UserStatus[] LockableStatuses = [UserStatus.ACTIVE, UserStatus.LOCKED];
     private static readonly UserStatus[] SessionStatuses = [UserStatus.ACTIVE, UserStatus.LOCKED];
     private static readonly UserStatus[] CodeStatuses = [UserStatus.ACTIVE, UserStatus.LOCKED];
     private static readonly UserStatus[] ListedStatuses = [UserStatus.ACTIVE, UserStatus.LOCKED, UserStatus.SUSPENDED];
@@ -65,8 +65,11 @@ public static class AccountStatusRule
         _ => throw Unknown(status)
     };
 
-    /// <summary>Linha 2: uma senha errada conta no contador de falhas (e pode levar a <c>LOCKED</c>)?</summary>
-    public static bool CountsPasswordFailure(UserStatus status) => In(status, CountsFailureStatuses);
+    /// <summary>
+    /// Linha 2: no teto de falhas, a conta vira <c>LOCKED</c>? <c>SUSPENDED</c> também conta a falha e respeita os dois limites
+    /// (ADR-27 §2.5), mas nunca muda de estado por isso.
+    /// </summary>
+    public static bool LocksAtFailureLimit(UserStatus status) => In(status, LockableStatuses);
 
     /// <summary>Linha 3: pode renovar a sessão e passar no <c>CheckUserAsync</c>?</summary>
     public static bool CanUseSession(UserStatus status) => In(status, SessionStatuses);

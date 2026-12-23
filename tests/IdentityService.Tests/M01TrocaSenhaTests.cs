@@ -394,10 +394,10 @@ public class M01TrocaSenhaTests
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
         Assert.Equal((3, "ACTIVE"), await StateAsync(userId));
 
-        // Conta suspensa: senha errada → 401 sem mexer no contador; senha certa → 403 ERR-AUTH-004.
-        await ExecAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{normalId}'");
+        // Conta suspensa: senha errada → 401 e conta a falha (T-014d); senha certa → 403 ERR-AUTH-004.
+        await ExecAsync($"UPDATE user_account SET status = 'SUSPENDED', failed_login_attempts = 0 WHERE id = '{normalId}'");
         Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, normalEmail, "SenhaErrada123!xyz", NewPassword)).StatusCode);
-        Assert.Equal((3, "SUSPENDED"), await StateAsync(normalId));
+        Assert.Equal((1, "SUSPENDED"), await StateAsync(normalId));
         var suspended = await ChangeAsync(client, normalEmail, normalPassword, NewPassword);
         Assert.Equal(HttpStatusCode.Forbidden, suspended.StatusCode);
         Assert.Equal("ERR-AUTH-004", await CodeAsync(suspended));
