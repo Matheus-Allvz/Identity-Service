@@ -92,7 +92,7 @@ public static class RecoverAccountCommand
                 return 2;
             }
 
-            error.WriteLine($"{Name}: a senha temporária acima só aparece agora. Troque-a em POST /api/v1/auth/change-password antes de entrar.");
+            error.WriteLine($"{Name}: a senha temporária acima só aparece agora. Troque-a em /trocar-senha, no portal, antes de entrar.");
         }
 
         error.WriteLine($"{Name}: segundo fator zerado, conta destravada e {done.Sessions} sessão(ões) revogada(s).");

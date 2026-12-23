@@ -1143,6 +1143,8 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.False(await _redis.KeyExistsAsync($"invite:code:{conta.Id}"));
 
         Assert.Equal(0, await ComandoLocalAsync(conta, output, error));
+        Assert.Contains("Troque-a em /trocar-senha, no portal,", error.ToString());
+        Assert.DoesNotContain("/api/", error.ToString());
         Assert.Equal("ERR-AUTH-011", (await LoginAsync(conta, output.ToString().Trim())).Code);
     }
 
