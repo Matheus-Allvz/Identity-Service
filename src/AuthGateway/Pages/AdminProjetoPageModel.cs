@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text.Json;
 using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +8,7 @@ namespace AuthGateway.Pages;
 
 /// <summary>O que as telas de criar, editar e suspender um projeto têm em comum (EP-52).</summary>
 public abstract class AdminProjetoPageModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier,
-    AccountChanges changes, IIdentityClient identity) : AdminPageModel(antiforgery, settings, verifier, changes, identity)
+    AccountChanges changes, IIdentityClient identity) : AdminAcessoPageModel(antiforgery, settings, verifier, changes, identity)
 {
     private const string MayHaveHappened = " A mudança pode já ter valido: confira na lista de projetos antes de repetir.";
 
@@ -22,13 +20,6 @@ public abstract class AdminProjetoPageModel(IAntiforgery antiforgery, GatewaySet
 
     /// <summary>O cursor começa no primeiro campo quando a tela é só o formulário.</summary>
     public bool SoFormulario => Projeto == null;
-
-    protected static string UrlOf(AdminProject project, string? aviso = null) =>
-        $"{Projects}/{project.Id:D}" + (aviso == null ? "" : "?aviso=" + aviso);
-
-    /// <summary>O que a pessoa digitou neste campo ou, se ele não veio, o que está salvo.</summary>
-    public string? Valor(string campo, string? salvo) =>
-        HttpMethods.IsPost(Request.Method) && Request.Form.TryGetValue(campo, out var typed) ? typed.ToString() : salvo;
 
     /// <summary>Preenche <see cref="Projeto"/>. O endereço só é procurado depois de saber que a pessoa administra.</summary>
     protected async Task<IActionResult?> LoadProjectAsync(Guid id) =>
@@ -70,7 +61,7 @@ public abstract class AdminProjetoPageModel(IAntiforgery antiforgery, GatewaySet
     {
         (IdentityClient.AlreadyInUse, _) => Reject(StatusCodes.Status409Conflict, "Este identificador já é de outro projeto. Escolha outro.", "Slug"),
         (IdentityClient.InvalidRequest, "slug") => Invalid("Use de 2 a 40 letras minúsculas sem acento, números ou hífens, sem hífen no começo.", "Slug"),
-        (IdentityClient.InvalidRequest, "name") => Invalid("Use de 2 a 160 caracteres, sem caracteres invisíveis.", "Nome"),
+        (IdentityClient.InvalidRequest, "name") => Invalid(InvalidName, "Nome"),
         (IdentityClient.InvalidRequest, "url") => Invalid(InvalidUrl, "Endereco"),
         (IdentityClient.InvalidRequest, "icon") => Invalid("Use até 64 caracteres, sem caracteres invisíveis.", "Icone"),
         (IdentityClient.InvalidRequest, "sort_order") => Invalid(InvalidOrder, "Ordem"),
@@ -84,7 +75,4 @@ public abstract class AdminProjetoPageModel(IAntiforgery antiforgery, GatewaySet
         $"Use um endereço completo, com https:// no começo e dentro de {Dominio}, sem espaço nem #. O do próprio portal não serve.";
 
     private PageResult Invalid(string error, string? field) => Reject(StatusCodes.Status422UnprocessableEntity, error, field);
-
-    /// <summary>A impressão do que está salvo, para notar a mudança feita por outra pessoa enquanto a tela estava aberta.</summary>
-    protected static string VersionOf(AdminProject project) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(project.Data)));
 }

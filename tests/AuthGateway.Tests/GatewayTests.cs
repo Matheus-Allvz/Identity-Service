@@ -279,6 +279,9 @@ public sealed class PonteDoIdentity : DelegatingHandler
 {
     public ConcurrentQueue<(string Rota, string[] ForwardedFor)> Pedidos { get; } = new();
 
+    /// <summary>Cada endereço pedido, com a parte depois do <c>?</c>.</summary>
+    public ConcurrentQueue<string> Enderecos { get; } = new();
+
     /// <summary>Rota que não responde: cai na hora ou, com <see cref="Lenta"/>, só quando o gateway desiste.</summary>
     public Func<string, bool> Fora { get; set; } = _ => false;
     public bool Lenta { get; set; }
@@ -310,6 +313,7 @@ public sealed class PonteDoIdentity : DelegatingHandler
     {
         var rota = request.RequestUri!.AbsolutePath;
         Pedidos.Enqueue((rota, request.Headers.TryGetValues("X-Forwarded-For", out var ips) ? ips.ToArray() : []));
+        Enderecos.Enqueue(request.RequestUri.PathAndQuery);
         if (Corpo(rota) is { } corpo)
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = corpo };
         if (Resposta(rota) is { } resposta)

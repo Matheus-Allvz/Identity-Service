@@ -15,7 +15,7 @@ public class AdminProjetoSuspenderModel(IAntiforgery antiforgery, GatewaySetting
 
     public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? (Projeto!.Active ? Page() : Redirect(UrlOf(Projeto)));
 
-    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Project, [], async (_, change, print) =>
+    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, [], async (_, change, print) =>
     {
         // Já suspenso por outra pessoa, o Identity responde o mesmo e não registra nada.
         var answer = await Identity.SetProjectStatusAsync(Sessao, Id, active: false, ClientIp);

@@ -50,6 +50,24 @@ public sealed record ProjectData(string Name, string Url, string Icon, int SortO
 /// <summary>Um projeto como o painel o vê, ativo ou suspenso.</summary>
 public sealed record AdminProject(Guid Id, string Slug, ProjectData Data, bool Active);
 
+public enum PersonStatus
+{
+    Active,
+
+    /// <summary>Muitas senhas erradas: ninguém entra nela até o prazo da trava acabar.</summary>
+    Locked,
+    Suspended
+}
+
+/// <summary>Uma conta como o painel a vê. O Identity não lista as excluídas.</summary>
+/// <param name="Pending">Ainda não criou a própria senha: espera o convite ou a senha temporária.</param>
+/// <param name="Access">O papel em cada projeto liberado, pelo <c>slug</c>, inclusive nos suspensos.</param>
+public sealed record Person(Guid Id, string Email, string Name, bool IsAdmin, PersonStatus Status, bool Pending, bool MfaEnabled,
+    IReadOnlyDictionary<string, string> Access);
+
+/// <param name="InviteSent">Falso: o envio de e-mails está desligado no Identity.</param>
+public sealed record CreatedPerson(Guid Id, bool InviteSent);
+
 /// <summary>As rotas do Identity que o gateway usa. O IP do cliente é obrigatório: é por ele que o Identity conta as tentativas.</summary>
 public interface IIdentityClient
 {
@@ -120,6 +138,26 @@ public interface IIdentityClient
 
     /// <summary>EP-52: suspende ou reativa.</summary>
     Task<IdentityResult<AdminProject>> SetProjectStatusAsync(GatewaySession session, Guid projectId, bool active, IPAddress clientIp);
+
+    /// <summary>EP-54: todas as contas, em ordem de nome.</summary>
+    Task<IdentityResult<IReadOnlyList<Person>>> ListPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-54: cria a conta e manda o convite.</summary>
+    /// <param name="ownPassword">A de quem está criando, só para criar administrador; em conta comum, o Identity recusa o pedido com ela.</param>
+    Task<IdentityResult<CreatedPerson>> CreatePersonAsync(GatewaySession session, string email, string name, bool admin, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-33.</summary>
+    Task<IdentityResult<string>> RenamePersonAsync(GatewaySession session, Guid personId, string name, IPAddress clientIp);
+
+    /// <summary>EP-54: outro código, que substitui o anterior.</summary>
+    /// <param name="ownPassword">A de quem está reenviando, só se a conta é de administrador.</param>
+    Task<IdentityResult<string>> ResendInviteAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-53: libera o projeto ou troca o papel nele.</summary>
+    Task<IdentityResult<string>> SetAccessAsync(GatewaySession session, Guid projectId, Guid personId, string role, IPAddress clientIp);
+
+    /// <summary>EP-53.</summary>
+    Task<IdentityResult<string>> RemoveAccessAsync(GatewaySession session, Guid projectId, Guid personId, IPAddress clientIp);
 }
 
 public sealed class IdentityClient(HttpClient http, GatewaySettings settings, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
@@ -132,7 +170,9 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
     public const string WrongCode = "ERR-AUTH-012";
     public const string AlreadyInUse = "ERR-CTX-005";
     public const string NotFound = "ERR-CTX-008";
+    public const string NotAllowed = "ERR-CTX-007";
     public const string ProtectedAccount = "ERR-CTX-009";
+    public const string DependencyDown = "ERR-SYS-002";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -151,6 +191,10 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
     private sealed record SessionsBody(List<SessionBody> Items);
     private sealed record SessionBody(Guid SessionId, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt, bool Current, string? OriginIp = null);
     private sealed record AdminProjectBody(Guid Id, string Slug, string Name, string Url, string Icon, int SortOrder, string Status);
+    private sealed record PeopleBody(List<PersonBody> Items, int TotalPages);
+    private sealed record PersonBody(Guid Id, string Email, string Name, string PlatformRole, string Status, bool PendingPasswordChange, bool MfaEnabled, List<AccessBody> Projects);
+    private sealed record AccessBody(string Slug, string Role);
+    private sealed record CreatedBody(Guid Id, bool InviteSent);
     private sealed record ProblemBody(string? Code = null, string? Field = null);
 
     public Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct)
@@ -206,7 +250,7 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
                 }
             }
 
-            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", valid, user.MfaEnabled);
+            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == Administrator, valid, user.MfaEnabled);
         }, ct);
 
     public Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct)
@@ -271,6 +315,68 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
 
     public Task<IdentityResult<AdminProject>> SetProjectStatusAsync(GatewaySession session, Guid projectId, bool active, IPAddress clientIp) =>
         ActAsync(HttpMethod.Patch, $"{Projects}/{projectId:D}", new { status = active ? Active : "SUSPENDED" }, session, clientIp, ReadProject);
+
+    // ponytail: lê a lista inteira, de 100 em 100, também para a ficha de uma pessoa, porque o Identity não tem rota por id. Com
+    // centenas de contas, criá-la. A busca é feita aqui, e não no ?q=: o nome ou o e-mail iria para o log de pedidos do Identity.
+    public async Task<IdentityResult<IReadOnlyList<Person>>> ListPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct)
+    {
+        var people = new List<Person>();
+        for (var page = 1; ; page++)
+        {
+            var answer = await SendAsync(HttpMethod.Get, $"{Users}?page_size=100&page={page}", null, session.AccessToken, clientIp, 5, ReadPeople, ct);
+            if (answer.Value is not { } found)
+            {
+                return new(answer.Status, Code: answer.Code, CorrelationId: answer.CorrelationId);
+            }
+
+            people.AddRange(found.People);
+            if (page >= found.Pages)
+            {
+                return new(IdentityStatus.Ok, people);
+            }
+        }
+    }
+
+    public Task<IdentityResult<CreatedPerson>> CreatePersonAsync(
+        GatewaySession session, string email, string name, bool admin, string? ownPassword, IPAddress clientIp)
+    {
+        var body = WithPassword(ownPassword);
+        (body["email"], body["name"], body["platform_role"]) = (email, name, admin ? Administrator : "NONE");
+        return ActAsync(HttpMethod.Post, Users, body, session, clientIp, json =>
+        {
+            var (id, inviteSent) = Read<CreatedBody>(json);
+            return new CreatedPerson(id, inviteSent);
+        });
+    }
+
+    public Task<IdentityResult<string>> RenamePersonAsync(GatewaySession session, Guid personId, string name, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Patch, $"{Users}/{personId:D}", new { name }, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> ResendInviteAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/invite", WithPassword(ownPassword), session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> SetAccessAsync(GatewaySession session, Guid projectId, Guid personId, string role, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Put, Access(projectId, personId), new { role }, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> RemoveAccessAsync(GatewaySession session, Guid projectId, Guid personId, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, Access(projectId, personId), null, session, clientIp, _ => "");
+
+    private const string Users = "/api/v1/users";
+    private const string Administrator = "PLATFORM_ADMIN";
+
+    private static string Access(Guid projectId, Guid personId) => $"{Projects}/{projectId:D}/access/{personId:D}";
+
+    private static Dictionary<string, string> WithPassword(string? ownPassword) => ownPassword == null ? [] : new() { ["current_password"] = ownPassword };
+
+    private sealed record PeoplePage(List<Person> People, int Pages);
+
+    // Situação que esta versão não conhece lança, e a resposta vale como nenhuma.
+    private static PeoplePage ReadPeople(string json)
+    {
+        var body = Read<PeopleBody>(json);
+        return new([.. body.Items.Select(p => new Person(p.Id, p.Email, p.Name, p.PlatformRole == Administrator, Enum.Parse<PersonStatus>(p.Status, ignoreCase: true),
+            p.PendingPasswordChange, p.MfaEnabled, p.Projects.ToDictionary(a => a.Slug, a => a.Role)))], body.TotalPages);
+    }
 
     private const string Projects = "/api/v1/projects";
     private const string Active = "ACTIVE";

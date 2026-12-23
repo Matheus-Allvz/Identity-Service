@@ -1,0 +1,25 @@
+@page "/admin/pessoas/{id:guid}/projetos/{projeto:guid}/remover"
+@model AdminAcessoRemoverModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Remover o acesso" : "Erro ao remover o acesso";
+}
+<h1>Remover o acesso?</h1>
+@if (Model.Pessoa != null)
+{
+    <p class="valor"><strong>@Model.Pessoa.Name</strong> (@Model.Pessoa.Email) deixa de entrar em <strong>@Model.Projeto!.Data.Name</strong> em até um minuto. Uma conexão contínua já aberta, como a de um painel ao vivo, pode durar até uma hora.</p>
+    @if (Model.Papel != null)
+    {
+        <p>Hoje entra como <strong>@AdminAcessoPageModel.NomeDoPapel(Model.Papel)</strong>. Para devolver o acesso, é só liberar de novo.</p>
+    }
+    @if (Model.Pessoa.IsAdmin)
+    {
+        <p>Como administra o portal, continua entrando em todos os projetos ativos, mesmo sem este acesso.</p>
+    }
+}
+<partial name="_ErroGeral" />
+<form method="post">
+    <input type="hidden" name="Visto" value="@Model.PapelVisto">
+    <button type="submit">Remover acesso</button>
+</form>
+<p class="saida"><a href="@Model.Volta">Cancelar</a></p>

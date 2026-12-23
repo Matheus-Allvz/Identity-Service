@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AuthGateway.Pages;
 
-/// <summary>Um projeto: editar, reativar e o trecho do Caddy (EP-52). Suspender tem tela própria, porque tira o acesso de todos.</summary>
+/// <summary>Um projeto: editar, reativar, quem tem acesso e o trecho do Caddy (EP-52 e EP-53). Suspender tem tela própria, porque tira o acesso de todos.</summary>
 public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier, AccountChanges changes,
     IIdentityClient identity) : AdminProjetoPageModel(antiforgery, settings, verifier, changes, identity)
 {
@@ -18,7 +18,7 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
     /// O que a pessoa viu salvo. Depois de um erro continua a de antes, senão a mudança de outra pessoa passaria por vista; só
     /// avança quando a tela a mostra.
     /// </summary>
-    public string? Versao => Projeto == null || !Mudou ? Valor("Versao", Projeto == null ? null : VersionOf(Projeto)) : VersionOf(Projeto);
+    public string? Versao => Projeto == null || !Mudou ? Valor("Versao", Projeto == null ? null : VersionOf(Projeto.Data)) : VersionOf(Projeto.Data);
 
     /// <summary>O bloco do que está salvo, nunca do que foi digitado; nulo se o endereço não serve para o login.</summary>
     public string? Trecho => Projeto == null ? null : CaddySite.Snippet(Projeto.Slug, Projeto.Data.Url, Settings);
@@ -29,17 +29,32 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
         "criado" => "Projeto criado. Para colocá-lo atrás do login, leve o trecho abaixo ao Caddy.",
         "salvo" => "Alterações salvas. O portal as mostra em até um minuto. Se o endereço mudou, atualize também o Caddy.",
         "suspenso" => "Projeto suspenso. Quem estava nele perde o acesso em até um minuto.",
+        "acesso" => "Acesso salvo. Ele vale em até um minuto.",
+        "removido" => "Acesso removido. Ele para de valer em até um minuto.",
         "reativado" => "Projeto reativado. Quem tinha acesso volta a entrar em até um minuto.",
         _ => null
     };
 
-    protected override async Task<IActionResult?> EnterAsync() => await base.EnterAsync() ?? await LoadProjectAsync(Id);
+    public override IReadOnlyList<Acesso> Acessos => Projeto == null ? [] :
+        [.. Pessoas.Where(p => p.Access.ContainsKey(Projeto.Slug)).Select(p => new Acesso(p.Id, p.Name, UrlOf(p),
+            (p.Status == PersonStatus.Suspended ? "Suspensa · " : "") + (p.IsAdmin ? "Administra o portal · " : "") + p.Email,
+            p.Access[Projeto.Slug], UrlToRemove(p, Projeto) + "?de=projeto"))];
+
+    public override IReadOnlyList<(string Valor, string Texto)> ParaLiberar => Projeto == null ? [] :
+        [.. Pessoas.Where(p => !p.Access.ContainsKey(Projeto.Slug)).Select(p => (p.Id.ToString(), $"{p.Name} ({p.Email}{(p.IsAdmin ? ", administra o portal" : "")})"))];
+
+    protected override async Task<IActionResult?> EnterAsync() => await base.EnterAsync() ?? await LoadProjectAsync(Id) ?? await LoadPeopleAsync();
 
     public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? Page();
 
-    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Project, ["Acao", "Nome", "Endereco", "Icone", "Ordem", "Versao"], async (form, change, print) =>
+    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Acao", "Nome", "Endereco", "Icone", "Ordem", "Versao", .. AccessFields], async (form, change, print) =>
     {
         var project = Projeto!;
+        if (form["Acao"].ToString() is Grant or ChangeRole)
+        {
+            return await SetAccessAsync(FindPerson(form["Alvo"]), project, "Escolha uma pessoa da lista.", UrlOf(project, "acesso"), form, change, print);
+        }
+
         if (form["Acao"] == "reativar")
         {
             var status = await Identity.SetProjectStatusAsync(Sessao, project.Id, active: true, ClientIp);
@@ -58,7 +73,7 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
         }
 
         // ponytail: entre esta leitura e a gravação cabe outra mudança, por milissegundos; se incomodar, versão no PATCH do Identity.
-        if (form["Versao"] != VersionOf(project))
+        if (form["Versao"] != VersionOf(project.Data))
         {
             Mudou = true;
             return Reject(StatusCodes.Status409Conflict,

@@ -15,31 +15,49 @@
     {
         <p class="aviso" role="status">@Model.Aviso</p>
     }
-    <section aria-labelledby="titulo-dados">
-        <h2 id="titulo-dados">Dados</h2>
-        @if (Model.Mudou)
-        {
-            var salvo = Model.Projeto!.Data;
-            <p>Salvo agora:</p>
-            <ul class="valor">
-                <li>Nome: @salvo.Name</li>
-                <li>Endereço: @salvo.Url</li>
-                <li>Ícone: @(salvo.Icon.Length == 0 ? "nenhum" : salvo.Icon)</li>
-                <li>Ordem: @salvo.SortOrder</li>
-            </ul>
-        }
-        @if (Model.Projeto != null)
-        {
-            <p>Identificador: <code class="valor">@Model.Projeto.Slug</code>. Ele não muda.</p>
-        }
-        <form method="post" class="campos">
-            <input type="hidden" name="Versao" value="@Model.Versao">
-            <partial name="_CamposProjeto" />
-            <button type="submit">Salvar</button>
-        </form>
-    </section>
+    @if (Model.Projeto == null && !Model.Digitou("Nome"))
+    {
+        <p><a href="/admin/projetos/@Model.Id">Abrir o projeto de novo</a></p>
+    }
+    else
+    {
+        <section aria-labelledby="titulo-dados">
+            <h2 id="titulo-dados">Dados</h2>
+            @if (Model.Mudou)
+            {
+                var salvo = Model.Projeto!.Data;
+                <p>Salvo agora:</p>
+                <ul class="valor">
+                    <li>Nome: @salvo.Name</li>
+                    <li>Endereço: @salvo.Url</li>
+                    <li>Ícone: @(salvo.Icon.Length == 0 ? "nenhum" : salvo.Icon)</li>
+                    <li>Ordem: @salvo.SortOrder</li>
+                </ul>
+            }
+            @if (Model.Projeto != null)
+            {
+                <p>Identificador: <code class="valor">@Model.Projeto.Slug</code>. Ele não muda.</p>
+            }
+            <form method="post" class="campos">
+                <input type="hidden" name="Versao" value="@Model.Versao">
+                <partial name="_CamposProjeto" />
+                <button type="submit">Salvar</button>
+            </form>
+        </section>
+    }
     @if (Model.Projeto != null)
     {
+        <section aria-labelledby="titulo-acessos">
+            <h2 id="titulo-acessos">Quem tem acesso</h2>
+            <p>Além destas pessoas, quem administra o portal entra em todos os projetos ativos.</p>
+            <partial name="_Acessos" view-data='new ViewDataDictionary(ViewData)
+            {
+                ["SemAcessos"] = "Ninguém recebeu acesso ainda.",
+                ["NadaParaLiberar"] = "Todas as pessoas já têm acesso.",
+                ["Liberar"] = "Liberar para uma pessoa",
+                ["Rotulo"] = "Pessoa"
+            }' />
+        </section>
         <section aria-labelledby="titulo-caddy">
             <h2 id="titulo-caddy">Trecho do Caddy</h2>
             @if (Model.Trecho != null)

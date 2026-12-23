@@ -22,22 +22,6 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
 
     // ---- apoio ----
 
-    private async Task<Navegador> EntrarComoAdminAsync(string? ip = null)
-    {
-        await CriarAdminAsync();
-        var navegador = Abrir(ip ?? SegundoFator.NovoIp());
-        await CadastrarAsync(navegador);
-        Ponte.Pedidos.Clear();
-        return navegador;
-    }
-
-    private async Task<Navegador> EntrarComoConvidadoAsync()
-    {
-        var navegador = Abrir(SegundoFator.NovoIp());
-        Assert.Equal((302, "/"), StatusEDestino(await navegador.EntrarAsync(Email, Senha)));
-        return navegador;
-    }
-
     private static (string, string)[] Campos(string? slug = "planner", string nome = "Planner", string endereco = Planner, string icone = "", string ordem = "0") =>
         [.. slug == null ? Array.Empty<(string, string)>() : [("Slug", slug)], ("Nome", nome), ("Endereco", endereco), ("Icone", icone), ("Ordem", ordem)];
 
@@ -51,9 +35,6 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
     /// <summary>Salva a edição com a versão que esta tela mostra, como faz o navegador.</summary>
     private static Task<Pagina> SalvarAsync(Navegador navegador, string url, Pagina tela, params (string, string)[] campos) =>
         navegador.PreencherAsync(url, tela, [.. campos, ("Versao", Valor(tela, "Versao"))]);
-
-    private static string Valor(Pagina tela, string nome) =>
-        WebUtility.HtmlDecode(Regex.Match(Assert.Single(Regex.Matches(tela.Html, $"<input[^>]* name=\"{nome}\"[^>]*>")).Value, " value=\"([^\"]*)\"").Groups[1].Value);
 
     private async Task<Project> LerAsync(string slug = "planner")
     {
@@ -70,15 +51,10 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
     private Task<int> MudarAsync(Action<UpdateSettersBuilder<Project>> mudanca) =>
         ContarAsync(db => db.Projects.ExecuteUpdateAsync(mudanca));
 
-    private Task<int> RebaixarAsync() => ContarAsync(db => db.UserAccounts.Where(u => u.Email == Admin)
-        .ExecuteUpdateAsync(s => s.SetProperty(u => u.PlatformRole, PlatformRole.NONE)));
-
     private Task<int> ProjetosAsync() => ContarAsync(db => db.Projects.CountAsync());
 
     private Task<int> EventosAsync() => ContarAsync(db => db.AuthAuditLogs.CountAsync(e =>
         e.EventType == AuditEventType.PROJECT_CREATED || e.EventType == AuditEventType.PROJECT_UPDATED || e.EventType == AuditEventType.PROJECT_STATUS_CHANGED));
-
-    private static string Aviso(Pagina tela) => WebUtility.HtmlDecode(Regex.Match(tela.Html, "role=\"status\"[^>]*>([^<]*)<").Groups[1].Value);
 
     private static string Trecho(Pagina tela) =>
         WebUtility.HtmlDecode(Regex.Match(tela.Html, "<pre[^>]*><code>(.*?)</code></pre>", RegexOptions.Singleline).Groups[1].Value);

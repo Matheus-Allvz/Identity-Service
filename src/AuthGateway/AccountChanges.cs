@@ -12,7 +12,7 @@ public enum AccountSubject
     RecoveryCodes,
     Disable,
     Email,
-    Project
+    Panel
 }
 
 /// <summary>O que um envio aceito deu: outra tela ou os códigos de recuperação, que o Identity só mostra uma vez.</summary>

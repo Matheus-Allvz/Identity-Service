@@ -35,7 +35,7 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
     protected virtual string LoginReturn => Path;
 
     // Da rota, e não do endereço, que tem mais de uma grafia.
-    private string Path => "/" + PageContext.ActionDescriptor.AttributeRouteInfo!.Template;
+    protected string Path => "/" + PageContext.ActionDescriptor.AttributeRouteInfo!.Template;
 
     /// <summary>Nulo: a pessoa pode seguir. Senão, o login, com volta para cá, ou o erro do Identity fora.</summary>
     protected virtual async Task<IActionResult?> EnterAsync()
@@ -80,7 +80,7 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
             try
             {
                 // O token do formulário muda a cada vez que a tela abre: quem volta a ela e pede outro código não é envio repetido.
-                var print = AccountChanges.Fingerprint([Path, RouteData.Values["id"]?.ToString(), form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
+                var print = AccountChanges.Fingerprint([Path, .. RouteData.Values.OrderBy(v => v.Key).Select(v => v.Value?.ToString()), form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
                 if (change.Repeated(print) is { } first && MayRepeat(change, first, elsewhere == null))
                 {
                     return Deliver(change, first);
@@ -105,7 +105,7 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
         // no cookie dado por ela. Para onde ir, também para o repetido do envio que encerrou a sessão; no painel, nenhum a
         // encerra, e quem deixou de administrar recebe o 403.
         bool MayRepeat(AccountChange change, ChangeAnswer first, bool entered) => first.RecoveryCodes == null
-            ? entered || subject != AccountSubject.Project
+            ? entered || subject != AccountSubject.Panel
             : entered && changes.Find(cookie!, subject) == change && (subject != AccountSubject.Device || AccountChanges.HasCookie(Request, change));
     }
 

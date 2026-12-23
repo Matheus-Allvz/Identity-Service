@@ -82,11 +82,35 @@ public abstract class TelasTests(TestcontainersFixture fixture) : GatewayTests(f
         return codigos;
     }
 
+    protected async Task<Navegador> EntrarComoAdminAsync(string? ip = null)
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(ip ?? SegundoFator.NovoIp());
+        await CadastrarAsync(navegador);
+        Ponte.Pedidos.Clear();
+        return navegador;
+    }
+
+    protected async Task<Navegador> EntrarComoConvidadoAsync()
+    {
+        var navegador = Abrir(SegundoFator.NovoIp());
+        Assert.Equal((302, "/"), StatusEDestino(await navegador.EntrarAsync(Email, Senha)));
+        return navegador;
+    }
+
+    protected static string Valor(Pagina tela, string nome) =>
+        WebUtility.HtmlDecode(Regex.Match(Assert.Single(Regex.Matches(tela.Html, $"<input[^>]* name=\"{nome}\"[^>]*>")).Value, " value=\"([^\"]*)\"").Groups[1].Value);
+
+    protected Task<int> RebaixarAsync() => ContarAsync(db => db.UserAccounts.Where(u => u.Email == Admin)
+        .ExecuteUpdateAsync(s => s.SetProperty(u => u.PlatformRole, PlatformRole.NONE)));
+
+    protected static string Aviso(Pagina tela) => WebUtility.HtmlDecode(Regex.Match(tela.Html, "role=\"status\"[^>]*>([^<]*)<").Groups[1].Value);
+
     protected static void ErroNoCampo(Pagina tela, string campo)
     {
         Assert.Contains("role=\"alert\"", tela.Texto);
         Assert.Contains("<title>Erro", tela.Texto);
-        var comErro = Assert.Single(Regex.Matches(tela.Texto, "<input[^>]*aria-invalid=\"true\"[^>]*>")).Value;
+        var comErro = Assert.Single(Regex.Matches(tela.Texto, "<(?:input|select)[^>]*aria-invalid=\"true\"[^>]*>")).Value;
         Assert.Contains($" id=\"{campo}\"", comErro);
         Assert.Contains("autofocus", comErro);
         Assert.Single(Regex.Matches(tela.Texto, "\\sautofocus"));

@@ -1,0 +1,90 @@
+@page "/admin/pessoas/{id:guid}"
+@model AdminPessoaModel
+@{
+    // Sem o nome no título, que fica no histórico do navegador.
+    ViewData["Title"] = Model.Erro == null ? "Ficha da pessoa" : "Erro na ficha da pessoa";
+    var pessoa = Model.Pessoa;
+}
+<partial name="_Barra" model="Model.Sessao" />
+<main class="quadro conta">
+    <p><a href="/admin/pessoas">Voltar para Pessoas</a></p>
+    <h1 class="valor">@(pessoa?.Name ?? "Ficha da pessoa")</h1>
+    @if (Model.Erro != null && Model.CampoComErro == null)
+    {
+        <p class="erro" id="erro" role="alert" tabindex="-1" autofocus>@Model.Erro</p>
+    }
+    else if (Model.Erro == null && Model.Aviso != null)
+    {
+        <p class="aviso" role="status">@Model.Aviso</p>
+    }
+    @if (pessoa == null && !Model.Digitou("Nome"))
+    {
+        <p><a href="/admin/pessoas/@Model.Id">Abrir a ficha de novo</a></p>
+    }
+    else
+    {
+        <section aria-labelledby="titulo-dados">
+            <h2 id="titulo-dados">Dados</h2>
+            @if (pessoa != null)
+            {
+                <p class="valor">E-mail: @pessoa.Email</p>
+            }
+            <form method="post" class="campos">
+                <input type="hidden" name="Versao" value="@Model.Versao">
+                <partial name="_Campo" model='Model.Campo("Nome", "Nome", "off", valor: Model.Valor("Nome", pessoa?.Name), dica: "Como aparece no portal e nos projetos.") with { Maximo = 200 }' />
+                <button type="submit">Salvar nome</button>
+            </form>
+        </section>
+    }
+    @if (pessoa != null)
+    {
+        <section aria-labelledby="titulo-acessos">
+            <h2 id="titulo-acessos">Projetos</h2>
+            @if (pessoa.IsAdmin)
+            {
+                <p>Quem administra o portal entra em todos os projetos ativos como Administrador, com ou sem acesso liberado aqui.</p>
+            }
+            <partial name="_Acessos" view-data='new ViewDataDictionary(ViewData)
+            {
+                ["SemAcessos"] = "Nenhum projeto liberado ainda.",
+                ["NadaParaLiberar"] = Model.Projetos.Count == 0 ? "Nenhum projeto cadastrado ainda." : "Todos os projetos já estão liberados.",
+                ["Liberar"] = "Liberar um projeto",
+                ["Rotulo"] = "Projeto"
+            }' />
+        </section>
+        <section aria-labelledby="titulo-situacao">
+            <h2 id="titulo-situacao">Conta</h2>
+            @switch (AdminPessoasModel.Situacao(pessoa))
+            {
+                case "Suspensa":
+                    <p><strong>Suspensa.</strong> Não entra no portal nem nos projetos. Os acessos liberados continuam guardados.</p>
+                    break;
+                case "Travada":
+                    <p><strong>Travada.</strong> Foram muitas senhas erradas, e ninguém entra nela por 15 minutos. Passado o prazo, ela destrava na próxima entrada.</p>
+                    break;
+                case "Convidada":
+                    <p><strong>Convidada.</strong> Ainda não criou a própria senha, e por isso ainda não entra.</p>
+                    break;
+                default:
+                    <p><strong>Ativa.</strong></p>
+                    break;
+            }
+            <p>Papel no portal: <strong>@(pessoa.IsAdmin ? "Administra o portal" : "Conta comum")</strong></p>
+            <p>Segundo fator: <strong>@(pessoa.MfaEnabled ? "ligado" : "desligado")</strong></p>
+            @* T-016b: aqui entram suspender, reativar, destravar, senha temporária, sessões, segundo fator, e-mail e exclusão. *@
+            @if (Model.PodeReenviar)
+            {
+                <h3>Convite</h3>
+                <p>Reenviar manda outro código por e-mail, e o anterior deixa de valer.</p>
+                <form method="post" class="campos">
+                    <input type="hidden" name="Acao" value="convite">
+                    @if (pessoa.IsAdmin)
+                    {
+                        <partial name="_Campo" model='Model.Campo("Senha", "Sua senha", "current-password", "password", dica: "Esta conta é de administrador: confirme com a senha com que você entra.")' />
+                    }
+                    <button type="submit" class="segundo">Reenviar convite</button>
+                </form>
+            }
+        </section>
+    }
+</main>

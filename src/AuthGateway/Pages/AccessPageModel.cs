@@ -17,6 +17,9 @@ public sealed record Campo(string Id, string Nome, string Rotulo, string Autocom
     public int Maximo { get; init; } = Tipo == "email" ? 320 : 128;
 
     public bool Obrigatorio { get; init; } = true;
+
+    /// <summary>Se há opções, o campo é uma lista para escolher, sem digitar.</summary>
+    public IReadOnlyList<(string Valor, string Texto)>? Opcoes { get; init; }
 }
 
 /// <summary>
@@ -32,7 +35,7 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login. Do painel, só as de endereço fixo.</summary>
     public static readonly string[] AccountPaths =
         ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo",
-            AdminPageModel.Projects];
+            AdminPageModel.Projects, AdminPageModel.People];
 
     protected const string Unavailable = "O login está fora do ar. O problema não é o que você digitou. Tente de novo em alguns minutos.";
     protected const string WrongCode = "Código incorreto, vencido ou já usado. Confira e tente de novo.";

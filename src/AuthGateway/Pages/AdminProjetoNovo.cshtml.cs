@@ -10,7 +10,7 @@ public class AdminProjetoNovoModel(IAntiforgery antiforgery, GatewaySettings set
 {
     public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? Page();
 
-    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Project, ["Slug", "Nome", "Endereco", "Icone", "Ordem"], async (form, change, print) =>
+    public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Slug", "Nome", "Endereco", "Icone", "Ordem"], async (form, change, print) =>
     {
         var slug = form["Slug"].ToString().Trim();
         if (ReadData(form) is not { } data)
