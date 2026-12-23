@@ -46,7 +46,7 @@ public sealed class PendingLogin(MfaChallenge challenge) : ShortLived
 }
 
 /// <summary>
-/// Os logins entre a senha e o código (ADR-27 §2.7): só na memória, sob um cookie próprio de 5 minutos, que não vale como
+/// Os logins entre a senha e o código (ADR-27 §2.7): só na memória, por 5 minutos, sob um cookie próprio, que não vale como
 /// sessão. Reiniciar o gateway os perde, e a pessoa volta ao login.
 /// </summary>
 public sealed class PendingLogins(TimeProvider time) : ShortMemory<string, PendingLogin>(time)

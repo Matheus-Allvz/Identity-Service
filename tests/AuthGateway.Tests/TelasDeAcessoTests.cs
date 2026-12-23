@@ -120,6 +120,27 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.Equal(1, await SessoesNoIdentityAsync());
     }
 
+    /// <summary>O código entra aos 4:59 e a resposta se perde: o cookie ainda precisa valer para os códigos de recuperação.</summary>
+    [Fact]
+    public async Task Confirm_no_fim_do_prazo_ainda_repete_os_codigos()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador);
+        void Passar(int segundos)
+        {
+            Relogio.Advance(TimeSpan.FromSeconds(segundos));
+            navegador.Envelhecer(TimeSpan.FromSeconds(segundos));
+        }
+
+        Passar(299);
+        var codigo = Codigo(Admin);
+        var primeira = await navegador.PreencherAsync(url, tela, ("Codigo", codigo));
+        Assert.Equal(10, Recuperacao(primeira).Length);
+        Passar(59);
+        Assert.Equal(Recuperacao(primeira), Recuperacao(await navegador.PreencherAsync(url, tela, ("Codigo", codigo))));
+    }
+
     [Fact]
     public async Task Confirm_repetido_da_a_mesma_tela_por_60_segundos_e_so_com_o_mesmo_codigo()
     {
@@ -282,7 +303,7 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.StartsWith(Pendente + "=", cookie);
         Assert.Equal(43, navegador.Cookies[Pendente].Length); // 256 bits em base64url
         cookie = cookie.ToLowerInvariant();
-        foreach (var atributo in new[] { "path=/", "secure", "httponly", "samesite=lax", "max-age=300" })
+        foreach (var atributo in new[] { "path=/", "secure", "httponly", "samesite=lax", "max-age=360" })
             Assert.Contains(atributo, cookie);
         Assert.DoesNotContain("domain", cookie);
 

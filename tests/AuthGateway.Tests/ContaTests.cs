@@ -682,7 +682,7 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         Assert.DoesNotContain(DoCadastro, navegador.Cookies.Keys);
         var cookie = (await EnviarAsync(navegador, Aparelho, ("Senha", Senha))).Cabecalho("Set-Cookie");
         Assert.Matches("^" + DoCadastro + "=[A-Za-z0-9_-]{43};", cookie);
-        foreach (var parte in new[] { "max-age=300", "path=/", "secure", "samesite=lax", "httponly" })
+        foreach (var parte in new[] { "max-age=360", "path=/", "secure", "samesite=lax", "httponly" })
             Assert.Contains("; " + parte, cookie);
         Assert.DoesNotContain("domain", cookie);
 
@@ -690,6 +690,25 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         var outra = await EntrarAsync();
         await AbrirAparelhoAsync(outra);
         Assert.NotEqual(navegador.Cookies[DoCadastro], outra.Cookies[DoCadastro]);
+    }
+
+    /// <summary>O código entra aos 4:59 e a resposta se perde: o cookie ainda precisa valer para os códigos de recuperação.</summary>
+    [Fact]
+    public async Task Confirmacao_no_fim_do_prazo_ainda_repete_os_codigos()
+    {
+        var (navegador, tela) = await AbrirTelaAsync(Confirmar);
+        void Passar(int segundos)
+        {
+            Relogio.Advance(TimeSpan.FromSeconds(segundos));
+            navegador.Envelhecer(TimeSpan.FromSeconds(segundos));
+        }
+
+        Passar(299);
+        var campos = await CertoAsync(Confirmar);
+        var primeira = await navegador.PreencherAsync(Confirmar, tela, campos);
+        Assert.Equal(10, Recuperacao(primeira).Length);
+        Passar(59);
+        Assert.Equal(Recuperacao(primeira), Recuperacao(await navegador.PreencherAsync(Confirmar, tela, campos)));
     }
 
     /// <summary>Duas abas começam o cadastro; a resposta da primeira chega por último.</summary>

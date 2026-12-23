@@ -27,10 +27,13 @@ public abstract class ShortMemory<TKey, T> : IDisposable where TKey : notnull wh
     /// <summary>Por quanto tempo o envio repetido recebe a mesma resposta.</summary>
     public static readonly TimeSpan RepeatWindow = TimeSpan.FromSeconds(60);
 
-    /// <summary>Os do cookie próprio que liga o que está aqui a um navegador.</summary>
+    /// <summary>
+    /// Os do cookie próprio que liga o que está aqui a um navegador. Ele dura também o tempo do envio repetido: o código aceito no fim
+    /// do prazo ainda repete a resposta. Quem manda no prazo é a memória; sozinho, o cookie não vale nada.
+    /// </summary>
     protected static readonly CookieOptions Options = new()
     {
-        Path = "/", Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = MaxAge
+        Path = "/", Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = MaxAge + RepeatWindow
     };
 
     private readonly ITimer _timer;

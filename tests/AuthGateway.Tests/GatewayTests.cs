@@ -177,6 +177,20 @@ public sealed partial class Navegador(HttpClient http, string ip)
     public const string Token = "__RequestVerificationToken";
 
     public Dictionary<string, string> Cookies { get; init; } = [];
+    private readonly Dictionary<string, TimeSpan> _prazos = [];
+
+    /// <summary>O tempo passa também no navegador, que apaga o cookie vencido.</summary>
+    public void Envelhecer(TimeSpan tempo)
+    {
+        foreach (var nome in _prazos.Keys.ToList())
+        {
+            if ((_prazos[nome] -= tempo) <= TimeSpan.Zero && _prazos.Remove(nome))
+                Cookies.Remove(nome);
+        }
+    }
+
+    [GeneratedRegex("max-age=(\\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex PrazoRegex();
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"")]
     private static partial Regex TokenRegex();
@@ -237,6 +251,9 @@ public sealed partial class Navegador(HttpClient http, string ip)
             foreach (var novo in novos)
             {
                 var par = novo.Split(';')[0].Split('=', 2);
+                _prazos.Remove(par[0]);
+                if (PrazoRegex().Match(novo) is { Success: true } prazo)
+                    _prazos[par[0]] = TimeSpan.FromSeconds(int.Parse(prazo.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
                 if (novo.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase))
                     Cookies.Remove(par[0]);
                 else
