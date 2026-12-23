@@ -667,6 +667,7 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
 
         Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode}");
         var user = await AccountAsync();
-        Assert.Equal((expected, 0, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        // Suspender é a única que preserva a contagem (T-014a, rodada 5).
+        Assert.Equal((expected, operation == "suspender" ? 5 : 0, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
     }
 }
