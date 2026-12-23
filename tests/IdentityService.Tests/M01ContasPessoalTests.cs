@@ -473,7 +473,17 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         {
             var response = await client.PostAsync(UsersPath, Raw(body));
             Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{label}: esperado 400, veio {(int)response.StatusCode}");
-            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(response));
+            var problem = await ReadAsync(response);
+            Assert.Equal("ERR-VAL-001", problem.GetProperty("code").GetString());
+            // T-015: o campo do corpo que falhou; sem um a apontar, a chave não aparece.
+            var field = label.Split(' ')[0] switch
+            {
+                "platform_role" or "papel" => "platform_role",
+                "email" => "email",
+                "nome" or "chave" => "name",
+                _ => null
+            };
+            Assert.Equal((label, field), (label, problem.TryGetProperty("field", out var f) ? f.GetString() : null));
         }
 
         Assert.Equal(2, await UserCountAsync());
@@ -526,11 +536,12 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         return client.SendAsync(request);
     }
 
-    private static async Task IsAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    private static async Task IsAsync(HttpResponseMessage response, HttpStatusCode status, string code, string? field = null)
     {
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == status, $"esperado {(int)status}, veio {(int)response.StatusCode}: {text}");
         Assert.Equal(code, await ErrorCodeAsync(response));
+        Assert.True(field == null || text.Contains($"\"field\":\"{field}\""), text);
     }
 
     // Sem a senha, com ela em outro tipo ou fora da política, nada é criado nem conta falha. Na conta comum a senha não é
@@ -545,10 +556,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var client = Admin(app, seed);
         const string email = "nova.pessoa@example.test", name = "Nova Pessoa";
 
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN" }), HttpStatusCode.BadRequest, "ERR-VAL-001");
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN", current_password = 1 }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN" }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN", current_password = 1 }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
         await IsAsync(await CreateAsync(client, Body(role: "PLATFORM_ADMIN", password: "curta")), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "NONE", current_password = SeedPassword }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "NONE", current_password = SeedPassword }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
 
         Assert.Equal(2, await UserCountAsync());
         Assert.Equal(0, (await LoadUserAsync(seed.PlatformAdminId)).FailedLoginAttempts);

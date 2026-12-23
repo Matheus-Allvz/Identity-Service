@@ -49,7 +49,7 @@ public static class CreateUserEndpoint
 
         if (rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN)))
         {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            throw StrictJson.Invalid("platform_role");
         }
 
         // Mesma regra de formato do login (PRS-11): inválido é 422 ERR-VAL-003.

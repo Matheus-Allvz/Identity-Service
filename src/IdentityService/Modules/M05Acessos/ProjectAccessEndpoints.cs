@@ -54,7 +54,7 @@ public static class ProjectAccessEndpoints
         {
             nameof(ProjectRole.USER) => ProjectRole.USER,
             nameof(ProjectRole.ADMIN) => ProjectRole.ADMIN,
-            _ => throw Invalid()
+            _ => throw StrictJson.Invalid("role")
         };
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);

@@ -179,7 +179,9 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(admin.Client, HttpMethod.Delete, $"/api/v1/users/{deleted}")).Status);
         const string ok = """{"role":"USER"}""";
 
-        foreach (var json in new[] { """{"role":"OWNER"}""", """{"role":"user"}""", """{"role":"0"}""", """{"role":1}""", """{"role":null}""", "{}", "", """{"role":"USER","x":1}""" })
+        foreach (var json in new[] { """{"role":"OWNER"}""", """{"role":"user"}""", """{"role":"0"}""", """{"role":1}""", """{"role":null}""", "{}" })
+            await AssertProblemAsync(HttpMethod.Put, $"{project}/access/{user}", json, HttpStatusCode.BadRequest, "ERR-VAL-001", "role");
+        foreach (var json in new[] { "", """{"role":"USER","x":1}""" })
             await AssertProblemAsync(HttpMethod.Put, $"{project}/access/{user}", json, HttpStatusCode.BadRequest, "ERR-VAL-001");
 
         foreach (var (method, json) in new[] { (HttpMethod.Put, (string?)ok), (HttpMethod.Delete, null) })
@@ -195,10 +197,11 @@ public class M05AcessosTests(TestcontainersFixture fixture)
         await AssertProblemAsync(HttpMethod.Get, $"{Guid.NewGuid()}/access", null, HttpStatusCode.NotFound, "ERR-CTX-008");
         Assert.Equal(("", ""), (await ScalarAsync(AccessState), await ScalarAsync(AccessEvents)));
 
-        async Task AssertProblemAsync(HttpMethod method, string path, string? json, HttpStatusCode status, string code)
+        async Task AssertProblemAsync(HttpMethod method, string path, string? json, HttpStatusCode status, string code, string? field = null)
         {
             var response = await SendAsync(admin.Client, method, $"{Projects}/{path}", json);
             Assert.True((status, code) == (response.Status, response.Code), $"{method} {path} {json}: {response.Status} {response.Code}");
+            Assert.Equal((json, field), (json, response.Body.TryGetProperty("field", out var f) ? f.GetString() : null));
         }
     }
 

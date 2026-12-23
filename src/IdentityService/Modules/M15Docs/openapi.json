@@ -514,7 +514,7 @@
         },
         "responses": {
           "201": { "description": "Projeto criado", "headers": { "Location": { "schema": { "type": "string" }, "description": "`/api/v1/projects/{id}`" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo ou campo inválido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo ou campo inválido, com o nome dele em `field`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` `slug` já usado" }
@@ -550,7 +550,7 @@
         },
         "responses": {
           "200": { "description": "Projeto como ficou", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, corpo ou campo inválido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, corpo ou campo inválido, este com o nome em `field`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente" }
@@ -1183,6 +1183,7 @@
           "status": { "type": "integer" },
           "code": { "type": "string", "pattern": "^ERR-[A-Z]+-[0-9]{3}$", "description": "Código estável para decisão programática" },
           "detail": { "type": "string" },
+          "field": { "type": "string", "description": "Opcional, só no `ERR-VAL-001`: o nome do campo do corpo que falhou, o primeiro se houver mais de um. Vem em `POST /api/v1/users` e nas rotas de projeto quando um campo conhecido é inválido, falta ou se repete; as outras rotas podem mandá-lo. Nunca traz o valor recebido nem uma chave desconhecida." },
           "correlation_id": { "$ref": "#/components/schemas/Uuid" }
         },
         "example": { "type": "urn:identity:error:ERR-AUTH-002", "title": "Token de acesso ausente, inválido, expirado ou revogado", "status": 401, "code": "ERR-AUTH-002", "detail": "Token de acesso ausente, inválido, expirado ou revogado", "correlation_id": "0194eb82-7000-7000-8000-000000000001" }

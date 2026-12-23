@@ -53,7 +53,10 @@ public class M15DocsTests
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.StartsWith("3.1", doc.RootElement.GetProperty("openapi").GetString());
-        Assert.True(doc.RootElement.GetProperty("components").GetProperty("schemas").TryGetProperty("Problem", out _));
+        var problem = doc.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("Problem");
+        // T-015: acréscimo ao contrato, então opcional.
+        Assert.Equal("string", problem.GetProperty("properties").GetProperty("field").GetProperty("type").GetString());
+        Assert.DoesNotContain("field", problem.GetProperty("required").EnumerateArray().Select(r => r.GetString()));
     }
 
     [Fact(Timeout = 60000)]
