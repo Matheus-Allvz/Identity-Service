@@ -16,6 +16,9 @@ public class AdminPessoaNovaModel(IAntiforgery antiforgery, GatewaySettings sett
     /// <summary>A conta que já tem este e-mail, se ela está na lista.</summary>
     public Person? Existente { get; private set; }
 
+    /// <summary>O e-mail é de uma conta excluída, que dá para restaurar.</summary>
+    public bool FoiExcluida { get; private set; }
+
     /// <summary>Sem JavaScript, o campo aparece depois que a pessoa escolhe criar um administrador e envia.</summary>
     public bool PedeSenha => Valor("Papel", null) == Administrator;
 
@@ -65,7 +68,7 @@ public class AdminPessoaNovaModel(IAntiforgery antiforgery, GatewaySettings sett
         };
     });
 
-    /// <summary>O Identity só diz que o e-mail está em uso. O resto sai da lista, que não mostra as contas excluídas.</summary>
+    /// <summary>O Identity só diz que o e-mail está em uso. O resto sai das listas: a das contas e a das excluídas.</summary>
     private async Task<IActionResult> RefuseRepeatedAsync(string email, string name, bool admin, AccountChange change, byte[] print)
     {
         if (await LoadPeopleAsync() is { } elsewhere)
@@ -80,9 +83,17 @@ public class AdminPessoaNovaModel(IAntiforgery antiforgery, GatewaySettings sett
             return Accept(change, print, new($"{People}/{Existente.Id:D}?aviso=ja-criada"));
         }
 
+        if (Existente == null && await LoadDeletedAsync() is { } failed)
+        {
+            return failed;
+        }
+
+        FoiExcluida = Existente == null && Excluidas.Any(p => p.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
         return Reject(StatusCodes.Status409Conflict, Existente != null
             ? $"Este e-mail já é da conta de {Existente.Name}. Nada foi criado nem mudado."
-            : "Este e-mail já é de uma conta que não aparece na lista de pessoas. Ela pode ter sido excluída, e a conta excluída guarda o e-mail. Nada foi criado.", "Email");
+            : FoiExcluida
+            ? "Este e-mail é de uma conta excluída, que ainda o guarda. Restaure essa conta ou use outro e-mail. Nada foi criado."
+            : "Este e-mail já é de uma conta que não aparece na lista de pessoas. Tente de novo em alguns instantes. Nada foi criado.", "Email");
     }
 
     private IActionResult Invalid(string error, string? field) => Reject(StatusCodes.Status422UnprocessableEntity, error, field);

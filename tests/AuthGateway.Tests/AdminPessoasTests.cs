@@ -271,13 +271,24 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         Assert.Contains($"href=\"{pessoa}\"", existe.Html);
         Assert.Equal(("ANA@example.test", "Ana Ação"), (Valor(existe, "Email"), Valor(existe, "Nome")));
 
-        // A API só diz que o e-mail está em uso, e a lista não mostra a conta: a tela não afirma mais do que isso.
-        var excluida = await ConvidarAsync(navegador, Campos("excluida@example.test"));
+        // O da excluída leva para onde se restaura.
+        const string excluidas = "href=\"/admin/pessoas/excluidas\"";
+        var excluida = await ConvidarAsync(navegador, Campos("EXCLUIDA@example.test"));
         Assert.Equal(409, excluida.Status);
         ErroNoCampo(excluida, "email");
-        Assert.Contains("não aparece na lista", excluida.Texto);
-        Assert.Contains("pode ter sido excluída", excluida.Texto);
+        Assert.Contains("conta excluída", excluida.Texto);
+        Assert.Contains(excluidas, excluida.Html);
         Assert.DoesNotContain("Segredo", excluida.Texto);
+        Assert.DoesNotContain(excluidas, existe.Html);
+
+        // Saiu da lista entre a recusa e a consulta: a tela não afirma mais do que sabe.
+        Ponte.Resposta = rota => rota == Api && Ponte.Pedidos.Last().Rota == Api && Ponte.Enderecos.Last() == Api
+            ? new HttpResponseMessage(HttpStatusCode.Conflict) { Content = JsonContent.Create(new { code = "ERR-CTX-005" }) } : null;
+        var sumiu = await ConvidarAsync(navegador, Campos("sumiu@example.test"));
+        Ponte.Resposta = _ => null;
+        Assert.Equal(409, sumiu.Status);
+        Assert.Contains("não aparece na lista", sumiu.Texto);
+        Assert.DoesNotContain(excluidas, sumiu.Html);
         Assert.Equal(0, await EventosAsync(Todos));
     }
 
