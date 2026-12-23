@@ -947,17 +947,18 @@
         "tags": ["Governança"],
         "operationId": "anonymizeUser",
         "summary": "Executar anonimização",
-        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, remove os acessos a projetos, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`.",
+        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, remove os acessos a projetos, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`. **Na conta de um administrador**, em qualquer estado, inclusive excluída, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_anonymization}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" } }, "additionalProperties": false } } } },
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" }, "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } }, "additionalProperties": false } } } },
         "responses": {
           "204": { "description": "Conta anonimizada (ou já estava)" },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível" }
         }
       }

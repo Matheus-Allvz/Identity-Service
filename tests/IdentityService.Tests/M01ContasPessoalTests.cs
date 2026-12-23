@@ -1638,7 +1638,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         // Tirar quem só tem convite pendente segue livre, nas três operações.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, first, "SUSPENDED")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{UsersPath}/{second}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", EmptyObject())).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", Json(new { current_password = SeedPassword }))).StatusCode);
 
         // Com a senha definida, o convidado passa a contar.
         var fourth = await InviteAdminAsync("d@example.test");

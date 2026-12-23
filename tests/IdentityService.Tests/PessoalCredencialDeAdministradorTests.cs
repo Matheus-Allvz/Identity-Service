@@ -25,18 +25,19 @@ using Xunit;
 namespace IdentityService.Tests;
 
 /// <summary>
-/// T-014a (ADR-27 §2.4): dar, devolver ou facilitar o acesso de outro administrador pede a senha de quem faz; cortar, não.
+/// T-014a (ADR-27 §2.4): dar, devolver ou facilitar o acesso de outro administrador pede a senha de quem faz; cortar, não, salvo
+/// anonimizar, que não tem volta e libera o e-mail.
 /// Na conta comum ela não é pedida, e mandá-la dá 400.
 /// </summary>
 [Collection("SharedContainers")]
 public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture fixture) : IAsyncLifetime
 {
     private const string Temporaria = "POST temporary-password", SegundoFatorDele = "DELETE mfa", Email = "POST email-change",
-        Convite = "POST invite", Restaurar = "POST restore", Reativar = "PATCH status", Destravar = "POST unlock";
+        Convite = "POST invite", Restaurar = "POST restore", Reativar = "PATCH status", Destravar = "POST unlock", Anonimizar = "POST anonymize";
     private const string Senha = "SenhaDoAdmin#Teste-2026", SenhaErrada = "SenhaErrada#123";
     private static readonly string Hash = new PasswordHasher().HashPassword(Senha);
 
-    public static readonly TheoryData<string> PedemSenha = [Temporaria, SegundoFatorDele, Email, Convite, Restaurar, Reativar, Destravar];
+    public static readonly TheoryData<string> PedemSenha = [Temporaria, SegundoFatorDele, Email, Convite, Restaurar, Reativar, Destravar, Anonimizar];
 
     private readonly TestSigningKey _signingKey = new("key-2026-01");
     private readonly FakeMail _mail = new();
@@ -140,12 +141,12 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
             $"(SELECT count(*) FROM auth_audit_log WHERE user_id = u.id) FROM user_account u WHERE id = '{id}'") + string.Join(',', keys) + _mail.Sent.Count;
     }
 
-    private static string Sucesso(string acao) => acao switch { Email or Convite => "202", SegundoFatorDele => "204", _ => "200" };
+    private static string Sucesso(string acao) => acao switch { Email or Convite => "202", SegundoFatorDele or Anonimizar => "204", _ => "200" };
 
     private static string Lugar(string acao) => acao switch
     {
         Temporaria => "temporary_password", SegundoFatorDele => "mfa_reset", Email => "email_change", Convite => "invite_resend",
-        Restaurar => "user_restore", Reativar => "user_reactivation", _ => "user_unlock"
+        Restaurar => "user_restore", Reativar => "user_reactivation", Anonimizar => "user_anonymization", _ => "user_unlock"
     };
 
     // Sem a senha, 400; fora da política, 422; errada, 401. Igual para o alvo ativo, já com senha definida, suspenso ou excluído,
@@ -174,7 +175,7 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
         Assert.Equal("4:ACTIVE", await SqlAsync($"SELECT failed_login_attempts || ':' || status FROM user_account WHERE id = '{id}'"));
         Assert.Equal("4", await SqlAsync($"SELECT count(*) FROM auth_audit_log WHERE event_type = 'LOGIN_FAILED' AND user_id = '{id}' AND metadata ->> 'origin' = '{Lugar(acao)}'"));
 
-        Assert.StartsWith(acao == Restaurar ? "200" : "404 ERR-CTX-008 ", await AgirAsync(acao, token, alvos[3], Senha));
+        Assert.StartsWith(acao switch { Restaurar => "200", Anonimizar => "204", _ => "404 ERR-CTX-008 " }, await AgirAsync(acao, token, alvos[3], Senha));
         Assert.Equal(Sucesso(acao), await AgirAsync(acao, token, alvos[0], Senha));
     }
 
@@ -262,9 +263,10 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
         ["PATCH /api/v1/users/{user_id}/status"] = ("""{"status":"ACTIVE","reason":"motivo do teste"}""", null),
         ["POST /api/v1/users/{user_id}/restore"] = (null, null),
         ["POST /api/v1/users/{user_id}/unlock"] = (null, null),
+        // Corta sem volta e libera o e-mail.
+        ["POST /api/v1/users/{user_id}/anonymize"] = ("{}", null),
         // Cortam. Suspender, que divide a rota com reativar, está no teste.
         ["DELETE /api/v1/users/{user_id}"] = ("{}", "204"),
-        ["POST /api/v1/users/{user_id}/anonymize"] = ("{}", "204"),
         ["DELETE /api/v1/users/{user_id}/sessions"] = (null, "200"),
         ["DELETE /api/v1/users/{user_id}/sessions/{session_id}"] = (null, "204"),
         ["DELETE /api/v1/projects/{id}/access/{user_id}"] = (null, "204"),
@@ -276,15 +278,30 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
         ["POST /api/v1/users/{user_id}/anonymization-request"] = (null, "403 ERR-CTX-007 Permissão insuficiente"),
     };
 
-    // As rotas saem do app: uma nova que receba a conta no caminho quebra o teste até alguém a classificar aqui.
+    // As outras rotas de escrita do app: não agem na conta de outra pessoa.
+    private static readonly string[] RotasSemOutraConta =
+    [
+        // Quem entra, com a própria senha ou o próprio código.
+        "POST /api/v1/auth/login", "POST /api/v1/auth/mfa/enroll", "POST /api/v1/auth/mfa/confirm", "POST /api/v1/auth/mfa/verify",
+        "POST /api/v1/auth/change-password", "POST /api/v1/auth/password-reset/request", "POST /api/v1/auth/password-reset/confirm",
+        "POST /api/v1/auth/invite/accept",
+        // A própria sessão e o próprio segundo fator.
+        "POST /api/v1/auth/refresh", "POST /api/v1/auth/logout", "POST /api/v1/auth/me/mfa/enroll", "POST /api/v1/auth/me/mfa/confirm",
+        "POST /api/v1/auth/me/mfa/recovery-codes", "DELETE /api/v1/auth/me/mfa",
+        // Projetos.
+        "POST /api/v1/projects", "PATCH /api/v1/projects/{id}"
+    ];
+
+    // As rotas saem do app: qualquer rota de escrita nova quebra o teste até alguém a classificar em uma das duas listas.
     [Fact(Timeout = 120000)]
     public async Task T014a_TodaRotaQueEscreveEmOutraConta_EstaClassificada_EAsQueDaoAcessoPedemASenha()
     {
-        var rotas = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
-            .Where(e => e.RoutePattern.RawText!.Contains("{user_id}") || e.RoutePattern.RawText == "/api/v1/users")
-            .SelectMany(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Select(m => $"{m} {e.RoutePattern.RawText}"))
-            .Where(r => !r.StartsWith("GET "));
-        Assert.Equal(RotasSobreOutraConta.Keys.Order(), rotas.Order());
+        // Sem método declarado, a rota aceita todos: entra como escrita.
+        var rotas = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is { Count: > 0 } metodos ? metodos : ["*"])
+                .Where(m => m is not ("GET" or "HEAD"))
+                .Select(m => $"{m} {(e as RouteEndpoint)?.RoutePattern.RawText ?? e.DisplayName}"));
+        Assert.Equal(RotasSobreOutraConta.Keys.Concat(RotasSemOutraConta).Order(), rotas.Order());
 
         var (_, token) = await AgenteAsync();
         var projeto = await SqlAsync("INSERT INTO project (id, slug, name, url, icon, sort_order, status, created_at, updated_at) VALUES " +
@@ -331,6 +348,33 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
         // Com a senha, a volta funciona.
         Assert.Equal("200", await AgirAsync(acao, token, cortado, Senha));
         Assert.Equal("200", await EntrarAsync(cortado));
+    }
+
+    // Rodada 5: anonimizar libera o e-mail, e uma conta comum criada com ele passaria pelo dono nos projetos que o reconhecem assim.
+    [Theory(Timeout = 120000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T014a_SessaoRoubada_NaoTomaOEmailDeOutroAdministrador(bool excluirAntes)
+    {
+        var (_, token) = await AgenteAsync();
+        var vitima = await CriarAsync("PLATFORM_ADMIN", pendente: false);
+        var email = $"cred.{vitima:N}@example.test";
+        Task<string> CriarImpostorAsync() => EnviarAsync("POST", "/api/v1/users", token,
+            new() { ["email"] = email, ["name"] = "Impostor", ["platform_role"] = "NONE" });
+        Task<string> DonosAsync() => SqlAsync($"SELECT string_agg(id::text, ',') FROM user_account WHERE email = '{email}'");
+
+        // Excluir é corte e segue sem senha, mas não libera o e-mail.
+        if (excluirAntes) Assert.Equal("204", await EnviarAsync("DELETE", $"/api/v1/users/{vitima}", token, null));
+        await AgirAsync(Anonimizar, token, vitima);
+        await AgirAsync(Anonimizar, token, vitima, SenhaErrada);
+        var criar = await CriarImpostorAsync();
+        Assert.Equal($"{vitima}", await DonosAsync());
+        Assert.StartsWith("409 ERR-CTX-005 ", criar);
+        Assert.StartsWith(excluirAntes ? "401 ERR-AUTH-001 " : "200", await EntrarAsync(vitima));
+
+        // Com a senha de quem anonimiza, o e-mail fica livre.
+        Assert.Equal("204", await AgirAsync(Anonimizar, token, vitima, Senha));
+        Assert.Equal("201", await CriarImpostorAsync());
     }
 
     [Fact(Timeout = 120000)]
@@ -390,6 +434,7 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
     [InlineData(Temporaria, 1)]
     [InlineData(Email, 1)]
     [InlineData(Convite, 2)]
+    [InlineData(Anonimizar, 1)]
     public async Task T014a_OHashCaroNaoRodaComATravaDaPlataformaPresa(string acao, int hashes)
     {
         var hasher = new HasherQueOlhaATrava(fixture.GetConnectionString());
