@@ -16,14 +16,20 @@ public static class LoginThrottle
     public const int AccountLimit = 50;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true
+    };
 
     private sealed record OriginState(List<DateTimeOffset> Failures, DateTimeOffset? BlockedUntil);
 
     private sealed record State(List<DateTimeOffset> Account, Dictionary<string, OriginState> Origins);
 
-    public static bool IsBlocked(UserAccount user, string? ip, DateTimeOffset now) =>
-        Read(user, now).Origins.GetValueOrDefault(Origin(ip))?.BlockedUntil != null;
+    /// <summary>Com <paramref name="logger"/>, avisa se a contagem guardada está ilegível.</summary>
+    public static bool IsBlocked(UserAccount user, string? ip, DateTimeOffset now, ILogger? logger = null) =>
+        Read(user, now, logger).Origins.GetValueOrDefault(Origin(ip))?.BlockedUntil != null;
 
     /// <summary>Soma uma falha de uma origem que não está bloqueada. Verdadeiro se foi a que a bloqueou.</summary>
     public static bool AddFailure(UserAccount user, string? ip, DateTimeOffset now)
@@ -51,8 +57,8 @@ public static class LoginThrottle
         Write(user, state);
     }
 
-    /// <summary>IPv4, também quando vem mapeado em IPv6, ou o prefixo /64 do IPv6. Sem IP, uma origem só.</summary>
-    private static string Origin(string? ip)
+    /// <summary>IPv4, também quando vem mapeado em IPv6, ou o prefixo /48 do IPv6: quem tem um /48 tem 65.536 redes /64. Sem IP, uma origem só.</summary>
+    public static string Origin(string? ip)
     {
         if (!IPAddress.TryParse(ip, out var address))
         {
@@ -75,19 +81,37 @@ public static class LoginThrottle
         }
 
         var bytes = address.GetAddressBytes();
-        Array.Clear(bytes, 8, 8);
-        return $"{new IPAddress(bytes)}/64";
+        Array.Clear(bytes, 6, 10);
+        return $"{new IPAddress(bytes)}/48";
     }
 
-    /// <summary>O que ainda vale: falhas dentro da janela e bloqueios no prazo.</summary>
-    private static State Read(UserAccount user, DateTimeOffset now)
+    /// <summary>
+    /// O que ainda vale: falhas dentro da janela e bloqueios no prazo. Conteúdo ilegível, que só nasce de escrita manual, vale
+    /// como contagem vazia: um erro aqui deixaria a conta sem login.
+    /// </summary>
+    private static State Read(UserAccount user, DateTimeOffset now, ILogger? logger = null)
     {
         if (user.LoginFailures == null)
         {
             return new State([], []);
         }
 
-        var state = JsonSerializer.Deserialize<State>(user.LoginFailures, JsonOptions)!;
+        State? state = null;
+        try
+        {
+            state = JsonSerializer.Deserialize<State>(user.LoginFailures, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            // Segue como nulo. A mensagem da exceção pode citar o conteúdo.
+        }
+
+        if (state == null || state.Origins.ContainsValue(null!))
+        {
+            logger?.LogWarning("Contagem de falhas de login ilegível na conta {UserId}; tratada como vazia.", user.Id);
+            return new State([], []);
+        }
+
         state.Account.RemoveAll(Expired);
         foreach (var (origin, value) in state.Origins.ToList())
         {

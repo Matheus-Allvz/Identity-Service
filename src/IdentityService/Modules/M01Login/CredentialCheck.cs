@@ -5,6 +5,7 @@ using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -63,7 +64,7 @@ public static class CredentialCheck
         var now = timeProvider.GetUtcNow();
 
         // E-mail trocado no meio: o endereço informado já não é desta conta.
-        if (user == null || user.Email != attempt.Account.Email || !AcceptsAttempt(user, attempt.Ip, now))
+        if (user == null || user.Email != attempt.Account.Email || !AcceptsAttempt(user, attempt.Ip, now, dbContext.GetService<ILoggerFactory>().CreateLogger(typeof(LoginThrottle))))
         {
             throw await RejectAsync(attempt.Account.Id, dbContext, auditLog, cancellationToken, attempt.Place);
         }
@@ -161,8 +162,8 @@ public static class CredentialCheck
         });
 
     // C1 (TDD §4.6.1): DELETED é tratada como inexistente; LOCKED no prazo e origem bloqueada recusam. Nenhuma passa pelo contador.
-    private static bool AcceptsAttempt(UserAccount account, string ip, DateTimeOffset now) =>
-        !LoginThrottle.IsBlocked(account, ip, now) && AccountStatusRule.LoginAttempt(account.Status) switch
+    private static bool AcceptsAttempt(UserAccount account, string ip, DateTimeOffset now, ILogger? logger = null) =>
+        !LoginThrottle.IsBlocked(account, ip, now, logger) && AccountStatusRule.LoginAttempt(account.Status) switch
     {
         LoginAttemptTreatment.TreatAsNonexistent => false,
         LoginAttemptTreatment.CheckLock => account.LockedUntil is not { } until || until <= now,

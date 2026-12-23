@@ -67,7 +67,16 @@ public static class SegundoFator
         return client.SendAsync(request);
     }
 
-    public static string NovoIp() => new IPAddress([0x20, 0x01, 0x0d, 0xb8, .. RandomNumberGenerator.GetBytes(12)]).ToString();
+    /// <summary>
+    /// Origem nova: 28 bits sorteados no prefixo /48 da faixa de documentação 3fff::/20. O Redis é o mesmo em toda a suíte, e
+    /// os 16 bits de 2001:db8::/32 repetiriam origem entre testes.
+    /// </summary>
+    public static string NovoIp()
+    {
+        var random = RandomNumberGenerator.GetBytes(14);
+        random[0] &= 0x0f;
+        return new IPAddress([0x3f, 0xff, .. random]).ToString();
+    }
 
     public static byte[] FromBase32(string text)
     {

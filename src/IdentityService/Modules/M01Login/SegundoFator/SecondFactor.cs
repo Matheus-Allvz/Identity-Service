@@ -13,7 +13,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 
 /// <summary>
 /// O que o login (<see cref="SecondFactorLogin"/>) e a gestão (<see cref="SecondFactorManagement"/>) têm em comum: ler o
-/// pedido com a cota por IP, aceitar ou contar um código, ativar e trocar códigos (ADR-27 §2.6). O que mexe na conta exige
+/// pedido com a cota por origem, aceitar ou contar um código, ativar e trocar códigos (ADR-27 §2.6). O que mexe na conta exige
 /// a conta travada na transação de quem chama.
 /// </summary>
 public sealed class SecondFactor(
@@ -30,7 +30,7 @@ public sealed class SecondFactor(
     private const string Place = "mfa";
 
     /// <summary>
-    /// Corpo estrito, só com textos, e depois dele a cota por IP, uma só para todas as rotas do segundo fator. Sem
+    /// Corpo estrito, só com textos, e depois dele a cota por origem, uma só para todas as rotas do segundo fator. Sem
     /// <paramref name="required"/>, todas as chaves são obrigatórias.
     /// </summary>
     public async Task<JsonElement> ReadAsync(HttpContext httpContext, HashSet<string> keys, string[]? required = null)
@@ -180,7 +180,7 @@ public sealed class SecondFactor(
     /// </summary>
     public bool CanProceed(UserAccount user) =>
         AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.Proceed &&
-        !LoginThrottle.IsBlocked(user, authContext.IpAddress, timeProvider.GetUtcNow());
+        !LoginThrottle.IsBlocked(user, authContext.IpAddress, timeProvider.GetUtcNow(), logger);
 
     /// <summary>Grava a recusa mesmo que o cliente desista: senão ele escaparia da falha cortando a conexão.</summary>
     private async Task SaveAsync()

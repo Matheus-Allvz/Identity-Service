@@ -106,8 +106,13 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         }
     }
 
-    private async Task<Resposta> LoginAsync(Conta conta, string password = Password) =>
-        await LerAsync(await _client.PostAsJsonAsync("/api/v1/auth/login", new { email = conta.Email, password }));
+    private async Task<Resposta> LoginAsync(Conta conta, string password = Password, string? ip = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login") { Content = JsonContent.Create(new { email = conta.Email, password }) };
+        if (ip != null)
+            request.Headers.Add("X-Forwarded-For", ip);
+        return await LerAsync(await _client.SendAsync(request));
+    }
 
     private async Task<Resposta> MfaAsync(string route, object body, string? ip = null) =>
         await LerAsync(await SegundoFator.PostAsync(_client, route, body, ip));
@@ -416,31 +421,29 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
 
     // ---- origem bloqueada (ADR-27 §2.5) ----
 
-    /// <summary>Um IP por pedido dentro do mesmo prefixo /64: a cota por IP não atrapalha, e a origem é uma só.</summary>
-    private static string DaOrigem(int n) => $"2001:db8:7:7::{n + 1:x}";
-
     [Fact(Timeout = 60000)]
     public async Task AC_002_8_codigos_errados_bloqueiam_a_origem_e_o_codigo_certo_so_entra_de_outra()
     {
         var (conta, aparelho) = await ComSegundoFatorAsync();
         var aberto = await SenhaAsync(conta); // a senha já passou antes do bloqueio
-        for (var ciclo = 0; ciclo < 5; ciclo++)
-        {
-            var token = await SenhaAsync(conta);
-            for (var i = 0; i < 5; i++)
-                AssertRecusado(await MfaAsync("verify", new { mfa_token = token, code = CodigoErrado(aparelho.Secret) }, DaOrigem(ciclo * 5 + i)));
-        }
+        var ip = SegundoFator.NovoIp();
+        // Só com códigos a origem não chega a 5 falhas: a cota de 20 pedidos em 15 minutos vem antes.
+        for (var i = 0; i < 4; i++)
+            Assert.Equal("ERR-AUTH-001", (await LoginAsync(conta, "PasswordErrada123!", ip)).Code);
+        var token = await SenhaAsync(conta);
+        for (var i = 0; i < 5; i++)
+            AssertRecusado(await MfaAsync("verify", new { mfa_token = token, code = CodigoErrado(aparelho.Secret) }, ip));
 
         Assert.Equal("5:ACTIVE", await FalhasAsync(conta));
-        Assert.Equal(25, await ErradosAsync(conta));
+        Assert.Equal(5, await ErradosAsync(conta));
         Assert.Equal(1, Regex.Count(await EventosAsync(conta), "LOGIN_FAILED{\"origin\": \"mfa\", \"origin_blocked\": true}"));
         Assert.DoesNotContain("USER_LOCKED", await EventosAsync(conta));
 
         // Certo ou errado, a recusa é a mesma, não conta código nem falha, e o código certo não é gasto.
-        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = Codigo(aparelho.Secret) }, DaOrigem(100)));
-        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = CodigoErrado(aparelho.Secret) }, DaOrigem(101)));
+        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = Codigo(aparelho.Secret) }, ip));
+        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = CodigoErrado(aparelho.Secret) }, ip));
         Assert.Equal("5:ACTIVE", await FalhasAsync(conta));
-        Assert.Equal(25, await ErradosAsync(conta));
+        Assert.Equal(5, await ErradosAsync(conta));
         Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(aberto, Codigo(aparelho.Secret))).Status);
     }
 
@@ -801,9 +804,28 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         var token = await SenhaAsync(conta);
         foreach (var other in new[] { "enroll", "confirm", "verify" })
             AssertProblema(await MfaAsync(other, Corpo(other, token, Codigo(aparelho.Secret)), ip), HttpStatusCode.TooManyRequests, "ERR-REQ-005", "Limite de pedidos excedido");
-        await AssertPrazoAsync($"mfa:rl:ip:{ip}", TimeSpan.FromMinutes(15));
+        await AssertPrazoAsync($"mfa:rl:ip:{LoginThrottle.Origin(ip)}", TimeSpan.FromMinutes(15));
 
         Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(token, Codigo(aparelho.Secret))).Status);
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:ffff:ffff:ffff:ffff:ffff", "2001:db8:2:2::1")]
+    [InlineData("::ffff:192.0.2.77", "192.0.2.77", "::ffff:192.0.2.78")]
+    public async Task Cota_vale_para_a_origem_inteira_e_nao_para_o_endereco(string first, string second, string other)
+    {
+        for (var i = 0; i < 20; i++)
+            AssertRecusado(await MfaAsync("verify", Corpo("verify"), i % 2 == 0 ? first : second));
+
+        foreach (var ip in new[] { first, second })
+            Assert.Equal((HttpStatusCode.TooManyRequests, "ERR-REQ-005"), await StatusECodigoAsync(ip));
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-012"), await StatusECodigoAsync(other));
+
+        async Task<(HttpStatusCode, string?)> StatusECodigoAsync(string ip)
+        {
+            var resposta = await MfaAsync("verify", Corpo("verify"), ip);
+            return (resposta.Status, resposta.Code);
+        }
     }
 
     [Fact(Timeout = 60000)]

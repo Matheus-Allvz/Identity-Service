@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using StackExchange.Redis;
 using Xunit;
@@ -39,10 +41,25 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
 
     private readonly TestTimeProvider _time = new();
     private readonly CountingHasher _hasher = new();
+    private readonly Avisos _avisos = new();
     private readonly Guid _userId = Guid.NewGuid();
     private readonly Guid _adminId = Guid.NewGuid();
     private WebApplicationFactory<Program> _factory = null!;
     private HttpClient _client = null!;
+
+    /// <summary>Avisos do <see cref="LoginThrottle"/>.</summary>
+    private sealed class Avisos : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Entries { get; } = new();
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(LoginThrottle).FullName ? this : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Enqueue($"{logLevel}: {formatter(state, exception)}{exception}");
+    }
 
     /// <summary>Hasher real que conta o trabalho feito; o gancho roda durante a conferência da senha.</summary>
     private sealed class CountingHasher : IPasswordHasher
@@ -86,6 +103,7 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
                 s.AddSingleton<IPasswordHasher>(_hasher);
                 s.AddSingleton<IPasswordResetMailer>(new NoopPasswordResetMailer());
             });
+            builder.ConfigureLogging(l => l.AddProvider(_avisos));
         });
         _client = _factory.CreateClient();
 
@@ -208,15 +226,15 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
     }
 
     [Theory(Timeout = 60000)]
-    [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:ffff", true)]
-    [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:ffff:ffff:ffff:ffff:ffff", true)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:2:2::1", false)]
     [InlineData("::ffff:203.0.113.7", "203.0.113.7", true)]
     [InlineData("::ffff:203.0.113.7", "::ffff:203.0.113.8", false)]
     [InlineData(null, "nao-e-ip", true)]
     [InlineData(null, "0.0.0.0", true)]
     [InlineData(null, "::", true)]
     [InlineData(null, "203.0.113.7", false)]
-    public async Task AC_002_8_origem_e_o_ipv4_ou_o_prefixo_64_e_sem_ip_e_uma_so(string? first, string second, bool same)
+    public async Task AC_002_8_origem_e_o_ipv4_ou_o_prefixo_48_e_sem_ip_e_uma_so(string? first, string second, bool same)
     {
         await ErrarAsync(first, 5);
         Assert.Equal(same ? Recusado : Entrou, await EntrarAsync(second));
@@ -526,6 +544,38 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         };
         Assert.Equal(Recusado, await EntrarAsync(Atacante));
         Assert.Equal("0", await EventosAsync("event_type = 'LOGIN_SUCCESS'"));
+    }
+
+    // ---- conteúdo que não é do serviço ----
+
+    [Theory(Timeout = 60000)]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("\"203.0.113.7\"")]
+    [InlineData("{\"account\": null, \"origins\": {}}")]
+    [InlineData("{\"account\": [\"203.0.113.7\"], \"origins\": {}}")]
+    [InlineData("{\"account\": [], \"origins\": {\"203.0.113.7\": null}}")]
+    [InlineData("{\"account\": [], \"origins\": {\"203.0.113.7\": {}}}")]
+    public async Task AC_002_8_contagem_ilegivel_vale_como_vazia_com_aviso_no_log(string stored)
+    {
+        await SqlAsync($"UPDATE user_account SET login_failures = '{stored}' WHERE id = '{_userId}'");
+        await ErrarAsync(Atacante, 5);
+        Assert.Equal("5:ACTIVE", await ContaAsync());
+        Assert.Equal(Recusado, await EntrarAsync(Atacante));
+
+        await SqlAsync($"UPDATE user_account SET login_failures = '{stored}' WHERE id = '{_userId}'");
+        Assert.Equal(Entrou, await EntrarAsync(Atacante));
+
+        // Um aviso por leitura estragada: a primeira gravação já conserta a coluna.
+        Assert.Equal(2, _avisos.Entries.Count);
+        Assert.All(_avisos.Entries, aviso =>
+        {
+            Assert.StartsWith("Warning: ", aviso);
+            Assert.Contains(_userId.ToString(), aviso);
+            Assert.DoesNotContain(Atacante, aviso);
+            Assert.DoesNotContain(stored, aviso);
+        });
     }
 
     // ---- Redis fora ----
