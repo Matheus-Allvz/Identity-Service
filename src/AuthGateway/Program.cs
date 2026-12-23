@@ -36,6 +36,7 @@ public class Program
         builder.Services.AddSingleton<IConnectionMultiplexer>(redis);
         builder.Services.AddSingleton<IGatewaySessions, GatewaySessions>();
         builder.Services.AddSingleton<SessionVerifier>();
+        builder.Services.AddSingleton<RefusalLog>();
         builder.Services.AddSingleton<PendingLogins>();
         builder.Services.AddSingleton<AccountChanges>();
         builder.Services.AddScoped<BrowserSession>();

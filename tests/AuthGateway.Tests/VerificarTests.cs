@@ -419,13 +419,23 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         Assert.Contains($"href=\"{Publico}/\"", tela.Html);
         var texto = await VerificarAsync(navegador, metodo: "POST", aceita: "*/*", extras: De(null, "same-site"));
         Assert.Equal("O pedido não partiu de uma página deste projeto.", texto.Html);
-        await VerificarAsync(navegador, extras: [.. WebSocket, .. De("null", null)]);
 
-        var avisos = Logs.Linhas.Where(l => l.StartsWith("Warning: Pedido ao projeto")).ToList();
-        Assert.Equal(3, avisos.Count);
+        List<string> Avisos() => Logs.Linhas.Where(l => l.StartsWith("Warning: Pedido ao projeto")).ToList();
+        var avisos = Avisos();
+        Assert.Equal(2, avisos.Count);
         Assert.All(avisos, l => Assert.Contains("\"planner\"", l));
         Assert.Contains("Origin de outro endereço", avisos[0]);
-        Assert.All(avisos.Skip(1), l => Assert.Contains("Sec-Fetch-Site", l));
+        Assert.Contains("Sec-Fetch-Site", avisos[1]);
+
+        // Uma página em laço não enche o log: uma linha por projeto, por motivo e por minuto. O WebSocket conta igual.
+        Relogio.Advance(TimeSpan.FromSeconds(59));
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(403, (await VerificarAsync(navegador, extras: [.. WebSocket, .. De("null", null)])).Status);
+        Assert.Equal(2, Avisos().Count);
+        Relogio.Advance(TimeSpan.FromSeconds(1));
+        await VerificarAsync(navegador, extras: [.. WebSocket, .. De("null", null)]);
+        Assert.Equal(3, Avisos().Count);
+        avisos = Avisos();
         foreach (var dado in new[] { UserId.ToString(), Email, "198.51.100.20", "forca" })
             Assert.All(avisos, l => Assert.DoesNotContain(dado, l));
 

@@ -22,7 +22,7 @@ public static class VerifyEndpoint
 
     public static bool Matches(PathString path) => path.StartsWithSegments(Path);
 
-    public static async Task<IResult> HandleAsync(HttpContext context, SessionVerifier verifier, GatewaySettings settings, ILogger<Program> logger)
+    public static async Task<IResult> HandleAsync(HttpContext context, SessionVerifier verifier, GatewaySettings settings, RefusalLog refusals, ILogger<Program> logger)
     {
         if (settings.IsPublicHost(context.Request.Host))
         {
@@ -52,7 +52,11 @@ public static class VerifyEndpoint
 
         if (ForeignOrigin(context.Request) is { } reason)
         {
-            logger.LogWarning("Pedido ao projeto \"{Slug}\" recusado por não vir dele: {Reason}.", project.Slug, reason);
+            if (refusals.ShouldLog($"{project.Slug}: {reason}"))
+            {
+                logger.LogWarning("Pedido ao projeto \"{Slug}\" recusado por não vir dele: {Reason}. As próximas recusas iguais, por 1 minuto, não entram no log.", project.Slug, reason);
+            }
+
             context.Items[ForeignKey] = true;
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }

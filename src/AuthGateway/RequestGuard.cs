@@ -8,10 +8,8 @@ namespace AuthGateway;
 /// Antes de qualquer tela (ADR-27 §2.7): o IP do cliente, que só o Caddy informa, e o <c>Origin</c> dos envios, porque
 /// <c>SameSite=Lax</c> não separa subdomínios.
 /// </summary>
-public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings, TimeProvider time, ILogger<RequestGuard> logger)
+public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings, RefusalLog refusals, ILogger<RequestGuard> logger)
 {
-    private readonly Dictionary<string, DateTimeOffset> _logged = [];
-
     public async Task InvokeAsync(HttpContext context)
     {
         // A tela de erro refaz o caminho depois de o pedido já ter sido recusado.
@@ -60,23 +58,14 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings,
         return new IPAddress(bytes).ToString();
     }
 
-    /// <summary>Uma linha por motivo e por minuto, sem nada do pedido: quem manda milhares não enche o log.</summary>
+    /// <summary>O motivo vai ao log sem nada do pedido.</summary>
     private void Refuse(HttpContext context, int status, string reason)
     {
         context.Response.StatusCode = status;
-        var now = time.GetUtcNow();
-        lock (_logged)
+        if (refusals.ShouldLog(reason))
         {
-            // Hora no futuro não vale: se o relógio do servidor voltar, o motivo não some do log.
-            if (_logged.TryGetValue(reason, out var last) && now - last is var age && age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(1))
-            {
-                return;
-            }
-
-            _logged[reason] = now;
+            logger.LogWarning("Pedido recusado com {Status}: {Reason}. As próximas recusas iguais, por 1 minuto, não entram no log.", status, reason);
         }
-
-        logger.LogWarning("Pedido recusado com {Status}: {Reason}. As próximas recusas iguais, por 1 minuto, não entram no log.", status, reason);
     }
 
     private static IPAddress? ClientIp(HttpContext context)
