@@ -198,7 +198,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
     [Fact(Timeout = 60000)]
     [Trait("Fase", "F01")]
     [Trait("Critico", "sim")]
-    public async Task CA_01_4_BloqueioDaContaApos5TentativasFalhadasConsecutivas()
+    public async Task CA_01_4_BloqueioDaContaApos50TentativasFalhadas()
     {
         var userId = Guid.Parse("01900000-0000-7000-8000-000000000001");
         var familyId = Guid.NewGuid();
@@ -211,7 +211,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             passwordHash,
             "Utilizador Bloqueio",
             status: "ACTIVE",
-            failedLoginAttempts: 4);
+            failedLoginAttempts: 0);
 
         // Sessão já aberta: a trava não a derruba (AC-002.8)
         var rawRt = TokenHelper.GerarRefreshTokenAleatorio();
@@ -227,18 +227,23 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             expiresAt: agora.AddDays(7),
             createdAt: agora);
 
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        // 50 falhas, 5 de cada uma de 10 origens
+        for (var i = 0; i < 50; i++)
         {
-            Content = new StringContent(
-                JsonSerializer.Serialize(new { email = "utilizador@example.test", password = "PasswordErrada123!" }),
-                Encoding.UTF8,
-                "application/json")
-        };
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { email = "utilizador@example.test", password = "PasswordErrada123!" }),
+                    Encoding.UTF8,
+                    "application/json")
+            };
+            req.Headers.Add("X-Forwarded-For", $"203.0.113.{1 + i / 5}");
 
-        var res = await _fixture.Client.SendAsync(req);
-        Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+            var res = await _fixture.Client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        }
 
-        // Valida BD: status = LOCKED, failed_login_attempts = 5, locked_until preenchido
+        // Valida BD: status = LOCKED, failed_login_attempts = 50, locked_until preenchido
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
         await conn.OpenAsync();
         await using var cmdUser = new NpgsqlCommand("SELECT status, failed_login_attempts, locked_until FROM user_account WHERE id = @id", conn);
@@ -246,7 +251,7 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
         await using var reader = await cmdUser.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         Assert.Equal("LOCKED", reader.GetString(0));
-        Assert.Equal(5, reader.GetInt32(1));
+        Assert.Equal(50, reader.GetInt32(1));
         Assert.False(reader.IsDBNull(2));
         await reader.CloseAsync();
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
+using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.SegundoFator;
@@ -19,6 +20,7 @@ public static class LoginEndpoint
         IPasswordHasher passwordHasher,
         LoginSession loginSession,
         IAuditLog auditLog,
+        IAuthContext authContext,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -29,7 +31,7 @@ public static class LoginEndpoint
         var normalizedEmail = email.ToLowerInvariant();
 
         var attempt = await CredentialCheck.VerifyPasswordAsync(
-            normalizedEmail, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+            normalizedEmail, password, authContext.IpAddress, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
@@ -44,8 +46,8 @@ public static class LoginEndpoint
                 throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
             }
 
-            // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
-            user.FailedLoginAttempts = 0;
+            // Senha temporária válida: a senha provou-se certa (contagem zerada como ao entrar), mas não há sessão.
+            LoginThrottle.Forget(user, authContext.IpAddress, now);
             user.LockedUntil = null;
             user.UpdatedAt = now;
             auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);

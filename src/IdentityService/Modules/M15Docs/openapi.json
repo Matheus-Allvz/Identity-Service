@@ -21,7 +21,7 @@
         "tags": ["Autenticação"],
         "operationId": "login",
         "summary": "Autenticar com e-mail e palavra-passe",
-        "description": "Valida as credenciais (Argon2id), cria a família de refresh tokens e devolve o par de tokens com os dados da conta. Conta com segundo fator, e `PLATFORM_ADMIN` sem ele, recebe `200` com `{mfa_required: true, mfa_token, enroll}` e nenhum token: siga em `/api/v1/auth/mfa/verify` (`enroll: false`) ou `/api/v1/auth/mfa/enroll` (`enroll: true`). A troca de senha obrigatória vem antes. Cinco falhas consecutivas bloqueiam novos logins da conta por 15 minutos; as sessões abertas continuam.",
+        "description": "Valida as credenciais (Argon2id), cria a família de refresh tokens e devolve o par de tokens com os dados da conta. Conta com segundo fator, e `PLATFORM_ADMIN` sem ele, recebe `200` com `{mfa_required: true, mfa_token, enroll}` e nenhum token: siga em `/api/v1/auth/mfa/verify` (`enroll: false`) ou `/api/v1/auth/mfa/enroll` (`enroll: true`). A troca de senha obrigatória vem antes. Cinco falhas da mesma origem em 15 minutos bloqueiam essa origem para a conta por 15 minutos, mesmo com a senha certa; as outras origens continuam entrando. Cinquenta falhas somadas de todas as origens em 15 minutos travam a conta (`LOCKED`) por 15 minutos. Origem é o IP do cliente, com IPv6 contado por prefixo /64. A origem bloqueada recebe a mesma resposta da conta travada, tentar durante o bloqueio não soma nem renova o prazo, e as sessões abertas continuam. A falha que bloqueia a origem grava `LOGIN_FAILED` com `{origin_blocked: true}`; a que trava a conta, `USER_LOCKED`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -34,7 +34,7 @@
         "responses": {
           "200": { "description": "Autenticado, ou à espera do segundo fator", "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/LoginResponse" }, { "$ref": "#/components/schemas/MfaRequiredResponse" }] } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado ou chave desconhecida" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` credenciais inválidas ou conta bloqueada" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` credenciais inválidas, ou conta ou origem bloqueada" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso; `ERR-AUTH-011` troca de palavra-passe obrigatória (conta cadastrada com senha temporária, nenhum token é emitido; troque em `/api/v1/auth/change-password`)" },
           "415": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-004` Content-Type não suportado" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato de e-mail ou política de palavra-passe" },
@@ -87,7 +87,7 @@
         "tags": ["Autenticação"],
         "operationId": "verifySecondFactor",
         "summary": "Entrar com o segundo fator (EP-56)",
-        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: false`. `code` é o código de 6 dígitos do aplicativo (espaços são ignorados) ou um código de recuperação (`XXXX-XXXX-XXXX-XXXX`), e cada um vale uma vez. O `mfa_token` vale 5 minutos e aceita 5 códigos; cada 5 códigos errados da conta somam uma falha de login. Conta suspensa, excluída, bloqueada ou com a senha trocada depois do login não recebe a sessão. Auditoria `LOGIN_SUCCESS` com `{second_factor}`; código errado grava `LOGIN_FAILED` com `{origin: mfa}`.",
+        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: false`. `code` é o código de 6 dígitos do aplicativo (espaços são ignorados) ou um código de recuperação (`XXXX-XXXX-XXXX-XXXX`), e cada um vale uma vez. O `mfa_token` vale 5 minutos e aceita 5 códigos; cada 5 códigos errados da conta somam uma falha de login. Conta suspensa, excluída, bloqueada ou com a senha trocada depois do login não recebe a sessão, nem uma origem bloqueada para a conta. Auditoria `LOGIN_SUCCESS` com `{second_factor}`; código errado grava `LOGIN_FAILED` com `{origin: mfa}`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -121,7 +121,7 @@
         "tags": ["Autenticação"],
         "operationId": "enrollMySecondFactor",
         "summary": "Ligar o segundo fator ou trocar de aparelho (EP-55)",
-        "description": "Com a sessão aberta. Pede a senha e, se a conta já tem segundo fator, também `code`: o código do aplicativo ou um de recuperação, que fica gasto. Devolve o segredo do aparelho novo, pendente por 5 minutos e preso a esta sessão; o aparelho atual vale até `/api/v1/auth/me/mfa/confirm`. Repetir devolve o mesmo segredo e recomeça o prazo. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
+        "description": "Com a sessão aberta. Pede a senha e, se a conta já tem segundo fator, também `code`: o código do aplicativo ou um de recuperação, que fica gasto. Devolve o segredo do aparelho novo, pendente por 5 minutos e preso a esta sessão; o aparelho atual vale até `/api/v1/auth/me/mfa/confirm`. Repetir devolve o mesmo segredo e recomeça o prazo. Cinco senhas erradas bloqueiam esta origem, como no login; cada 5 códigos errados somam uma falha, na mesma contagem. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -130,7 +130,7 @@
         "responses": {
           "200": { "description": "Segredo a cadastrar no aplicativo autenticador", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["secret_base32", "otpauth_uri"], "properties": { "secret_base32": { "type": "string" }, "otpauth_uri": { "type": "string" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, na conta que já tem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, na conta que já tem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; ou 100 códigos errados da conta sem acerto, que barram o código do aplicativo, mesmo certo, por até 24 horas (o de recuperação continua valendo e zera a contagem)" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
@@ -162,7 +162,7 @@
         "tags": ["Autenticação"],
         "operationId": "regenerateMyRecoveryCodes",
         "summary": "Gerar novos códigos de recuperação (EP-58)",
-        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Os códigos anteriores deixam de valer; o aparelho e as sessões continuam. Auditoria `MFA_RECOVERY_CODES_GENERATED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Os códigos anteriores deixam de valer; o aparelho e as sessões continuam. Auditoria `MFA_RECOVERY_CODES_GENERATED`. Cinco senhas erradas bloqueiam esta origem, como no login; cada 5 códigos errados somam uma falha, na mesma contagem. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -171,7 +171,7 @@
         "responses": {
           "200": { "description": "10 códigos de recuperação, mostrados só aqui", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["recovery_codes"], "properties": { "recovery_codes": { "type": "array", "minItems": 10, "maxItems": 10, "items": { "type": "string" } } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; ou 100 códigos errados da conta sem acerto, que barram o código do aplicativo, mesmo certo, por até 24 horas (o de recuperação continua valendo e zera a contagem)" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
@@ -183,7 +183,7 @@
         "tags": ["Autenticação"],
         "operationId": "disableMySecondFactor",
         "summary": "Desligar o segundo fator (EP-58)",
-        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Apaga o segredo e os códigos e revoga as outras sessões; a atual continua. Recusado para `PLATFORM_ADMIN`, pelo papel no banco. Auditoria `MFA_DISABLED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Apaga o segredo e os códigos e revoga as outras sessões; a atual continua. Recusado para `PLATFORM_ADMIN`, pelo papel no banco. Auditoria `MFA_DISABLED`. Cinco senhas erradas bloqueiam esta origem, como no login; cada 5 códigos errados somam uma falha, na mesma contagem. Senha errada grava `LOGIN_FAILED` com `{origin: mfa_management}` e código errado, com `{origin: mfa}`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -192,7 +192,7 @@
         "responses": {
           "204": { "description": "Segundo fator desligado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` administrador não desliga o próprio segundo fator" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; ou 100 códigos errados da conta sem acerto, que barram o código do aplicativo, mesmo certo, por até 24 horas (o de recuperação continua valendo e zera a contagem)" },
@@ -260,7 +260,7 @@
         ],
         "operationId": "changePassword",
         "summary": "Trocar a senha temporária (troca obrigatória)",
-        "description": "Anónimo: o cabeçalho `Authorization` é ignorado. Só vale para conta com troca pendente e senha temporária dentro da validade. Senha atual errada conta nas 5 falhas do bloqueio, como no login. Conta sem troca pendente ou com senha temporária vencida recebe 401 sem incrementar o contador. A troca revoga todas as famílias de refresh do utilizador e a senha temporária deixa de valer.",
+        "description": "Anónimo: o cabeçalho `Authorization` é ignorado. Só vale para conta com troca pendente e senha temporária dentro da validade. Senha atual errada conta como falha de login, para o bloqueio da origem e o da conta. Conta sem troca pendente ou com senha temporária vencida recebe 401 sem incrementar o contador. A troca revoga todas as famílias de refresh do utilizador e a senha temporária deixa de valer.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -319,7 +319,7 @@
           },
           "401": {
             "$ref": "#/components/responses/Problem",
-            "description": "`ERR-AUTH-001` credenciais inválidas, conta bloqueada, sem troca pendente ou senha temporária vencida"
+            "description": "`ERR-AUTH-001` credenciais inválidas, conta ou origem bloqueada, sem troca pendente ou senha temporária vencida"
           },
           "403": {
             "$ref": "#/components/responses/Problem",
@@ -391,7 +391,7 @@
         "tags": ["Autenticação"],
         "operationId": "acceptInvite",
         "summary": "Aceitar o convite e definir a senha (EP-44)",
-        "description": "Anônimo. Corpo `{email, code, new_password}` com o código `XXXX-XXXX` do e-mail de convite. Mesma ordem de validação e mesmo limite por IP do EP-25. Código errado, vencido, esgotado, conta inexistente, sem convite ou excluída respondem todos o mesmo `401 ERR-AUTH-001`; senha fora da política dá `422 ERR-VAL-003`. No sucesso (`204`) a senha é gravada, a troca pendente e o prazo são limpos e o código é apagado; auditoria `INVITE_ACCEPTED`.",
+        "description": "Anônimo. Corpo `{email, code, new_password}` com o código `XXXX-XXXX` do e-mail de convite. Mesma ordem de validação e mesmo limite por IP do EP-25. Código errado, vencido, esgotado, conta inexistente, sem convite ou excluída respondem todos o mesmo `401 ERR-AUTH-001`; senha fora da política dá `422 ERR-VAL-003`. No sucesso (`204`) a senha é gravada, a troca pendente e o prazo são limpos, as falhas de login e os bloqueios são zerados e o código é apagado; auditoria `INVITE_ACCEPTED`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -423,7 +423,7 @@
         "tags": ["Autenticação"],
         "operationId": "confirmPasswordReset",
         "summary": "Redefinir a senha com o código recebido por e-mail (NEW-13, EP-25)",
-        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Informe o e-mail, o código `XXXX-XXXX` recebido por e-mail (hífen, espaços e minúsculas são aceitos) e a senha nova. O código vale 30 minutos (configurável de 5 a 120), serve uma única vez e tem **5 tentativas**: na quinta errada ele é apagado e é preciso pedir outro (EP-24). Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível, troca de senha por outro caminho depois do pedido, limite por IP estourado (20 tentativas por 15 minutos), recuperação desligada e Redis fora respondem **todos o mesmo 401 `ERR-AUTH-001`**, sem dizer o caso. A senha é validada antes de qualquer consulta (`422`); senha igual à atual também dá `422`, mas só depois de o código conferir, e **não consome** o código. No sucesso (`204`): a senha muda, as falhas e o bloqueio da conta são zerados (conta `LOCKED` volta a `ACTIVE`), as sessões e os refresh tokens do usuário são revogados e os tokens de acesso já emitidos deixam de valer (denylist).",
+        "description": "Anônimo: o cabeçalho `Authorization` é ignorado. Informe o e-mail, o código `XXXX-XXXX` recebido por e-mail (hífen, espaços e minúsculas são aceitos) e a senha nova. O código vale 30 minutos (configurável de 5 a 120), serve uma única vez e tem **5 tentativas**: na quinta errada ele é apagado e é preciso pedir outro (EP-24). Código errado, vencido, já usado, esgotado, conta inexistente ou inelegível, troca de senha por outro caminho depois do pedido, limite por IP estourado (20 tentativas por 15 minutos), recuperação desligada e Redis fora respondem **todos o mesmo 401 `ERR-AUTH-001`**, sem dizer o caso. A senha é validada antes de qualquer consulta (`422`); senha igual à atual também dá `422`, mas só depois de o código conferir, e **não consome** o código. No sucesso (`204`): a senha muda, as falhas e os bloqueios da conta e de todas as origens são zerados (conta `LOCKED` volta a `ACTIVE`), as sessões e os refresh tokens do usuário são revogados e os tokens de acesso já emitidos deixam de valer (denylist).",
         "security": [],
         "requestBody": {
           "required": true,
@@ -713,7 +713,7 @@
         "tags": ["Governança"],
         "operationId": "reissueTemporaryPassword",
         "summary": "Gerar senha temporária para uma conta com troca pendente",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Vale para qualquer conta com troca pendente. A senha anterior e o convite em aberto deixam de valer; a nova vale 72 h a partir da geração. Conta `LOCKED` volta a `ACTIVE`.",
+        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Vale para qualquer conta com troca pendente. A senha anterior e o convite em aberto deixam de valer; a nova vale 72 h a partir da geração. Conta `LOCKED` volta a `ACTIVE`, e as falhas de login e os bloqueios de origem são zerados.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": {} }, "example": {} } } },
@@ -983,11 +983,11 @@
         "tags": ["Governança"],
         "operationId": "unlockUser",
         "summary": "Desbloquear usuário",
-        "description": "Só `PLATFORM_ADMIN`. `LOCKED` vira `ACTIVE`; contador, `locked_until` e códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
+        "description": "Só `PLATFORM_ADMIN`. `LOCKED` vira `ACTIVE`; as falhas de login e os bloqueios de todas as origens, `locked_until` e os códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
-          "200": { "description": "Estado da conta", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "type": "string" }, "failed_login_attempts": { "type": "integer" }, "locked_until": { "type": ["string", "null"], "format": "date-time" } } } } } },
+          "200": { "description": "Estado da conta", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "type": "string" }, "failed_login_attempts": { "type": "integer", "description": "Falhas somadas de todas as origens: 0 depois de destravar" }, "locked_until": { "type": ["string", "null"], "format": "date-time" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão" },
@@ -1017,7 +1017,7 @@
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. O último `PLATFORM_ADMIN` ativo não pode ser suspenso.",
+        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. O último `PLATFORM_ADMIN` ativo não pode ser suspenso. As duas mudanças zeram as falhas de login e os bloqueios de todas as origens; reativar zera também a contagem de códigos errados do segundo fator.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },

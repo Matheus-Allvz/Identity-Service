@@ -661,10 +661,11 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
     {
         var (conta, sessao, aparelho) = await ComSegundoFatorAsync();
         var before = await FatorAsync(conta);
+        await fixture.SeedLoginFailuresAsync(conta.Id, 45, _time.GetUtcNow());
         for (var i = 1; i <= 5; i++)
         {
             AssertSenhaRecusada(await PedirAsync(route, new { password = WrongPassword, code = Codigo(aparelho.Secret) }, sessao));
-            Assert.Equal(i < 5 ? $"{i}:ACTIVE" : "5:LOCKED", await FalhasAsync(conta));
+            Assert.Equal(i < 5 ? $"{45 + i}:ACTIVE" : "50:LOCKED", await FalhasAsync(conta));
         }
 
         // Travada, nem a senha certa passa; o código não foi gasto e a sessão continua (ADR-27 §2.5).
@@ -688,19 +689,45 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
     {
         var (conta, sessao, aparelho) = await ComSegundoFatorAsync();
         var before = await FatorAsync(conta);
+        await fixture.SeedLoginFailuresAsync(conta.Id, 45, _time.GetUtcNow());
         for (var i = 0; i < 4; i++)
             AssertCodigoRecusado(await PedirAsync(route, new { password = Password, code = CodigoErrado(aparelho.Secret) }, sessao));
-        Assert.Equal("0:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal("45:ACTIVE", await FalhasAsync(conta));
 
         AssertCodigoRecusado(await EntrarComCodigoAsync(conta, CodigoErrado(aparelho.Secret)));
-        Assert.Equal("1:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal("46:ACTIVE", await FalhasAsync(conta));
 
         for (var i = 0; i < 20; i++)
             AssertCodigoRecusado(await PedirAsync(route, new { password = Password, code = CodigoErrado(aparelho.Secret) }, sessao));
-        Assert.Equal("5:LOCKED", await FalhasAsync(conta));
+        Assert.Equal("50:LOCKED", await FalhasAsync(conta));
         AssertSenhaRecusada(await PedirAsync(route, new { password = Password, code = Codigo(aparelho.Secret) }, sessao));
         Assert.Equal(before, await FatorAsync(conta));
         Assert.Equal(24, Regex.Count(await EventosAsync(conta, "true"), "LOGIN_FAILED:-:{\"origin\": \"mfa\"}")); // 25 códigos errados, o último é USER_LOCKED
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(Enroll)]
+    [InlineData(NewCodes)]
+    [InlineData(Disable)]
+    public async Task AC_002_8_origem_bloqueada_nao_administra_o_segundo_fator_e_outra_origem_sim(string route)
+    {
+        var (conta, sessao, aparelho) = await ComSegundoFatorAsync();
+        var secret = await CadastrarAsync(sessao, Codigo(aparelho.Secret)); // troca de aparelho à espera do confirm
+        _time.Advance(TimeSpan.FromSeconds(30));
+        var ip = SegundoFator.NovoIp();
+        for (var i = 0; i < 5; i++)
+            AssertSenhaRecusada(await PedirAsync(route, new { password = WrongPassword, code = "1" }, sessao, ip));
+        Assert.Equal("5:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal(1, Regex.Count(await EventosAsync(conta, "event_type = 'LOGIN_FAILED'"), "{\"origin\": \"mfa_management\", \"origin_blocked\": true}"));
+
+        var before = await FatorAsync(conta);
+        var body = new { password = Password, code = Codigo(aparelho.Secret) };
+        AssertSenhaRecusada(await PedirAsync(route, body, sessao, ip));
+        AssertCodigoRecusado(await PedirAsync(Confirm, new { code = Codigo(secret) }, sessao, ip));
+        Assert.Equal(before, await FatorAsync(conta));
+        await AssertViva(sessao);
+
+        Assert.True((int)(await PedirAsync(route, body, sessao)).Status is 200 or 204);
     }
 
     [Fact(Timeout = 60000)]
@@ -968,6 +995,7 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
     {
         var (conta, sessao, _) = await AdministradorAsync();
         var (vizinha, _, _) = await AdministradorAsync();
+        await fixture.SeedLoginFailuresAsync(conta.Id, 5, DateTimeOffset.UtcNow); // uma origem bloqueada
         await SqlAsync($"UPDATE user_account SET status = 'LOCKED', failed_login_attempts = 5, locked_until = '2100-01-01Z' WHERE id = '{conta.Id}'");
         var hash = await SqlAsync($"SELECT password_hash FROM user_account WHERE id = '{conta.Id}'");
         await _redis.StringSetAsync($"mfa:wrong:{conta.Id}", 100, TimeSpan.FromHours(1));
@@ -979,6 +1007,7 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.Equal("", result.Out); // a saída é só da senha, e ela não foi pedida
         Assert.Equal(SemFator, await FatorAsync(conta));
         Assert.Equal("0:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal("", await SqlAsync($"SELECT login_failures FROM user_account WHERE id = '{conta.Id}'"));
         Assert.Equal("", await AtivasAsync(conta));
         await AssertCaida(sessao);
         Assert.Equal(hash, await SqlAsync($"SELECT password_hash FROM user_account WHERE id = '{conta.Id}'"));

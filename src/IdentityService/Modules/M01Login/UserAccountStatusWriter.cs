@@ -34,6 +34,7 @@ public class UserAccountStatusWriter : IUserAccountStatusWriter
         var previousStatus = user.Status;
         user.Status = status;
         user.FailedLoginAttempts = 0;
+        user.LoginFailures = null;
         user.LockedUntil = null;
         user.UpdatedAt = _timeProvider.GetUtcNow();
 

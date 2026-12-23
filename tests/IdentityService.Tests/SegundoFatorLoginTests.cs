@@ -370,12 +370,13 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
     public async Task Ciclo_de_senha_certa_e_cinco_codigos_errados_trava_a_conta()
     {
         var (conta, aparelho) = await ComSegundoFatorAsync();
+        await fixture.SeedLoginFailuresAsync(conta.Id, 45, _time.GetUtcNow());
         for (var ciclo = 1; ciclo <= 5; ciclo++)
         {
             var token = await SenhaAsync(conta);
             for (var i = 0; i < 5; i++)
                 AssertRecusado(await VerificarAsync(token, CodigoErrado(aparelho.Secret)));
-            Assert.Equal(ciclo < 5 ? $"{ciclo}:ACTIVE" : "5:LOCKED", await FalhasAsync(conta));
+            Assert.Equal(ciclo < 5 ? $"{45 + ciclo}:ACTIVE" : "50:LOCKED", await FalhasAsync(conta));
         }
 
         Assert.Contains("USER_LOCKED", await EventosAsync(conta));
@@ -387,6 +388,7 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
     public async Task Parar_no_quarto_codigo_e_pedir_outro_token_nao_escapa_da_trava()
     {
         var (conta, aparelho) = await ComSegundoFatorAsync();
+        await fixture.SeedLoginFailuresAsync(conta.Id, 45, _time.GetUtcNow());
         for (var tentativa = 0; tentativa < 25; tentativa += 4)
         {
             var login = await LoginAsync(conta);
@@ -395,7 +397,7 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
                 AssertRecusado(await VerificarAsync(login.Get("mfa_token"), CodigoErrado(aparelho.Secret)));
         }
 
-        Assert.Equal("5:LOCKED", await FalhasAsync(conta));
+        Assert.Equal("50:LOCKED", await FalhasAsync(conta));
     }
 
     [Fact(Timeout = 60000)]
@@ -410,6 +412,53 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         AssertRecusado(await VerificarAsync(await SenhaAsync(conta), CodigoErrado(aparelho.Secret)));
         await AssertPrazoAsync(key, TimeSpan.FromHours(24));
         Assert.Equal("2", (string?)await _redis.GetDatabase().StringGetAsync(key));
+    }
+
+    // ---- origem bloqueada (ADR-27 §2.5) ----
+
+    /// <summary>Um IP por pedido dentro do mesmo prefixo /64: a cota por IP não atrapalha, e a origem é uma só.</summary>
+    private static string DaOrigem(int n) => $"2001:db8:7:7::{n + 1:x}";
+
+    [Fact(Timeout = 60000)]
+    public async Task AC_002_8_codigos_errados_bloqueiam_a_origem_e_o_codigo_certo_so_entra_de_outra()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        var aberto = await SenhaAsync(conta); // a senha já passou antes do bloqueio
+        for (var ciclo = 0; ciclo < 5; ciclo++)
+        {
+            var token = await SenhaAsync(conta);
+            for (var i = 0; i < 5; i++)
+                AssertRecusado(await MfaAsync("verify", new { mfa_token = token, code = CodigoErrado(aparelho.Secret) }, DaOrigem(ciclo * 5 + i)));
+        }
+
+        Assert.Equal("5:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal(25, await ErradosAsync(conta));
+        Assert.Equal(1, Regex.Count(await EventosAsync(conta), "LOGIN_FAILED{\"origin\": \"mfa\", \"origin_blocked\": true}"));
+        Assert.DoesNotContain("USER_LOCKED", await EventosAsync(conta));
+
+        // Certo ou errado, a recusa é a mesma, não conta código nem falha, e o código certo não é gasto.
+        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = Codigo(aparelho.Secret) }, DaOrigem(100)));
+        AssertRecusado(await MfaAsync("verify", new { mfa_token = aberto, code = CodigoErrado(aparelho.Secret) }, DaOrigem(101)));
+        Assert.Equal("5:ACTIVE", await FalhasAsync(conta));
+        Assert.Equal(25, await ErradosAsync(conta));
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(aberto, Codigo(aparelho.Secret))).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task AC_002_8_origem_bloqueada_nao_cadastra_o_segundo_fator_no_login()
+    {
+        var conta = await CriarAsync();
+        var (token, secret) = await CadastrarAsync(conta);
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(conta, "PasswordErrada123!")).Status);
+
+        // Sem X-Forwarded-For, como o login acima.
+        foreach (var (route, body) in new (string, object)[] { ("enroll", new { mfa_token = token }), ("confirm", new { mfa_token = token, code = Codigo(secret) }) })
+            AssertRecusado(await LerAsync(await _client.PostAsJsonAsync($"/api/v1/auth/mfa/{route}", body)));
+        Assert.Equal("0", await SessoesAsync(conta));
+
+        Assert.Equal(HttpStatusCode.OK, (await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) })).Status);
+        Assert.Equal("ERR-AUTH-001", (await LoginAsync(conta)).Code); // entrar de outra origem não solta esta
     }
 
     // ---- teto de códigos errados por conta ----
@@ -433,11 +482,13 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
             for (var login = 0; login < 5; login++)
             {
                 var token = await SenhaAsync(conta); // a senha certa desfaz a trava vencida, mas não zera os códigos errados
+                if (login == 0)
+                    await fixture.SeedLoginFailuresAsync(conta.Id, 45, _time.GetUtcNow());
                 for (var i = 0; i < 5; i++)
                     AssertRecusado(await VerificarAsync(token, CodigoErrado(aparelho.Secret)));
             }
 
-            Assert.Equal("5:LOCKED", await FalhasAsync(conta));
+            Assert.Equal("50:LOCKED", await FalhasAsync(conta));
             Assert.Equal(25 * trava, await ErradosAsync(conta));
             _time.Advance(TimeSpan.FromMinutes(16));
         }

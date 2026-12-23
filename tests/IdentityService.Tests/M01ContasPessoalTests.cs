@@ -1085,6 +1085,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var (_, userId) = await CreateInviteAsync(app, seed, email);
         var code = await InviteCodeAsync(mailer);
         var client = app.GetTestClient();
+        await fixture.SeedLoginFailuresAsync(userId, 45, _timeProvider.GetUtcNow());
         for (var i = 0; i < 5; i++)
         {
             await LoginAsync(client, email, "Senha-Errada-1!");

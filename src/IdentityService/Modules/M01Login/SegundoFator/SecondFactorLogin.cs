@@ -76,7 +76,7 @@ public sealed class SecondFactorLogin(
 
         if (!CanContinue(user, pending))
         {
-            throw await factor.RejectAsync(pending.UserId, AuditEventType.LOGIN_FAILED);
+            throw await factor.RejectAsync(pending.UserId);
         }
 
         var step = enroll ? await factor.MatchPendingAsync(user, pending.SecretEnc!, code) : null;
@@ -104,8 +104,8 @@ public sealed class SecondFactorLogin(
     private async Task<PendingLogin> FindAsync(string token, bool enroll) =>
         await tokens.ReadAsync(token) is { } pending && pending.Enroll == enroll ? pending : throw SecondFactor.Invalid();
 
-    private static bool CanContinue(UserAccount user, PendingLogin pending) =>
-        AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.Proceed &&
+    private bool CanContinue(UserAccount user, PendingLogin pending) =>
+        factor.CanProceed(user) &&
         !user.MustChangePassword &&
         (user.MfaEnabledAt == null) == pending.Enroll &&
         PasswordResetCode.Fingerprint(user.PasswordHash) == pending.PasswordFingerprint;

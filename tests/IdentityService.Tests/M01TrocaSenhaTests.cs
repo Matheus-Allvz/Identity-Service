@@ -214,10 +214,18 @@ public class M01TrocaSenhaTests
             Assert.Equal((i, "ACTIVE"), await StateAsync(userId));
         }
 
-        // 5.ª falha: bloqueio (LOCKED) com USER_LOCKED; a senha temporária certa não troca mais enquanto bloqueada.
+        // 5.ª falha desta origem: ela fica bloqueada, e a conta, não; daqui nem a senha temporária certa troca.
         var fifth = await ChangeAsync(client, email, "SenhaErrada123!xyz", NewPassword);
         Assert.Equal(HttpStatusCode.Unauthorized, fifth.StatusCode);
-        Assert.Equal((5, "LOCKED"), await StateAsync(userId));
+        Assert.Equal((5, "ACTIVE"), await StateAsync(userId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, email, temp, NewPassword)).StatusCode);
+        Assert.Equal((5, "ACTIVE"), await StateAsync(userId));
+
+        // 50.ª falha somada: bloqueio (LOCKED) com USER_LOCKED; a senha temporária certa não troca mais enquanto bloqueada.
+        _timeProvider.Advance(TimeSpan.FromMinutes(15));
+        await _fixture.SeedLoginFailuresAsync(userId, 49, _timeProvider.GetUtcNow());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, email, "SenhaErrada123!xyz", NewPassword)).StatusCode);
+        Assert.Equal((50, "LOCKED"), await StateAsync(userId));
         var whileLocked = await ChangeAsync(client, email, temp, NewPassword);
         Assert.Equal(HttpStatusCode.Unauthorized, whileLocked.StatusCode);
         await using (var db = _fixture.CreateDbContext())
@@ -409,7 +417,7 @@ public class M01TrocaSenhaTests
         var (userId, email, password) = await CreatePendingAccountAsync(app, "pendente@example.test");
 
         // Dentro da validade: 403 ERR-AUTH-011, contador zerado, sem token.
-        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 2 WHERE id = '{userId}'");
+        await _fixture.SeedLoginFailuresAsync(userId, 2, _timeProvider.GetUtcNow());
         var valid = await LoginAsync(client, email, password);
         Assert.Equal(HttpStatusCode.Forbidden, valid.StatusCode);
         Assert.Equal("ERR-AUTH-011", await CodeAsync(valid));
@@ -418,8 +426,8 @@ public class M01TrocaSenhaTests
         await AssertNoSessionAsync(userId);
 
         // Vencida: 401 ERR-AUTH-001, contador NÃO incrementado.
-        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 2 WHERE id = '{userId}'");
         _timeProvider.Advance(TimeSpan.FromHours(72) + TimeSpan.FromSeconds(1));
+        await _fixture.SeedLoginFailuresAsync(userId, 2, _timeProvider.GetUtcNow());
         var expired = await LoginAsync(client, email, password);
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
         Assert.Equal("ERR-AUTH-001", await CodeAsync(expired));

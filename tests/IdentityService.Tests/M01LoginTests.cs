@@ -214,9 +214,9 @@ public class M01LoginTests
 
     [Theory(Timeout = 60000)]
     [Trait("Critico", "sim")]
-    [InlineData(4)]
-    [InlineData(5)] // ACTIVE já com 5 falhas: só nasce de um UPDATE manual, e trava do mesmo jeito
-    public async Task CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas(int falhasAnteriores)
+    [InlineData(49)]
+    [InlineData(50)] // ACTIVE já com 50 falhas: só nasce de um UPDATE manual, e trava do mesmo jeito
+    public async Task CA_01_4_Borda_BloqueioDaContaApos50TentativasFalhadas(int falhasAnteriores)
     {
         await _fixture.CleanDatabaseAsync();
         var now = _timeProvider.GetUtcNow();
@@ -232,13 +232,14 @@ public class M01LoginTests
                 Name = "Utilizador Teste 01",
                 Status = UserStatus.ACTIVE,
                 PlatformRole = PlatformRole.NONE,
-                FailedLoginAttempts = falhasAnteriores,
                 CreatedAt = now,
                 UpdatedAt = now
             };
             db.UserAccounts.Add(user);
             await db.SaveChangesAsync();
         }
+
+        await _fixture.SeedLoginFailuresAsync(userId, falhasAnteriores, now);
 
         await using var app = CreateTestApp();
         await app.StartAsync();
@@ -260,7 +261,7 @@ public class M01LoginTests
             var u = await db.UserAccounts.FindAsync(userId);
             Assert.NotNull(u);
             Assert.Equal(UserStatus.LOCKED, u.Status);
-            Assert.Equal(5, u.FailedLoginAttempts);
+            Assert.Equal(50, u.FailedLoginAttempts);
             Assert.NotNull(u.LockedUntil);
 
             var audit = await db.AuthAuditLogs.FirstOrDefaultAsync(l => l.UserId == userId && l.EventType == AuditEventType.USER_LOCKED);

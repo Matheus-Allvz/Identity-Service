@@ -347,6 +347,10 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("locked_until");
 
+                    b.Property<string>("LoginFailures")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("login_failures");
+
                     b.Property<DateTimeOffset?>("MfaEnabledAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("mfa_enabled_at");
@@ -422,7 +426,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
 
-                            t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
+                            t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 50");
 
                             t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
 

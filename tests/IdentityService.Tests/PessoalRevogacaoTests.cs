@@ -187,13 +187,14 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
         var b = await LoginAsync();
         _time.Advance(TimeSpan.FromSeconds(5));
 
+        await fixture.SeedLoginFailuresAsync(_userId, 45, _time.GetUtcNow());
         for (var i = 0; i < 5; i++)
             Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), await StatusAndCodeAsync(TryLoginAsync(password: "SenhaErrada123!")));
 
         await using (var db = fixture.CreateDbContext())
         {
             var user = await db.UserAccounts.SingleAsync(u => u.Id == _userId);
-            Assert.Equal((UserStatus.LOCKED, 5, _time.GetUtcNow().AddMinutes(15)), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+            Assert.Equal((UserStatus.LOCKED, 50, _time.GetUtcNow().AddMinutes(15)), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
         }
 
         Assert.Equal(1, await AuditCountAsync(AuditEventType.USER_LOCKED));
@@ -594,16 +595,16 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
     [InlineData(false, Delete, HttpStatusCode.Unauthorized, "ERR-AUTH-001")]
     [InlineData(true, Suspend, HttpStatusCode.Forbidden, "ERR-AUTH-004")]
     [InlineData(true, Delete, HttpStatusCode.Unauthorized, "ERR-AUTH-001")]
-    public async Task Quinta_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio(bool changePassword, string set, HttpStatusCode status, string code)
+    public async Task Quinquagesima_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio(bool changePassword, string set, HttpStatusCode status, string code)
     {
-        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 4 WHERE id = '{_userId}'");
+        await fixture.SeedLoginFailuresAsync(_userId, 49, _time.GetUtcNow());
         ChangeAccountDuringVerify(set);
 
-        var fifth = changePassword ? TryChangePasswordAsync("SenhaErrada123!") : TryLoginAsync(password: "SenhaErrada123!");
+        var last = changePassword ? TryChangePasswordAsync("SenhaErrada123!") : TryLoginAsync(password: "SenhaErrada123!");
 
-        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), await StatusAndCodeAsync(fifth));
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), await StatusAndCodeAsync(last));
         var user = await AccountAsync();
-        Assert.Equal((set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, 4, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
+        Assert.Equal((set == Suspend ? UserStatus.SUSPENDED : UserStatus.DELETED, 49, null), (user.Status, user.FailedLoginAttempts, user.LockedUntil));
         Assert.Equal((0, 1), (await AuditCountAsync(AuditEventType.USER_LOCKED), await AuditCountAsync(AuditEventType.LOGIN_FAILED)));
 
         // Passado o prazo da trava que não houve, a senha certa não reativa a conta.
@@ -617,6 +618,9 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
     [InlineData(8, true)]
     public async Task Senhas_erradas_simultaneas_contam_todas_ate_travar(int total, bool changePassword)
     {
+        // 45 falhas de outras origens: a 5.ª daqui bloqueia esta origem e é a 50.ª da conta.
+        await fixture.SeedLoginFailuresAsync(_userId, 45, _time.GetUtcNow());
+
         // A barreira solta as conferências juntas: todas leram a conta antes de qualquer uma gravar.
         using var barrier = new Barrier(total);
         _hasher.OnVerify = () => Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(60)));
@@ -628,13 +632,13 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
         Assert.All(results, r => Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-001"), r));
         var user = await AccountAsync();
         var locks = total >= 5;
-        Assert.Equal((locks ? UserStatus.LOCKED : UserStatus.ACTIVE, Math.Min(total, 5)), (user.Status, user.FailedLoginAttempts));
+        Assert.Equal((locks ? UserStatus.LOCKED : UserStatus.ACTIVE, 45 + Math.Min(total, 5)), (user.Status, user.FailedLoginAttempts));
         Assert.Equal(locks ? _time.GetUtcNow().AddMinutes(15) : null, user.LockedUntil);
         Assert.Equal(locks ? 1 : 0, await AuditCountAsync(AuditEventType.USER_LOCKED));
-        Assert.Equal(locks ? total - 1 : total, await AuditCountAsync(AuditEventType.LOGIN_FAILED));
+        Assert.Equal(total, await AuditCountAsync(AuditEventType.LOGIN_FAILED)); // a que trava a conta também bloqueia a origem, com evento próprio
     }
 
-    // ---------- administração no meio da 5ª senha errada ----------
+    // ---------- administração no meio da senha errada que trava ----------
 
     [Theory(Timeout = 120000)]
     [InlineData("suspender", UserStatus.SUSPENDED)]

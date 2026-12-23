@@ -9,7 +9,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// Fim do login, com ou sem segundo fator: o único lugar que zera o contador de falhas, cria a sessão e grava
+/// Fim do login, com ou sem segundo fator: zera a contagem de falhas desta origem e a soma da conta, cria a sessão e grava
 /// <c>LOGIN_SUCCESS</c>.
 /// </summary>
 public sealed class LoginSession(
@@ -25,9 +25,10 @@ public sealed class LoginSession(
         UserAccount user, object? auditMetadata, string[]? recoveryCodes, CancellationToken cancellationToken)
     {
         // RN-34: Success
-        user.FailedLoginAttempts = 0;
+        var now = timeProvider.GetUtcNow();
+        LoginThrottle.Forget(user, authContext.IpAddress, now);
         user.LockedUntil = null;
-        user.UpdatedAt = timeProvider.GetUtcNow();
+        user.UpdatedAt = now;
 
         var newSession = await sessionStore.CreateFamilyAsync(user.Id, authContext.IpAddress, cancellationToken);
         var issuedToken = tokenIssuer.Issue(new AccessTokenClaims(user.Id, newSession.FamilyId, user.PlatformRole));

@@ -37,7 +37,7 @@ public sealed class SecondFactorManagement(
     public const string Path = "/api/v1/auth/me/mfa";
 
     // Distingue na auditoria a senha errada daqui da errada no login.
-    private static readonly object ManagementOrigin = new { origin = "mfa_management" };
+    private const string Place = "mfa_management";
 
     // Handlers estáticos: o teste de arquitetura acha por eles o guarda deste arquivo.
     public static Task<IResult> EnrollAsync(HttpContext http, SecondFactorManagement management, CancellationToken ct) => management.Enroll(http, ct);
@@ -78,7 +78,7 @@ public sealed class SecondFactorManagement(
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var user = await dbContext.LockUserAccountAsync(authContext.UserId!.Value, cancellationToken) ?? throw SessionEnded();
         await EnsureLiveSessionAsync(cancellationToken);
-        if (AccountStatusRule.LoginAttempt(user.Status) != LoginAttemptTreatment.Proceed ||
+        if (!factor.CanProceed(user) ||
             await tokens.ReadDeviceAsync(user.Id, Owner(user)) is not { } secretEnc)
         {
             throw SecondFactor.Invalid();
@@ -151,7 +151,7 @@ public sealed class SecondFactorManagement(
         CredentialFormat.ValidatePasswordPolicy(password);
         var email = await dbContext.UserAccounts.Where(u => u.Id == authContext.UserId).Select(u => u.Email).SingleOrDefaultAsync(cancellationToken)
             ?? throw SessionEnded();
-        var attempt = await CredentialCheck.VerifyPasswordAsync(email, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken, ManagementOrigin);
+        var attempt = await CredentialCheck.VerifyPasswordAsync(email, password, authContext.IpAddress, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken, Place);
         return attempt.Account.Id == authContext.UserId ? attempt : throw SessionEnded(); // o e-mail mudou de dono entre as duas leituras
     }
 

@@ -120,6 +120,7 @@ public static class AcceptInviteEndpoint
                     .SetProperty(u => u.MustChangePassword, false)
                     .SetProperty(u => u.TemporaryPasswordExpiresAt, (DateTimeOffset?)null)
                     .SetProperty(u => u.FailedLoginAttempts, 0)
+                    .SetProperty(u => u.LoginFailures, (string?)null)
                     .SetProperty(u => u.LockedUntil, (DateTimeOffset?)null)
                     .SetProperty(u => u.Status, u => u.Status == UserStatus.LOCKED ? UserStatus.ACTIVE : u.Status)
                     .SetProperty(u => u.UpdatedAt, now),

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
+using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
@@ -22,6 +23,7 @@ public static class ChangePasswordEndpoint
         IPasswordHasher passwordHasher,
         ISessionStore sessionStore,
         IAuditLog auditLog,
+        IAuthContext authContext,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -42,7 +44,7 @@ public static class ChangePasswordEndpoint
         // Passos 5 a 8: conta, trava e senha atual, com a mesma rotina do login. Os dois Argon2 rodam antes da transação;
         // o da senha nova, só quando a troca tem chance de valer.
         var attempt = await CredentialCheck.VerifyPasswordAsync(
-            normalizedEmail, currentPassword, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+            normalizedEmail, currentPassword, authContext.IpAddress, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
         var newHash = attempt.PasswordMatched && HasPendingChange(attempt.Account, timeProvider.GetUtcNow())
             ? passwordHasher.HashPassword(newPassword)
             : null;
@@ -62,7 +64,7 @@ public static class ChangePasswordEndpoint
         user.PasswordHash = newHash;
         user.MustChangePassword = false;
         user.TemporaryPasswordExpiresAt = null;
-        user.FailedLoginAttempts = 0;
+        LoginThrottle.Forget(user, authContext.IpAddress, now);
         user.UpdatedAt = now;
 
         await sessionStore.RevokeByUserAsync(user.Id, cancellationToken);

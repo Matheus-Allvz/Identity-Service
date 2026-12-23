@@ -50,7 +50,7 @@ public static class AuditMetadataKeys
             [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
             [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
             [AuditEventType.TEMP_PASSWORD_REISSUED] = Set("origin"),
-            [AuditEventType.LOGIN_FAILED] = Set("origin"),
+            [AuditEventType.LOGIN_FAILED] = Set("origin", "origin_blocked"),
             [AuditEventType.LOGIN_SUCCESS] = Set("second_factor"),
         };
 

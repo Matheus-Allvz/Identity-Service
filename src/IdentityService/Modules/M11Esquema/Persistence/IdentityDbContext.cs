@@ -33,6 +33,7 @@ public class IdentityDbContext : DbContext
             entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(16).HasDefaultValue(UserStatus.ACTIVE).IsRequired();
             entity.Property(e => e.PlatformRole).HasConversion<string>().HasMaxLength(24).HasDefaultValue(PlatformRole.NONE).IsRequired();
             entity.Property(e => e.FailedLoginAttempts).HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.LoginFailures).HasColumnType("jsonb");
             entity.Property(e => e.LockedUntil).HasColumnType("timestamptz");
             entity.Property(e => e.MustChangePassword).HasDefaultValue(false).IsRequired();
             entity.Property(e => e.TemporaryPasswordExpiresAt).HasColumnType("timestamptz");
@@ -60,7 +61,7 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
                 t.HasCheckConstraint("ck_user_account_status", "status IN ('ACTIVE','LOCKED','SUSPENDED','DELETED')");
                 t.HasCheckConstraint("ck_user_account_platform_role", "platform_role IN ('NONE','PLATFORM_ADMIN')");
-                t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
+                t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 50");
                 t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
                 t.HasCheckConstraint("ck_user_account_temporary_password", "must_change_password = (temporary_password_expires_at IS NOT NULL)");
                 // Gestão de usuários (Pedido 1, ADR-19 e ADR-26): exclusão lógica coerente no banco.

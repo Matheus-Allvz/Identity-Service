@@ -72,6 +72,7 @@ public class UserAccountProvisioner : IUserAccountProvisioner
                 .SetProperty(u => u.PasswordHash, hash)
                 .SetProperty(u => u.TemporaryPasswordExpiresAt, expiresAt)
                 .SetProperty(u => u.FailedLoginAttempts, 0)
+                .SetProperty(u => u.LoginFailures, (string?)null)
                 .SetProperty(u => u.Status, UserStatus.ACTIVE)
                 .SetProperty(u => u.LockedUntil, (DateTimeOffset?)null)
                 .SetProperty(u => u.UpdatedAt, now),

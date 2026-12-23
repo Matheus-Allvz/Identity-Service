@@ -72,7 +72,7 @@ public interface IUserAccountLifecycleWriter
     Task<AccountDeleteResult> DeleteAsync(Guid userId, Guid deletedBy, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// EP-37: <c>LOCKED</c> → <c>ACTIVE</c> com contador e <c>locked_until</c> zerados; <c>ACTIVE</c> com contador &gt; 0
+    /// EP-37: <c>LOCKED</c> → <c>ACTIVE</c> com contador e <c>locked_until</c> zerados; <c>ACTIVE</c> com falha ou origem bloqueada
     /// só zera; <c>ACTIVE</c> limpa não muda nada; <c>SUSPENDED</c> zera e continua <c>SUSPENDED</c>. Conta inexistente
     /// ou <c>DELETED</c> devolve <c>Found = false</c>. <c>Changed</c> diz se algo foi gravado.
     /// </summary>
