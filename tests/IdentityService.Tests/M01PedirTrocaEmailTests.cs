@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
@@ -30,7 +31,9 @@ public class M01PedirTrocaEmailTests
 {
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
-    private static readonly string Hash = new PasswordHasher().HashPassword("Senha#Teste-" + Guid.NewGuid().ToString("N")[..12]);
+    private static readonly string Senha = "Senha#Teste-" + Guid.NewGuid().ToString("N")[..12];
+    private const string SenhaErrada = "SenhaErrada#123";
+    private static readonly string Hash = new PasswordHasher().HashPassword(Senha);
 
     public M01PedirTrocaEmailTests(TestcontainersFixture fixture)
     {
@@ -49,7 +52,21 @@ public class M01PedirTrocaEmailTests
         public bool TryEnqueueEmailChangedNotice(string oldEmail, DateTimeOffset changedAt) => true;
     }
 
-    private WebApplicationFactory<Program> Criar(FakeMail mail) =>
+    /// <summary>Hasher real; o gancho roda durante a conferência da senha.</summary>
+    private sealed class HookHasher(Action onVerify) : IPasswordHasher
+    {
+        private readonly PasswordHasher _inner = new();
+        public string HashPassword(string password) => _inner.HashPassword(password);
+        public void VerifyPasswordDummy(string password) => _inner.VerifyPasswordDummy(password);
+
+        public bool VerifyPassword(string password, string passwordHash)
+        {
+            onVerify();
+            return _inner.VerifyPassword(password, passwordHash);
+        }
+    }
+
+    private WebApplicationFactory<Program> Criar(FakeMail mail, IPasswordHasher? hasher = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -59,6 +76,10 @@ public class M01PedirTrocaEmailTests
             {
                 s.AddSingleton<ISigningKey>(_signingKey);
                 s.AddSingleton<ITransactionalMail>(mail);
+                if (hasher != null)
+                {
+                    s.AddSingleton(hasher);
+                }
             });
         });
 
@@ -90,17 +111,26 @@ public class M01PedirTrocaEmailTests
         return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: _fixture.OpenSession(userId), PlatformRole: role)).AccessToken;
     }
 
-    private static Task<HttpResponseMessage> Pedir(HttpClient client, string bearer, Guid target, string json)
+    private static Task<HttpResponseMessage> Pedir(HttpClient client, string bearer, Guid target, string json, string? ip = null)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{target:D}/email-change")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        if (ip != null)
+        {
+            req.Headers.Add("X-Forwarded-For", ip);
+        }
+
         return client.SendAsync(req);
     }
 
-    private static string Corpo(string email) => JsonSerializer.Serialize(new { new_email = email });
+    /// <summary>Corpo do titular: a troca do próprio e-mail pede a senha.</summary>
+    private static string Corpo(string email, string? senha = null) => JsonSerializer.Serialize(new { new_email = email, current_password = senha ?? Senha });
+
+    /// <summary>Corpo de quem administra a conta de outra pessoa: sem senha.</summary>
+    private static string CorpoSemSenha(string email) => JsonSerializer.Serialize(new { new_email = email });
 
     private static async Task<string> Is(HttpResponseMessage r, HttpStatusCode status, string? code = null)
     {
@@ -165,7 +195,7 @@ public class M01PedirTrocaEmailTests
         Assert.DoesNotContain(normalized, raw);
         var codes = new UserCodes(new PasswordHasher());
         var stored = new StoredUserCode(raw!);
-        Assert.Equal(primeiro, stored.Payload);
+        Assert.Equal($"{PasswordResetCode.Fingerprint(Hash)}|{primeiro}", stored.Payload);
         Assert.True(codes.Matches(stored, normalized));
 
         var audit = Assert.Single(await AuditAsync(titular.Id));
@@ -178,10 +208,10 @@ public class M01PedirTrocaEmailTests
         var segundo = NovoEmail();
         await Is(await Pedir(client, Token(titular.Id), titular.Id, Corpo(segundo)), HttpStatusCode.Accepted);
         var trocado = new StoredUserCode((await RedisCodeAsync(titular.Id))!);
-        Assert.Equal(segundo, trocado.Payload);
+        Assert.Equal($"{PasswordResetCode.Fingerprint(Hash)}|{segundo}", trocado.Payload);
         Assert.False(codes.Matches(trocado, normalized));
 
-        await Is(await Pedir(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), titular.Id, Corpo(NovoEmail())), HttpStatusCode.Accepted);
+        await Is(await Pedir(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), titular.Id, CorpoSemSenha(NovoEmail())), HttpStatusCode.Accepted);
         Assert.Equal(3, mail.Sent.Count);
 
         await Is(await Pedir(client, Token(titular.Id), titular.Id, Corpo(NovoEmail())), HttpStatusCode.TooManyRequests, "ERR-REQ-005");
@@ -241,14 +271,15 @@ public class M01PedirTrocaEmailTests
             await Is(await Pedir(client, token, titular.Id, Corpo(invalido)), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
         }
 
-        foreach (var corpo in new[] { "", "{}", """{"new_email":1}""", """{"email":"x@example.test"}""",
-                     $$"""{"new_email":"{{NovoEmail()}}","name":"X"}""" })
+        foreach (var corpo in new[] { "", "{}", $$"""{"new_email":1,"current_password":"{{Senha}}"}""",
+                     $$"""{"email":"x@example.test","current_password":"{{Senha}}"}""",
+                     $$"""{"new_email":"{{NovoEmail()}}","current_password":"{{Senha}}","name":"X"}""" })
         {
             await Is(await Pedir(client, token, titular.Id, corpo), HttpStatusCode.BadRequest, "ERR-VAL-001");
         }
 
-        await Is(await Pedir(client, Token(terceiro.Id), titular.Id, Corpo(NovoEmail())), HttpStatusCode.Forbidden, "ERR-CTX-007");
-        await Is(await Pedir(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), excluida.Id, Corpo(NovoEmail())), HttpStatusCode.NotFound, "ERR-CTX-008");
+        await Is(await Pedir(client, Token(terceiro.Id), titular.Id, CorpoSemSenha(NovoEmail())), HttpStatusCode.Forbidden, "ERR-CTX-007");
+        await Is(await Pedir(client, Token(admin.Id, PlatformRole.PLATFORM_ADMIN), excluida.Id, CorpoSemSenha(NovoEmail())), HttpStatusCode.NotFound, "ERR-CTX-008");
 
         mail.SendingEnabled = false;
         await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail())), HttpStatusCode.ServiceUnavailable, "ERR-SYS-002");
@@ -256,5 +287,156 @@ public class M01PedirTrocaEmailTests
         Assert.Empty(mail.Sent);
         Assert.Null(await RedisCodeAsync(titular.Id));
         Assert.Empty(await AuditAsync(titular.Id));
+    }
+
+    // ---- a senha do titular (T-014a, ADR-27 §2.5) ----
+
+    private async Task<string> SqlAsync(string sql)
+    {
+        await using var c = new NpgsqlConnection(_fixture.GetConnectionString());
+        await c.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, c);
+        return Convert.ToString(await cmd.ExecuteScalarAsync()) ?? "";
+    }
+
+    private Task<string> FalhasAsync(Guid id) => SqlAsync($"SELECT failed_login_attempts || ':' || status FROM user_account WHERE id = '{id}'");
+
+    private Task<string> SessoesAbertasAsync(Guid id) => SqlAsync($"SELECT count(*) FROM refresh_token WHERE user_id = '{id}' AND status = 'ACTIVE'");
+
+    private Task<string> SenhaErradaNaTrocaAsync(Guid id) => SqlAsync(
+        $"SELECT count(*) FROM auth_audit_log WHERE user_id = '{id}' AND event_type = 'LOGIN_FAILED' AND metadata ->> 'origin' = 'email_change'");
+
+    private async Task AssertNadaPedidoAsync(FakeMail mail, Guid id)
+    {
+        Assert.Empty(mail.Sent);
+        Assert.Null(await RedisCodeAsync(id));
+        Assert.Empty(await AuditAsync(id));
+    }
+
+    // Sem a senha, ou com ela em outro tipo, o titular recebe 400, também o administrador na própria conta. Senha que a
+    // política recusa → 422. Nada disso conta falha.
+    [Theory(Timeout = 120000)]
+    [InlineData("NONE", PlatformRole.NONE)]
+    [InlineData("PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN)]
+    public async Task T014a_TitularSemSenha_400_InclusiveAdministradorNaPropriaConta(string papel, PlatformRole role)
+    {
+        var titular = await SeedAsync(platformRole: papel);
+        var mail = new FakeMail();
+        await using var factory = Criar(mail);
+        var client = factory.CreateClient();
+        var token = Token(titular.Id, role);
+
+        await Is(await Pedir(client, token, titular.Id, CorpoSemSenha(NovoEmail())), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await Is(await Pedir(client, token, titular.Id, $$"""{"new_email":"{{NovoEmail()}}","current_password":1}"""), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail(), "curta")), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
+
+        await AssertNadaPedidoAsync(mail, titular.Id);
+        Assert.Equal("0:ACTIVE", await FalhasAsync(titular.Id));
+
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail())), HttpStatusCode.Accepted);
+        Assert.Single(mail.Sent);
+    }
+
+    // O administrador não manda senha para a conta de outra pessoa: nem a dele nem a dela.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_AdministradorNaContaDeOutraPessoa_202SemSenha_E400ComSenha()
+    {
+        var titular = await SeedAsync();
+        var admin = await SeedAsync(platformRole: "PLATFORM_ADMIN");
+        var mail = new FakeMail();
+        await using var factory = Criar(mail);
+        var client = factory.CreateClient();
+        var token = Token(admin.Id, PlatformRole.PLATFORM_ADMIN);
+
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail())), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await AssertNadaPedidoAsync(mail, titular.Id);
+
+        await Is(await Pedir(client, token, titular.Id, CorpoSemSenha(NovoEmail())), HttpStatusCode.Accepted);
+        Assert.Single(mail.Sent);
+        Assert.Equal("0:ACTIVE", await FalhasAsync(titular.Id));
+        Assert.Equal("0:ACTIVE", await FalhasAsync(admin.Id));
+    }
+
+    // Senha errada: a mesma resposta com e-mail livre, em uso ou igual ao atual, nada sai e as sessões continuam. Conta
+    // como no login: a 5.ª bloqueia a origem, que então recusa a senha certa aqui e no login; de outra origem ela vale.
+    // As recusas não gastam os 3 pedidos por hora.
+    [Theory(Timeout = 120000)]
+    [InlineData("NONE", PlatformRole.NONE)]
+    [InlineData("PLATFORM_ADMIN", PlatformRole.PLATFORM_ADMIN)]
+    public async Task T014a_SenhaErrada_401IgualParaQualquerEmail_ContaNaOrigem_SemDerrubarSessao(string papel, PlatformRole role)
+    {
+        const string atacante = "203.0.113.7";
+        const string casa = "198.51.100.20";
+        var titular = await SeedAsync(platformRole: papel);
+        var outra = await SeedAsync();
+        var mail = new FakeMail();
+        await using var factory = Criar(mail);
+        var client = factory.CreateClient();
+        var token = Token(titular.Id, role);
+
+        var detalhes = new HashSet<string>();
+        foreach (var email in new[] { NovoEmail(), outra.Email, titular.Email, outra.Email, NovoEmail() })
+        {
+            var body = await Is(await Pedir(client, token, titular.Id, Corpo(email, SenhaErrada), atacante), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+            detalhes.Add(JsonDocument.Parse(body).RootElement.GetProperty("detail").GetString()!);
+        }
+
+        Assert.Single(detalhes);
+        Assert.Equal("5:ACTIVE", await FalhasAsync(titular.Id));
+        Assert.Equal("5", await SenhaErradaNaTrocaAsync(titular.Id));
+        Assert.Equal("1", await SqlAsync($$"""SELECT count(*) FROM auth_audit_log WHERE user_id = '{{titular.Id}}' AND metadata @> '{"origin_blocked": true}'"""));
+
+        // Origem bloqueada: nem com a senha certa, e sem dizer se o e-mail está em uso.
+        await Is(await Pedir(client, token, titular.Id, Corpo(outra.Email), atacante), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail()), atacante), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+        var login = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { email = titular.Email, password = Senha }), Encoding.UTF8, "application/json")
+        };
+        login.Headers.Add("X-Forwarded-For", atacante);
+        await Is(await client.SendAsync(login), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+
+        Assert.Equal("5:ACTIVE", await FalhasAsync(titular.Id));
+        Assert.Equal("1", await SessoesAbertasAsync(titular.Id));
+        await AssertNadaPedidoAsync(mail, titular.Id);
+
+        // A mesma sessão, de outra origem, com a senha certa.
+        await Is(await Pedir(client, token, titular.Id, Corpo(outra.Email), casa), HttpStatusCode.Conflict, "ERR-CTX-005");
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail()), casa), HttpStatusCode.Accepted);
+        Assert.Single(mail.Sent);
+    }
+
+    // A 50.ª falha da conta a trava; travada, recusa a senha certa. As sessões continuam.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_FalhaNaTrocaSomaNaTravaDaConta_ContaTravadaRecusaASenhaCerta()
+    {
+        var titular = await SeedAsync();
+        await _fixture.SeedLoginFailuresAsync(titular.Id, 49, DateTimeOffset.UtcNow);
+        var mail = new FakeMail();
+        await using var factory = Criar(mail);
+        var client = factory.CreateClient();
+        var token = Token(titular.Id);
+
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail(), SenhaErrada), "203.0.113.7"), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+        Assert.Equal("50:LOCKED", await FalhasAsync(titular.Id));
+        await Is(await Pedir(client, token, titular.Id, Corpo(NovoEmail()), "198.51.100.20"), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+
+        Assert.Equal("1", await SessoesAbertasAsync(titular.Id));
+        await AssertNadaPedidoAsync(mail, titular.Id);
+    }
+
+    // Sessões revogadas ou senha trocada durante a conferência: o pedido não passa.
+    [Theory(Timeout = 120000)]
+    [InlineData("UPDATE refresh_token SET status = 'REVOKED', revoked_at = now() WHERE user_id = '{0}'", "ERR-AUTH-002")]
+    [InlineData("UPDATE user_account SET password_hash = password_hash || 'x' WHERE id = '{0}'", "ERR-AUTH-001")]
+    public async Task T014a_CorteDuranteAConferenciaDaSenha_401_SemPedido(string corte, string code)
+    {
+        var titular = await SeedAsync();
+        var mail = new FakeMail();
+        await using var factory = Criar(mail, new HookHasher(() => SqlAsync(string.Format(corte, titular.Id)).GetAwaiter().GetResult()));
+        var client = factory.CreateClient();
+
+        await Is(await Pedir(client, Token(titular.Id), titular.Id, Corpo(NovoEmail())), HttpStatusCode.Unauthorized, code);
+        await AssertNadaPedidoAsync(mail, titular.Id);
     }
 }

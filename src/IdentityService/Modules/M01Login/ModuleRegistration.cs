@@ -40,6 +40,7 @@ public static class ModuleRegistration
         services.AddSingleton<IUserCodeStore, RedisUserCodeStore>();
         services.AddSingleton<UserCodes.UserCodes>();
         services.AddScoped<LoginSession>();
+        services.AddScoped<OwnerPassword>();
         services.AddSingleton<MfaTokenStore>();
         services.AddScoped<SecondFactor>();
         services.AddScoped<SecondFactorReset>();

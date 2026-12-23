@@ -13,7 +13,7 @@ public sealed record UserCodeFamily(string Prefix)
     /// <summary>Convite (EP-54, EP-44): carga = impressão da senha.</summary>
     public static readonly UserCodeFamily Invite = new("invite");
 
-    /// <summary>Troca de e-mail (EP-34, EP-35): carga = novo e-mail; tem também o contador <c>limit</c>.</summary>
+    /// <summary>Troca de e-mail (EP-34, EP-35): carga = impressão da senha, <c>|</c> e novo e-mail; tem também o contador <c>limit</c>.</summary>
     public static readonly UserCodeFamily EmailChange = new("email-change");
 
     public string CodeKey(Guid userId) => $"{Prefix}:code:{userId:D}";

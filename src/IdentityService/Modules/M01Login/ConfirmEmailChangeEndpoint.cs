@@ -87,20 +87,6 @@ public static class ConfirmEmailChangeEndpoint
             throw InvalidCode();
         }
 
-        var newEmail = stored.Payload;
-
-        // Conferência de novo: alguém pode ter pegado o e-mail desde o pedido (a corrida final fica com o índice único).
-        if (await dbContext.UserAccounts.AnyAsync(u => u.Email == newEmail, cancellationToken))
-        {
-            throw Conflict();
-        }
-
-        // Uso único: outra requisição pode ter consumido o mesmo código.
-        if (!await codeStore.ConsumeAsync(UserCodeFamily.EmailChange, targetUserId, stored))
-        {
-            throw InvalidCode();
-        }
-
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
         var user = await dbContext.UserAccounts
@@ -109,6 +95,24 @@ public static class ConfirmEmailChangeEndpoint
         if (user is null || !AccountStatusRule.AppearsInListing(user.Status))
         {
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
+        }
+
+        // A senha mudou desde o pedido: ele não vale mais.
+        if (stored.Payload.Split('|', 2) is not [var fingerprint, var newEmail] || fingerprint != PasswordResetCode.Fingerprint(user.PasswordHash))
+        {
+            throw InvalidCode();
+        }
+
+        // Conferência de novo: alguém pode ter pegado o e-mail desde o pedido (a corrida final fica com o índice único).
+        if (await dbContext.UserAccounts.AnyAsync(u => u.Email == newEmail, cancellationToken))
+        {
+            throw Conflict();
+        }
+
+        // Uso único, com a conta já travada: outra requisição pode ter consumido o código, ou uma revogação, apagado o pedido.
+        if (!await codeStore.ConsumeAsync(UserCodeFamily.EmailChange, targetUserId, stored))
+        {
+            throw InvalidCode();
         }
 
         var oldEmail = user.Email;
