@@ -302,6 +302,29 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : GatewayTests(fi
         Assert.Equal(0, await SessoesNoIdentityAsync());
     }
 
+    [Fact]
+    public async Task Envio_que_esperava_a_vez_nao_segue_depois_da_desistencia()
+    {
+        await CriarAdminAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var (url, tela) = await AbrirCadastroAsync(navegador);
+        Navegador OutraAba() => new(Cliente(Gateway), "198.51.100.20") { Cookies = new(navegador.Cookies) };
+        var (espera, desiste) = (OutraAba(), OutraAba());
+        Task<Pagina>? segundo = null;
+        Ponte.Depois = async rota =>
+        {
+            if (!rota.EndsWith("/mfa/confirm") || segundo != null)
+                return;
+            var antes = Desistencias.Recebidos;
+            segundo = espera.PreencherAsync(url, tela, ("Codigo", Codigo(Admin)));
+            Assert.True(await EsperarAsync(() => Task.FromResult(Desistencias.Recebidos > antes)));
+            await desiste.PreencherAsync(url, tela, ("Acao", "desistir"));
+        };
+        Assert.Equal(401, (await navegador.PreencherAsync(url, tela, ("Codigo", "000000"))).Status);
+        VoltaAoLogin(espera, await segundo!, "entrada-vencida");
+        Assert.Equal(1, Ponte.Chamadas("/mfa/confirm"));
+    }
+
     [Theory]
     [InlineData("projetos")]
     [InlineData("redis")]
