@@ -1,0 +1,5 @@
+@model AccessPageModel
+@if (Model.Erro != null && Model.CampoComErro == null)
+{
+    <p class="erro" id="erro" role="alert">@Model.Erro</p>
+}

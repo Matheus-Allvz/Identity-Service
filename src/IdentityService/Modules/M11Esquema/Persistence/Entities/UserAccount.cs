@@ -10,7 +10,11 @@ public class UserAccount
     public string Name { get; set; } = string.Empty;
     public UserStatus Status { get; set; } = UserStatus.ACTIVE;
     public PlatformRole PlatformRole { get; set; } = PlatformRole.NONE;
+    /// <summary>Falhas de login somadas, de todas as origens, na última vez em que a contagem mudou.</summary>
     public int FailedLoginAttempts { get; set; }
+
+    /// <summary>Falhas de login recentes, com a origem (IP), e bloqueios de origem, em JSON. Só o <c>LoginThrottle</c> lê e monta; nulo zera tudo.</summary>
+    public string? LoginFailures { get; set; }
     public DateTimeOffset? LockedUntil { get; set; }
     public bool MustChangePassword { get; set; }
     public DateTimeOffset? TemporaryPasswordExpiresAt { get; set; }

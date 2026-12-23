@@ -11,7 +11,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// Segundo passo do login (ADR-27 §2.6): EP-55 (<c>enroll</c> e <c>confirm</c>) para quem ainda não tem segundo fator e
 /// EP-56 (<c>verify</c>) para quem tem. Rotas anônimas: a credencial é o <c>mfa_token</c> do login. Token inválido,
 /// vencido, gasto ou de outra finalidade, código errado, conta que não pode mais entrar: sempre o mesmo
-/// <c>401 ERR-AUTH-012</c>. Acima da cota por IP ou do teto de códigos errados da conta, <c>429 ERR-REQ-005</c>.
+/// <c>401 ERR-AUTH-012</c>. Acima da cota por origem ou do teto de códigos errados da conta, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorLogin(
     IdentityDbContext dbContext,
@@ -76,7 +76,7 @@ public sealed class SecondFactorLogin(
 
         if (!CanContinue(user, pending))
         {
-            throw await factor.RejectAsync(pending.UserId, AuditEventType.LOGIN_FAILED);
+            throw await factor.RejectAsync(pending.UserId);
         }
 
         var step = enroll ? await factor.MatchPendingAsync(user, pending.SecretEnc!, code) : null;
@@ -104,8 +104,8 @@ public sealed class SecondFactorLogin(
     private async Task<PendingLogin> FindAsync(string token, bool enroll) =>
         await tokens.ReadAsync(token) is { } pending && pending.Enroll == enroll ? pending : throw SecondFactor.Invalid();
 
-    private static bool CanContinue(UserAccount user, PendingLogin pending) =>
-        AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.Proceed &&
+    private bool CanContinue(UserAccount user, PendingLogin pending) =>
+        factor.CanProceed(user) &&
         !user.MustChangePassword &&
         (user.MfaEnabledAt == null) == pending.Enroll &&
         PasswordResetCode.Fingerprint(user.PasswordHash) == pending.PasswordFingerprint;
@@ -124,10 +124,10 @@ public static class SecondFactorRoutes
     /// <summary>Gestão pela própria pessoa, com a sessão aberta.</summary>
     public static IEndpointRouteBuilder MapSecondFactorManagement(this IEndpointRouteBuilder app)
     {
-        app.MapPost(SecondFactorManagement.Path + "/enroll", SecondFactorManagement.EnrollAsync);
+        app.MapPost(SecondFactorManagement.Path + "/enroll", SecondFactorManagement.EnrollAsync).LimitHashing();
         app.MapPost(SecondFactorManagement.Path + "/confirm", SecondFactorManagement.ConfirmAsync);
-        app.MapPost(SecondFactorManagement.Path + "/recovery-codes", SecondFactorManagement.NewCodesAsync);
-        app.MapDelete(SecondFactorManagement.Path, SecondFactorManagement.DisableAsync);
+        app.MapPost(SecondFactorManagement.Path + "/recovery-codes", SecondFactorManagement.NewCodesAsync).LimitHashing();
+        app.MapDelete(SecondFactorManagement.Path, SecondFactorManagement.DisableAsync).LimitHashing();
         return app;
     }
 }

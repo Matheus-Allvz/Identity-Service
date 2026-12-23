@@ -33,8 +33,14 @@ public class UserAccountStatusWriter : IUserAccountStatusWriter
 
         var previousStatus = user.Status;
         user.Status = status;
-        user.FailedLoginAttempts = 0;
-        user.LockedUntil = null;
+        // Suspender não pede senha e pode ser repetido: se zerasse, livraria a origem bloqueada (ADR-27 §2.5).
+        if (status == UserStatus.ACTIVE)
+        {
+            user.FailedLoginAttempts = 0;
+            user.LoginFailures = null;
+        }
+
+        user.LockedUntil = null; // só a conta LOCKED tem prazo
         user.UpdatedAt = _timeProvider.GetUtcNow();
 
         return previousStatus;

@@ -23,7 +23,7 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
     private const int WrongCodesLimit = 100;
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan WrongCodesTtl = TimeSpan.FromHours(24);
-    private const int RequestsPerIp = 20;
+    private const int RequestsPerOrigin = 20;
     private static readonly TimeSpan RequestsWindow = TimeSpan.FromMinutes(15);
 
     // Grava o segredo só se o token ainda não tem um, sem mudar o prazo, e devolve o valor que vale.
@@ -37,12 +37,12 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
     private IDatabase Database => redis.GetDatabase();
 
     /// <summary>
-    /// Conta um pedido por IP na cota do segundo fator, uma só para as rotas do login e da gestão. Falso se passou dela. Redis fora do ar
+    /// Conta um pedido da origem (a do <see cref="LoginThrottle"/>) na cota do segundo fator, uma só para as rotas do login e da gestão. Falso se passou dela. Redis fora do ar
     /// lança (503), como no login.
     /// </summary>
     public async Task<bool> TryRequestAsync(string ip) =>
-        (long)await Database.ScriptEvaluateAsync(RedisPasswordResetLimiter.CountScript, [$"mfa:rl:ip:{ip}"],
-            [(long)RequestsWindow.TotalMilliseconds, RequestsPerIp]) == 1;
+        (long)await Database.ScriptEvaluateAsync(RedisPasswordResetLimiter.CountScript, [$"mfa:rl:ip:{LoginThrottle.Origin(ip)}"],
+            [(long)RequestsWindow.TotalMilliseconds, RequestsPerOrigin]) == 1;
 
     public async Task<string> IssueAsync(UserAccount user)
     {

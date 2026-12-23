@@ -143,6 +143,7 @@ public static class ConfirmPasswordResetEndpoint
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(u => u.PasswordHash, newHash)
                         .SetProperty(u => u.FailedLoginAttempts, 0)
+                        .SetProperty(u => u.LoginFailures, (string?)null)
                         .SetProperty(u => u.LockedUntil, (DateTimeOffset?)null)
                         .SetProperty(u => u.Status, u => u.Status == UserStatus.LOCKED ? UserStatus.ACTIVE : u.Status)
                         .SetProperty(u => u.UpdatedAt, now),

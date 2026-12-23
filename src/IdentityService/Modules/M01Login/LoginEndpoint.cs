@@ -1,6 +1,7 @@
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
+using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.SegundoFator;
@@ -19,6 +20,7 @@ public static class LoginEndpoint
         IPasswordHasher passwordHasher,
         LoginSession loginSession,
         IAuditLog auditLog,
+        IAuthContext authContext,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -29,7 +31,7 @@ public static class LoginEndpoint
         var normalizedEmail = email.ToLowerInvariant();
 
         var attempt = await CredentialCheck.VerifyPasswordAsync(
-            normalizedEmail, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
+            normalizedEmail, password, authContext.IpAddress, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
@@ -41,14 +43,14 @@ public static class LoginEndpoint
             if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
             {
                 // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
-                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
+                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken, reason: CredentialCheck.TemporaryExpiredReason);
             }
 
-            // Senha temporária válida: a senha provou-se certa (contador zerado), mas não há sessão.
-            user.FailedLoginAttempts = 0;
+            // Senha temporária válida: a senha provou-se certa (contagem zerada como ao entrar), mas não há sessão.
+            LoginThrottle.Forget(user, authContext.IpAddress, now);
             user.LockedUntil = null;
             user.UpdatedAt = now;
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, new { reason = CredentialCheck.TemporaryReason });
             await dbContext.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");
@@ -58,11 +60,13 @@ public static class LoginEndpoint
         httpContext.Response.Headers.Pragma = "no-cache";
 
         // ADR-27 §2.6: quem tem segundo fator, e o administrador, que é obrigado a ter, ainda não entrou. O contador de
-        // falhas continua como está e não há LOGIN_SUCCESS: senão a senha certa daria novas tentativas de código.
+        // falhas continua como está e não há LOGIN_SUCCESS: senão a senha certa daria novas tentativas de código. A senha certa
+        // fica na auditoria já aqui, porque não há como saber se a pessoa vai desistir.
         if (user.MfaEnabledAt != null || user.PlatformRole == PlatformRole.PLATFORM_ADMIN)
         {
             var token = await httpContext.RequestServices.GetRequiredService<MfaTokenStore>().IssueAsync(user);
-            await dbContext.SaveChangesAsync(cancellationToken); // a trava vencida que a senha certa desfez
+            auditLog.Append(AuditEventType.LOGIN_MFA_REQUIRED, user.Id, null, null, null);
+            await dbContext.SaveChangesAsync(cancellationToken); // com a trava vencida que a senha certa desfez
             await tx.CommitAsync(cancellationToken);
             return Results.Ok(new { mfa_required = true, mfa_token = token, enroll = user.MfaEnabledAt == null });
         }

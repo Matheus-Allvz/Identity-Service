@@ -38,7 +38,7 @@ public class ArquiteturaStatusContaTests
         [M11 + "Entities/UserAccount.cs"] = "mapeamento do esquema",
         [M11 + "Enums/UserStatus.cs"] = "definição do enum",
         // Trava de senha (ACTIVE ↔ LOCKED): pontos 1 a 7 do inventário, decididos antes pela C1 (T-006).
-        [M01 + "CredentialCheck.cs"] = "login e EP-16: destrava LOCKED vencido e grava a 5ª falha, com DELETED e SUSPENDED barradas antes pela C1",
+        [M01 + "CredentialCheck.cs"] = "login e EP-16: destrava LOCKED vencido e grava a 50ª falha; pela C1, DELETED não chega ali e SUSPENDED não vira LOCKED",
         [M01 + "PasswordReset/ConfirmPasswordResetEndpoint.cs"] = "reset destrava LOCKED; filtro da C1 na mesma gravação",
         [M01 + "PasswordReset/AcceptInviteEndpoint.cs"] = "aceite do convite destrava LOCKED; filtro da C1 na mesma gravação",
         // Compara o status pedido na requisição (não o da conta) para decidir a revogação.

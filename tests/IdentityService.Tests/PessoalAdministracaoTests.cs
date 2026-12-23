@@ -254,8 +254,8 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     // Rotas de escrita que ignoram o corpo.
     private static readonly string[] BodylessRoutes =
     [
-        "DELETE /api/v1/projects/{id}/access/{user_id}", "DELETE /api/v1/users/{user_id}/mfa", "DELETE /api/v1/users/{user_id}/sessions",
-        "DELETE /api/v1/users/{user_id}/sessions/{session_id}", "POST /api/v1/users/{user_id}/unlock",
+        "DELETE /api/v1/projects/{id}/access/{user_id}", "DELETE /api/v1/users/{user_id}/sessions",
+        "DELETE /api/v1/users/{user_id}/sessions/{session_id}",
     ];
 
     /// <summary>

@@ -17,6 +17,7 @@
 - **Teste existente:** só sai se testa um módulo removido na mesma tarefa. Se testa comportamento que continua, é adaptado sem perder asserção. Cada tarefa registra os removidos e o motivo em "Testes removidos", no fim deste arquivo.
 - **Migração:** da T-002 à T-004, quem muda o esquema acrescenta uma migração gerada pelo EF, para a suíte seguir verde. A T-005 junta tudo na `PersonalInitial`. Dali até a F6, quem muda o esquema **regenera** a `PersonalInitial`; não acrescenta outra.
 - Nenhum pacote NuGet novo no Identity. No gateway, só `StackExchange.Redis`, `Microsoft.AspNetCore.DataProtection.StackExchangeRedis` e `QRCoder`.
+- O nome que a pessoa vê é **Portal Allvz** (decisão de 2026-12-23, ADR-27 §2.7): telas, e-mails e aplicativo autenticador. `Identity` continua só nos nomes técnicos.
 - Erros seguem o `ErrorCatalog`. Código novo: só `ERR-AUTH-012` (401, "Segundo fator inválido ou expirado").
 - Nome do teste começa pelo critério: `AC_003_2_...`. Tags `[e2e]`, `[unit]` e `[manual]` como no PRD.
 - **Gate padrão:** `dotnet build IdentityService.slnx --warnaserror` com 0 avisos e `dotnet test IdentityService.slnx` verde, com `ASPNETCORE_HTTP_PORTS` vazio e Docker ativo.
@@ -25,10 +26,10 @@
 
 Cada um tem teste na tarefa indicada.
 1. Enviar formulário de um projeto com a sessão vencida: resposta `401`, nunca redirecionamento que descarte os dados em silêncio (T-013).
-2. Reiniciar o gateway não desloga ninguém (T-012).
-3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012).
+2. Reiniciar o gateway não desloga ninguém (T-012b).
+3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012b).
 4. `slug` errado no Caddy: `403` e aviso no log, não `500` nem acesso liberado (T-013).
-5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012).
+5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012b).
 
 ## Ordem
 
@@ -36,9 +37,9 @@ Cada um tem teste na tarefa indicada.
 F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
-F4: T-009 → T-012 → T-013 ;  T-011, T-012 → T-014
+F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012a → T-014a ;  T-012b, T-014a → T-014b → T-014c
 F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
-F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
+F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 ```
 
 ---
@@ -209,7 +210,17 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 
 ## F4 — Gateway
 
-### T-012 — Projeto, sessão, login, portal e saída
+### T-012a — Trava por origem no Identity
+- What: a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada. Regra na ADR-27 §2.5: 5 falhas da mesma origem em 15 minutos bloqueiam a origem para a conta; 50 somadas travam a conta.
+- Where: `src/IdentityService/Modules/M01Login/LoginThrottle.cs` e quem conta ou zera falhas; coluna `login_failures` na `PersonalInitial`.
+- Satisfies: AC-002.4 (mesma resposta) e AC-002.8 `[e2e]`.
+- Depends on: T-011
+- Done when: com a origem de um atacante bloqueada, o dono entra de outra; uma origem só nunca trava a conta; cada forma de zerar solta tudo.
+- Tests: `PessoalTravaPorOrigemTests.cs` — `AC_002_8_...`, `AC_002_4_...`; `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs` — `AC_002_8_...`.
+- Gate: padrão.
+- Status: done
+
+### T-012b — Projeto, sessão, login, portal e saída
 - What: criar `src/AuthGateway` (Razor Pages) e `tests/AuthGateway.Tests`. Telas `/entrar`, `/` e `POST /sair`; sessão da ADR-27 §2.7; antiforgery, conferência de `Origin`, `RateLimiter` e CSP sem script embutido.
 - Interfaces:
   - `record GatewaySession(Guid UserId, string Email, string Name, bool IsAdmin, string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken, IReadOnlyList<ProjectView> Projects, DateTimeOffset CheckedAt, DateTimeOffset CreatedAt)`
@@ -218,40 +229,78 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
   - `interface IIdentityClient`, um método por rota usada; resultado distingue **recusado**, **indisponível** e **ok**
   - `static Uri? ReturnUrl.Resolve(string? raw, IReadOnlyList<ProjectView> projects)` — só `https`, com host igual ao de um projeto da lista
 - Satisfies: AC-002.1 a AC-002.4 e AC-002.6 `[e2e]`, AC-003.1 (tela).
-- Depends on: T-009
+- Depends on: T-009, T-012a
 - Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
-- Requisito (decidir aqui): a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada.
-- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
-- Requisito: a cota de 20 pedidos por IP do segundo fator vale para o IP que o gateway repassar; os testes contra o Identity real variam o IP.
+- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway (ADR-27 §2.7): ele sobrescreve o cabeçalho, nunca acrescenta ao que veio do cliente.
+- Requisito: o gateway lê o IP do cliente só de `X-Real-IP`, e só quando a conexão vem da rede configurada em `TRUSTED_PROXY`. Quem o define é o Caddy, com o `CF-Connecting-IP`; o IP da conexão não serve, porque o `sslh` na frente do Caddy o esconde.
+- Requisito: o valor enviado é um IP válido, sem porta. Sem IP válido, ou com a conexão vinda de outra rede, o gateway responde `400`, exceto em `/health`, em vez de omitir o cabeçalho.
+- Requisito: testes pelo gateway provam que `X-Forwarded-For` e `CF-Connecting-IP` são ignorados, e que um cliente bloqueado não barra outro.
+- Requisito: a cota de 20 pedidos por origem do segundo fator (IPv4, ou prefixo /48 do IPv6) vale para o IP que o gateway repassar; os testes contra o Identity real variam a origem.
 - Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-013 — `/verificar`
 - What: implementar os 6 passos da ADR-27 §2.7. Conferência única por sessão em memória, esperada pelas outras requisições. `GET` que aceita HTML recebe `302`; **qualquer outro método** recebe `401`. Nome em `X-Auth-User` vai codificado de modo seguro para cabeçalho. `/verificar` responde `404` quando o `Host` é o endereço público.
 - Where: `src/AuthGateway/Verificacao/`.
 - Satisfies: AC-003.2 a AC-003.6, AC-004.1, AC-007.1 e AC-007.2 `[e2e]`.
-- Depends on: T-012
+- Depends on: T-012b
 - Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
 - Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
 - Requisito: `CheckedAt` é a hora de início da chamada ao EP-51. Testar recusa com 401 e com 403.
+- Requisito: a tela "sem acesso" sai no domínio do projeto, então o estilo, os links e a CSP dela usam o endereço público do gateway.
+- Requisito: o portal e `/entrar` passam pela mesma conferência de 60 s do `/verificar`, para quem foi suspenso não seguir vendo a lista.
+- Requisito: todo bloco do Caddy que use `(login)` exige o certificado de cliente da Cloudflare; sem ele, um acesso direto chega sem `CF-Connecting-IP` e recebe `400`.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
-### T-014 — Demais telas de acesso
-- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
-- Where: `src/AuthGateway/Pages/`.
-- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas do REQ-006.
-- Depends on: T-011, T-012
+### T-014a — O que a tela "minha conta" exige do Identity
+- What: a troca do próprio e-mail pede a senha atual; a exportação de dados (EP-45) mostra o IP só dos eventos da própria pessoa ou sem ator, e inclui os acessos atuais (projeto, papel e data).
+- Where: `RequestEmailChangeEndpoint.cs`, `ConfirmEmailChangeEndpoint.cs`, `OwnerPassword.cs`, `AccessRevoker.cs` e `UserDataExportEndpoint.cs`.
+- Satisfies: requisitos prévios da T-014c `[e2e]`.
+- Depends on: T-011, T-012a
+- Done when: a senha errada na troca conta como no login e não diz se o e-mail está em uso; um pedido feito antes de trocar a senha, revogar todas as sessões ou suspender a conta não se confirma; a exportação não traz o IP de quem administra nem quem deu o acesso.
+- Tests: `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M00ExportarDadosTests.cs` e `M02AccessRevokerTests.cs` — `T014a_...`.
+- Gate: padrão.
+- Status: done
+
+### T-014d — Senha certa sem segundo fator, endereço no convite e conta suspensa
+- What: a senha certa que para no segundo fator grava `LOGIN_MFA_REQUIRED`; o e-mail de convite traz o link da tela de convite do portal, vindo de `PORTAL_URL`; a conta suspensa conta senhas erradas e respeita o bloqueio da origem e o teto da conta, sem mudar de estado.
+- Where: `LoginEndpoint.cs`, `AuditEventType.cs`, `CredentialCheck.cs`, `LoginThrottle.cs`, `AccountStatusRule.cs`, `PasswordResetSettings.cs`, `PasswordResetEmailTemplates.cs`, `InviteCode.html` e `InviteCode.txt`. A `PersonalInitial` foi regerada, porque o banco lista os tipos de evento.
+- Satisfies: AC-002.8 na conta suspensa; pedidos da pessoa de 2026-12-23 `[e2e]`.
+- Depends on: T-014a
+- Done when: o evento sai só quando o login pede o código ou o cadastro do segundo fator, e a consulta da auditoria o filtra; só o convite tem link, e o serviço não sobe com o envio ligado sem `PORTAL_URL` válida; em conta suspensa, a 5ª senha errada da origem ou a 50ª da conta faz a certa responder `401`, e a conta continua `SUSPENDED`.
+- Tests: `SegundoFatorLoginTests.cs`, `PasswordResetConfigTests.cs`, `PasswordResetModelosTests.cs`, `M01ContasPessoalTests.cs` e `PessoalTravaPorOrigemTests.cs` — `T014d_...`.
+- Gate: padrão.
+- Status: done
+
+### T-014b — Demais telas de acesso
+- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir` e `/convite`.
+- Where: `src/AuthGateway/Pages/`, `PendingLogins.cs` e `BrowserSession.cs`.
+- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas de acesso do REQ-006.
+- Depends on: T-011, T-012b
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
-- Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
-- Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
-- Requisito: decidir pelo `code` do erro (ver T-012); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: decidir pelo `code` do erro (ver T-012b).
+- Requisito: toda tela nova que recebe senha, código ou e-mail entra no limite de envios (`IsForm`, em `Program.cs`, que vale para todo envio de página).
 - Requisito: a tela impede o envio duplo do `confirm`, porque só a primeira resposta traz os códigos de recuperação.
+- Decidido: o `change-password` só aceita conta com senha temporária. Quem quer trocar uma senha comum usa o código por e-mail, e `/trocar-senha` aponta para `/esqueci`.
 - Gate: padrão.
-- Status: todo
+- Status: done
+
+### T-014c — Minha conta
+- What: `/conta`, com as sessões abertas da pessoa (ver e encerrar), o segundo fator (cadastrar, trocar o aparelho, gerar novos códigos de recuperação e desligar, para quem pode) e a troca do próprio e-mail, com a senha atual e o código enviado ao endereço novo.
+- Where: `src/AuthGateway/Pages/Conta*`, `AccountChanges.cs` e `ShortMemory.cs`.
+- Satisfies: AC-006.5, AC-006.6 (telas), para quem já entrou.
+- Depends on: T-014a, T-014b
+- Done when: a pessoa encerra outra sessão, cadastra e troca o segundo fator e muda o próprio e-mail sem sair do portal; a tela funciona sem JavaScript, no teclado e em 375 px de largura.
+- Tests: `ContaTests.cs` — `AC_006_...`, `Errar_a_senha_ou_o_codigo_em_conta_nao_desloga`.
+- Requisito: decidir pelo `code` do erro (ver T-012b); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: o que recebe senha, código ou e-mail entra no limite de envios (`IsForm`, em `Program.cs`).
+- Requisito: a tela impede o envio duplo onde só a primeira resposta traz os códigos de recuperação, como na T-014b.
+- Gate: padrão.
+- Status: done
 
 ---
 
@@ -263,6 +312,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
 - Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Requisito: reavaliar para o painel o limite de 20 envios por minuto por origem. Todo formulário de página conta nele, e quem administra pode enviar muitos em seguida.
 - Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
 - Status: todo
@@ -274,6 +324,10 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
 - Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
+- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, reenviar o convite, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
+- Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
+- Requisito: o painel destaca também a senha certa em conta suspensa: `LOGIN_FAILED` com `metadata.reason` igual a `account_suspended`. Aqui não há o que esperar, porque a conta suspensa nunca completa o login. O mesmo vale para `temporary_password_expired`, a senha temporária certa depois do prazo. `temporary_password`, dentro do prazo, é o caminho normal do primeiro acesso: só merece destaque sem um `PASSWORD_CHANGED` depois. Os outros `LOGIN_FAILED` não têm `reason`.
+- Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
 - Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.
@@ -288,13 +342,26 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 ### T-017 — Subir ao lado do atual
 - What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
-- Depends on: T-014, T-016
+- Depends on: T-014c, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
-- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o IP do cliente:
+  - pela Cloudflare, chega ao gateway o IP real em `X-Real-IP`, e ao Identity o mesmo valor, único, em `X-Forwarded-For`;
+  - `X-Real-IP`, `CF-Connecting-IP` e `X-Forwarded-For` mandados pelo cliente não chegam ao gateway;
+  - o acesso direto ao servidor, sem o certificado de cliente da Cloudflare, falha no TLS;
+  - uma conexão aberta para outro host, que não pede certificado de cliente, com o `Host` do portal, é recusada;
+  - um cliente bloqueado não barra outro.
+- Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
+- Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
+- Requisito: alerta no Kuma ou no Grafana quando o Redis passar de 70% dos 64 MB. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
+- Requisito: repetir a rajada de logins no container real do Identity, com 384 MB e Linux: 280 logins de 14 origens, com o `/auth/me` em paralelo. Passa se o container não reinicia, se o `/auth/me` responde sempre em menos de 2 s, o prazo do gateway, e se todo login recebe a resposta certa ou `503`. As medições até aqui são no Windows, com o heap limitado a 288 MB. Se a fila de 48 passar dos 10 s que o gateway espera, diminuí-la (`HashLimit.Queue`), mas não abaixo de 36: com as 4 vagas, uma origem só consegue juntar 40.
+- Requisito: o certificado do Authenticated Origin Pulls é próprio da zona, não o compartilhado da Cloudflare, que serve para o tráfego de qualquer cliente dela. Conferir na documentação da Cloudflare antes.
+- Requisito: a imagem do gateway define `WORKDIR` na pasta publicada; fora dela, o `wwwroot` não é achado e as telas saem sem estilo. Conferir que `/site.css` responde `200`.
+- Requisito: o runbook diz o que acontece com o Redis apagado: todos saem e entram de novo, os convites e códigos pendentes se perdem, a contagem de códigos errados zera e, para guardar de novo as chaves dos formulários, o gateway precisa reiniciar.
+- Requisito: o runbook diz o que acontece com o relógio do servidor adiantado: os códigos do aplicativo falham, e os de recuperação não. Depois de corrigido, a pessoa pode ser recusada até a hora alcançar o último código aceito e o corte de sessões, gravados no futuro. Conferir que o servidor sincroniza por NTP.
 - Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
 - Gate: padrão; conferência manual.
 - Status: todo
@@ -304,6 +371,13 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-008.1, AC-003.6 `[manual]` na VPS.
 - Depends on: T-017
 - Done when: o Planner abre pelo portal; `X-Auth-Email` forjado não passa; um eco temporário não recebe o cookie; voltar ao gateway antigo e retornar foi feito uma vez; os demais sites respondem como antes.
+- Requisito: a Cloudflare não guarda em cache as respostas dos projetos protegidos, porque um arquivo em cache sairia sem passar pelo login. Conferir com um arquivo estático, sem sessão.
+- Requisito: todo bloco com `(login)` exige o certificado de cliente da Cloudflare (`import cloudflare`); conferir que o acesso direto falha no TLS.
+- Requisito: o `(login)` tira o `X-Real-IP` do cliente e responde `400` a `Connection` que cite `X-Auth-`; conferir os dois no eco, com o `Connection` também em duas linhas.
+- Requisito: a versão mínima do Caddy é a 2.11.9, que descarta nomes de cabeçalho com `_` e `.`; conferir com `caddy version` antes do `reload`.
+- Requisito: nenhum `trusted_proxies` no Caddy, porque com ele o `X-Forwarded-Host` do cliente entra na conferência do `Origin` (ADR-27 §2.8). Conferir com um `POST` que mande `X-Forwarded-Host` e `Origin` de outro endereço: `403`.
+- Requisito: no Planner, conferir que nenhum `GET` muda dado, porque o `/verificar` só barra envio e WebSocket vindos de outro subdomínio (ADR-27 §4), e que nenhuma resposta libera outra origem por CORS. Toda página dele responde com `frame-ancestors 'self'`, posto pelo projeto ou pelo Caddy, para outro subdomínio não a abrir dentro da sua e induzir um clique. Conferir também, com o Caddy de verdade: salvar pelo navegador funciona, e um `POST` com `Origin` de outro subdomínio dá `403`.
+- Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. É o que diz a tabela da ADR-27 §2.8.
 - Status: todo
 
 ### T-019 — Grafana, Kuma e Forca
@@ -311,6 +385,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-002.9, AC-004.3, AC-008.1, AC-008.2 `[manual]`.
 - Depends on: T-018
 - Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
+- Requisito: como na T-018, o Grafana e a Forca reconhecem a pessoa pelo `X-Auth-UserId`, nunca pelo `X-Auth-Email` nem pelo `X-Auth-User`. No Grafana, ele é o usuário do `auth.proxy`; conferir que trocar o e-mail da conta não cria outra e que uma conta nova com o e-mail antigo não entra na de antes.
+- Requisito, em cada um: conferir que nenhum `GET` muda dado e que nenhuma resposta libera outra origem por CORS, como na T-018. Isso inclui o `/logout`. O `frame-ancestors 'self'` da T-018 também vale aqui. No Kuma e no Grafana, conferir que o WebSocket abre pelo navegador e que, com `Origin` de outro subdomínio, dá `403`. Na Forca, o mesmo em `/ops*` e `/api/admin/*`; se a página do jogo, em outro endereço, chamar essas rotas, a chamada para de funcionar.
 - Status: todo
 
 ### T-020 — Aposentar o antigo
@@ -445,3 +521,17 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-011 | Nenhum removido. `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_ou_simultaneo_devolve_o_mesmo_segredo` baixa o prazo do token para 2 minutos antes do `enroll` | Com o prazo cheio, não provava que o `enroll` não o estende |
 | T-011, rodada 1 | Nenhum removido. `M05AcessosTests.cs` e `M01ContasPessoalTests.cs` esperam `mfa_enabled` no contrato exato; `M01ExcluirUsuarioTests.cs`, as chaves `mfa:device*` entre as apagadas | Acréscimo, nada saiu |
 | F3, revisão final | Nenhum removido. `SegundoFatorGestaoTests.cs`: `Excluir_e_anonimizar_apagam_o_cadastro_pendente` confere também `mfa:wrong`, e o teste do `recuperar-conta`, a contagem zerada. `Fixtures/SegundoFator.cs`: com o relógio real, o código começa no passo atual | Acréscimo, e fim da falha na virada dos 30 segundos |
+| T-012a | Nenhuma asserção removida: a 5ª falha deixa de travar a conta, e a 50ª trava. `M01LoginTests.cs`: `CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_Borda_BloqueioDaContaApos50TentativasFalhadas`, com 49 e 50 falhas anteriores; `F01AceitacaoTests.cs`: `CA_01_4_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_BloqueioDaContaApos50TentativasFalhadas`; `PessoalRevogacaoTests.cs`: `Quinta_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio` virou `Quinquagesima_senha_errada_...` | Trava por origem (ADR-27 §2.5) |
+| T-012a | Nenhum removido. Partem de 45 ou 49 falhas de outras origens, postas por `SeedLoginFailuresAsync`: `M01TrocaSenhaTests.cs` (`CA_NEW08_12_...`, que ganha o bloqueio só da origem), `M01ContasPessoalTests.cs` (`AC_005_2_convite_ContaTravada_...`), `PessoalRevogacaoTests.cs` (`AC_002_8_trava_...` e `Senhas_erradas_simultaneas_...`), `SegundoFatorLoginTests.cs` (`Ciclo_de_senha_certa_...`, `Parar_no_quarto_codigo_...` e `Travas_sucessivas_...`) e `SegundoFatorGestaoTests.cs` (`Senha_errada_conta_...` e `Codigo_errado_soma_...`). Em `Senhas_erradas_simultaneas_...`, a falha que trava também bloqueia a origem e passa a somar um `LOGIN_FAILED` | Trava por origem (ADR-27 §2.5) |
+| T-012a | Só montagem: `M01TrocaSenhaTests.cs` (`CA_NEW08_10_...`) põe as 2 falhas anteriores pela contagem nova, não por `UPDATE` em `failed_login_attempts` | A coluna virou resumo da contagem |
+| T-012a, rodada 1 | Nenhum removido. A origem IPv6 passa de /64 a /48: em `PessoalTravaPorOrigemTests.cs`, `..._ou_o_prefixo_64_...` virou `..._ou_o_prefixo_48_...`, com dois /64 do mesmo /48 agora na mesma origem. `SegundoFatorLoginTests.cs`: `Acima_da_cota_por_IP_...` confere a chave da origem, e `AC_002_8_codigos_errados_bloqueiam_a_origem_...` chega à 5ª falha com 4 senhas e 5 códigos errados, não com 25 códigos. `Fixtures/SegundoFator.cs`: `NovoIp` sorteia na faixa 3fff::/20 | A cota do segundo fator vale por origem, e 25 códigos da mesma origem passam dos 20 pedidos |
+| T-012a, ajuste final | Nenhum removido. `PasswordResetLimitesTests.cs`: `NewIp` dá um IP válido, de origem nova; `SegundoFatorLoginTests.cs`: `Cota_das_outras_rotas_...` lê a chave da origem | Os limites da redefinição e do convite contam por origem, e texto que não é IP cai todo na "desconhecida" |
+| T-012b, correção | `LoginTests.cs`: `Cookie_plantado_com_outra_grafia_...` perde os casos `x__Secure-ma_sessao` e `__SECURE-MA_SESSAO="...`, e fica só `__secure-ma_sessao`. `Cookie_plantado_com_o_nome_exato_...` é novo | Os dois casos passavam também no código antigo e não provavam a correção |
+| T-013 | Nenhum removido. `LoginTests.cs`: `AC_002_6_sair_encerra_...` abre o portal antes de adiantar o relógio e confere a renovação na saída; `GatewaySessionsTests.cs` confere também o retorno de `SaveAsync` | O portal agora renova o token, e a saída com o token vencido deixaria de ser testada |
+| T-014a, rodada 5 | Nenhum removido. `M01AnonimizarUsuarioTests.cs`: `AC_015_6_UltimoPlatformAdminAtivo_Recebe409_ERedisForaDoAr_...` virou `AC_015_6_UltimoPlatformAdminAtivo_NaoEAnonimizado_ERedisForaDoAr_...` e espera `403 ERR-AUTH-004` no lugar de `409 ERR-CTX-009`. `M01ContasPessoalTests.cs` manda `current_password` ao anonimizar administrador. `PessoalCredencialDeAdministradorTests.cs`: a rota de anonimizar passa a pedir a senha, e a lista fechada cobre toda rota de escrita. `PessoalRevogacaoTests.cs`: suspender no meio da trava espera a contagem preservada, não zerada | Anonimizar administrador pede a senha, e o ator suspenso para nela, antes da proteção do último; suspender não zera a contagem |
+| T-014d | `PessoalTravaPorOrigemTests.cs`: `AC_002_8_conta_suspensa_nao_conta_nem_bloqueia_origem` saiu; `T014d_conta_suspensa_conta_a_falha_e_bloqueia_a_origem_sem_mudar_de_estado` prova a regra contrária. `M01RegraStatusContaTests.cs`: `P2_conta_falha_de_senha` virou `P2_trava_no_teto_de_falhas`. `M01TrocaSenhaTests.cs`: a senha errada na conta suspensa passa a somar | A conta suspensa conta senhas erradas |
+| T-014d | `PasswordResetModelosTests.cs`: `T026_ModelosNovos_ComCodigoEValidade_SemLinkESemDadoPessoal` virou `T026_ModelosNovos_ComCodigoEValidade_SemDadoPessoal`; a ausência de link nos outros modelos está em `T014d_SoOConviteTemLink_MesmoComOEnderecoDoPortalConfigurado` | O convite passou a ter link |
+| T-014c, rodada 1 | Nenhum removido. `PessoalTravaPorOrigemTests.cs` (`T014d_teto_da_conta_suspensa_...`) conta os `LOGIN_FAILED` sem `reason`, e `M01TrocaSenhaTests.cs` (`metadata` vazio) espera `reason` só no último, o da senha certa em conta suspensa | A senha certa em conta suspensa passou a ficar na auditoria |
+| F4, revisão final | Nenhum removido. `PessoalRevogacaoTests.cs` (`Senhas_erradas_simultaneas_...`) e `PessoalTravaPorOrigemTests.cs` (`..._falhas_simultaneas_...`): a barreira solta as conferências de quatro em quatro, não todas juntas | O Identity confere no máximo quatro senhas ao mesmo tempo; o limite de falhas cai no meio da segunda leva |
+| F4, revisão final | `M01TrocaSenhaTests.cs`: `NEW08_LoginFailed_MetadataContinuaVazio` virou `NEW08_LoginFailed_SoASenhaCertaTemMotivo`, e a senha temporária vencida no `change-password` passa a ter motivo | A senha temporária certa passou a ficar na auditoria |
+| F4, revisão final | Nenhum removido. `M01ContasPessoalTests.cs`, `PasswordReset*Tests.cs`, `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs`: os assuntos, a assinatura e o `otpauth` esperados trocaram "Identity" por "Portal Allvz" | O nome visível mudou |

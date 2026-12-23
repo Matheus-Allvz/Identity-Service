@@ -35,4 +35,7 @@ public sealed class RedisUserPendingCodes : IUserPendingCodes
     {
         await _redis.GetDatabase().KeyDeleteAsync(Keys(userId));
     }
+
+    public Task DeletePasswordResetAsync(Guid userId) =>
+        _redis.GetDatabase().KeyDeleteAsync([RedisPasswordResetCodeStore.CodeKey(userId), RedisPasswordResetCodeStore.AttemptsKey(userId)]);
 }

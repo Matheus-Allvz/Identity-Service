@@ -1,4 +1,5 @@
 using System.Data.Common;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -69,6 +70,19 @@ public class TestcontainersFixture : IAsyncLifetime
         cmd.Parameters.AddWithValue("h", family.ToString("N") + family.ToString("N"));
         cmd.ExecuteNonQuery();
         return family;
+    }
+
+    /// <summary>Falhas de login já contadas, cinco por origem, sem o custo do Argon2. Nenhuma vem de quem o teste usa.</summary>
+    public async Task SeedLoginFailuresAsync(Guid userId, int count, DateTimeOffset now)
+    {
+        await using var db = CreateDbContext();
+        var user = await db.UserAccounts.SingleAsync(u => u.Id == userId);
+        for (var i = 0; i < count; i++)
+        {
+            LoginThrottle.AddFailure(user, $"198.51.100.{100 + i / 5}", now);
+        }
+
+        await db.SaveChangesAsync();
     }
 
     public IdentityDbContext CreateDbContext() =>

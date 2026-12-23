@@ -1,0 +1,40 @@
+@page "/conta/aparelho/confirmar"
+@model ContaConfirmarModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro != null ? "Erro no cadastro" : Model.CodigosDeRecuperacao != null ? "Guarde os códigos de recuperação" : "Cadastrar o aplicativo";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.CodigosDeRecuperacao != null)
+{
+    <h1>Guarde estes códigos</h1>
+    <p>Seu aplicativo está cadastrado, e as outras sessões foram encerradas. Se você perder o celular, cada código abaixo serve para entrar uma vez.</p>
+    <partial name="_Codigos" model="Model.CodigosDeRecuperacao" />
+    <p><a class="botao" href="/conta">Já guardei, voltar para Minha conta</a></p>
+}
+else if (Model.Cadastro == null)
+{
+    <h1>Cadastre o aplicativo</h1>
+    <partial name="_ErroGeral" />
+    <partial name="_VoltarConta" />
+}
+else
+{
+    <h1>Cadastre o aplicativo</h1>
+    <p>Abra o aplicativo autenticador e leia a imagem. Você tem 5 minutos.</p>
+    <partial name="_Qr" model="Model.Cadastro" />
+    <partial name="_ErroGeral" />
+    <form method="post">
+        <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo", "one-time-code", teclado: "numeric", dica: "Os 6 números que o aplicativo mostra depois de ler a imagem.", foco: Model.Erro != null)' />
+        @if (Model.Sessao.MfaEnabled)
+        {
+            <p>Ao confirmar, o aparelho antigo e os códigos de recuperação antigos param de valer, e suas outras sessões terminam.</p>
+        }
+        else
+        {
+            <p>Ao confirmar, cada entrada passa a pedir um código, e suas outras sessões terminam.</p>
+        }
+        <button type="submit">Confirmar</button>
+    </form>
+    <partial name="_VoltarConta" />
+}

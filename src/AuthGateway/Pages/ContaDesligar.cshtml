@@ -1,0 +1,24 @@
+@page "/conta/desligar"
+@model ContaDesligarModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Desligar o segundo fator" : "Erro ao desligar o segundo fator";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Desligar o segundo fator</h1>
+@if (Model.Sessao.IsAdmin)
+{
+    <p class="erro" role="@(Model.Erro == null ? null : "alert")">@ContaPageModel.AdministradorNaoDesliga</p>
+    <p>Trocou de celular? <a href="/conta/aparelho">Cadastre o aparelho novo</a>.</p>
+}
+else
+{
+    <p>Depois disso, só a senha protege a sua conta. O aplicativo e os códigos de recuperação param de valer, e suas outras sessões terminam. Para voltar atrás, é preciso cadastrar o aplicativo de novo.</p>
+    <partial name="_ErroGeral" />
+    <form method="post">
+        <partial name="_Campo" model='Model.Campo("Senha", "Senha atual", "current-password", "password", foco: true)' />
+        <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo", "one-time-code", dica: "Os 6 números que ele mostra agora, ou um código de recuperação.")' />
+        <button type="submit">Desligar</button>
+    </form>
+}
+<partial name="_VoltarConta" />

@@ -388,7 +388,7 @@ public class M01ExcluirUsuarioTests
 
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/users")
         {
-            Content = Json(new { email = alvo.Email.ToUpperInvariant(), name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" })
+            Content = Json(new { email = alvo.Email.ToUpperInvariant(), name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN", current_password = admin.Password })
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(admin.Id));
         await Is(await client.SendAsync(req), HttpStatusCode.Conflict, "ERR-CTX-005");
@@ -455,6 +455,7 @@ public class M01ExcluirUsuarioTests
 
     private sealed class FailingPendingCodes : IUserPendingCodes
     {
+        public Task DeletePasswordResetAsync(Guid userId) => throw new NotSupportedException();
         public Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default) =>
             throw new RedisTimeoutException("Redis command timed out after 15000ms", CommandStatus.Unknown);
     }

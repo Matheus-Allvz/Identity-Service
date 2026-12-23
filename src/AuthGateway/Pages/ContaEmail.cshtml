@@ -1,0 +1,18 @@
+@page "/conta/email"
+@model ContaEmailModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Trocar o e-mail" : "Erro na troca do e-mail";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Trocar o e-mail</h1>
+<p>O e-mail atual é <strong class="valor">@Model.Sessao.Email</strong>. Enviaremos um código ao endereço novo, e nada muda até você digitá-lo na próxima tela.</p>
+<p>Quando a troca se confirmar, todas as sessões da conta terminam, inclusive esta, e você entra de novo com o e-mail novo.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Email", "E-mail novo", "email", "email", "email", Model.Email, foco: true)' />
+    <partial name="_Campo" model='Model.Campo("Senha", "Senha atual", "current-password", "password")' />
+    <button type="submit">Receber o código</button>
+</form>
+<p class="saida"><a href="/conta/email/codigo">Já tenho um código</a></p>
+<p><a href="/conta">Voltar para Minha conta</a></p>

@@ -1,5 +1,6 @@
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M00Transversal.Telemetry;
+using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M02Refresh.Interface;
 
 namespace IdentityService.Modules.M02Refresh;
@@ -8,11 +9,13 @@ public class AccessRevoker : IAccessRevoker
 {
     private readonly ISessionStore _sessionStore;
     private readonly IDenylist _denylist;
+    private readonly IUserCodeStore _codeStore;
 
-    public AccessRevoker(ISessionStore sessionStore, IDenylist denylist)
+    public AccessRevoker(ISessionStore sessionStore, IDenylist denylist, IUserCodeStore codeStore)
     {
         _sessionStore = sessionStore;
         _denylist = denylist;
+        _codeStore = codeStore;
     }
 
     public async Task<int> RevokeAsync(
@@ -37,6 +40,13 @@ public class AccessRevoker : IAccessRevoker
         {
             // Antes do commit: se o Redis falhar a exceção sobe e a transação desfaz (falha fechada).
             await _denylist.BlockUserAsync(userId, cancellationToken);
+        }
+
+        // Troca de e-mail pedida antes do corte não pode ser confirmada depois (ADR-27 §2.5). A conta já está travada.
+        if (operation == RevocationOperation.UserEverywhere &&
+            await _codeStore.ReadAsync(UserCodeFamily.EmailChange, userId) is { } pending)
+        {
+            await _codeStore.ConsumeAsync(UserCodeFamily.EmailChange, userId, pending);
         }
 
         IdentityTelemetry.SessionsRevoked(operation switch

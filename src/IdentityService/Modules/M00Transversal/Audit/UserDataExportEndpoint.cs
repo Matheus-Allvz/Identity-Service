@@ -10,7 +10,8 @@ namespace IdentityService.Modules.M00Transversal.Audit;
 
 /// <summary>
 /// EP-45 — exportar os dados do titular (REQ-015, LGPD acesso/portabilidade, TDD §4.4). Titular ou PLATFORM_ADMIN;
-/// só dados do próprio titular, nunca hash, token, código ou segredo (AC-015.2).
+/// só dados do próprio titular, nunca hash, token, código ou segredo (AC-015.2). O IP é de quem fez o pedido: sai só quando
+/// foi o titular, ou ninguém identificado. Os acessos saem sem dizer quem os deu.
 /// </summary>
 public static class UserDataExportEndpoint
 {
@@ -37,6 +38,12 @@ public static class UserDataExportEndpoint
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
 
+        var projectAccess = await dbContext.ProjectAccesses.AsNoTracking()
+            .Where(a => a.UserId == targetId)
+            .Join(dbContext.Projects, a => a.ProjectId, p => p.Id, (a, p) => new { p.Slug, p.Name, a.Role, a.CreatedAt })
+            .OrderBy(a => a.Slug)
+            .ToListAsync(cancellationToken);
+
         var rows = await dbContext.AuthAuditLogs.AsNoTracking()
             .Where(a => a.UserId == targetId || a.ActorUserId == targetId)
             .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
@@ -52,7 +59,7 @@ public static class UserDataExportEndpoint
             ["actor_user_id"] = a.ActorUserId?.ToString("D"),
             ["project_id"] = a.ProjectId?.ToString("D"),
             ["created_at"] = Format(a.CreatedAt),
-            ["ip_address"] = a.IpAddress,
+            ["ip_address"] = a.ActorUserId is null || a.ActorUserId == targetId ? a.IpAddress : null,
             ["metadata"] = AuditMetadataKeys.FilterForRead(a.EventType, a.Metadata),
         }).ToList();
 
@@ -74,6 +81,7 @@ public static class UserDataExportEndpoint
                 created_at = Format(user.CreatedAt),
                 updated_at = Format(user.UpdatedAt),
             },
+            project_access = projectAccess.Select(a => new { slug = a.Slug, name = a.Name, role = a.Role.ToString(), created_at = Format(a.CreatedAt) }),
             audit_events = auditEvents,
             audit_events_truncated = truncated,
         };

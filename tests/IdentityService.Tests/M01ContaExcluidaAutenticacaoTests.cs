@@ -107,6 +107,7 @@ public class M01ContaExcluidaAutenticacaoTests
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.example.test");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
             builder.UseSetting(PasswordResetSettings.LimitPerIpVariable, "1000");
@@ -388,7 +389,7 @@ public class M01ContaExcluidaAutenticacaoTests
         var antes = await EstadoAsync(conta.Id);
 
         var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(Sub: admin.Id, FamilyId: _fixture.OpenSession(admin.Id), PlatformRole: PlatformRole.PLATFORM_ADMIN)).AccessToken;
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{conta.Id:D}/temporary-password") { Content = Json(new { }) };
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{conta.Id:D}/temporary-password") { Content = Json(new { current_password = admin.Password }) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var response = await amb.Client.SendAsync(request);
@@ -410,13 +411,13 @@ public class M01ContaExcluidaAutenticacaoTests
         using var scope = amb.Factory.Services.CreateScope();
         var provisioner = scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>();
 
-        var resultado = await provisioner.ReissueTemporaryPasswordAsync(excluida.Id);
+        var resultado = await provisioner.ReissueTemporaryPasswordAsync(excluida.Id, provisioner.GenerateTemporaryPassword());
         Assert.Equal(ReissueOutcome.NotFound, resultado.Outcome);
         Assert.Null(resultado.TemporaryPassword);
         ContinuaExcluida(await EstadoAsync(excluida.Id), 0, antes.Hash);
 
         // A classificação da suspensa continua a de antes.
-        Assert.Equal(ReissueOutcome.Suspended, (await provisioner.ReissueTemporaryPasswordAsync(suspensa.Id)).Outcome);
+        Assert.Equal(ReissueOutcome.Suspended, (await provisioner.ReissueTemporaryPasswordAsync(suspensa.Id, provisioner.GenerateTemporaryPassword())).Outcome);
     }
 
     // ---- AC-005.11: esqueci-senha ----

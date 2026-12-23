@@ -1,0 +1,4 @@
+@model MfaEnrollment
+<div class="qr" role="img" aria-label="QR code do cadastro. A chave em texto está logo abaixo.">@Html.Raw(ConfigurarModel.Desenhar(Model.Uri))</div>
+<p>Não dá para ler? Digite esta chave no aplicativo, com o tipo “baseado em tempo”:</p>
+<p class="chave"><code id="chave">@string.Join(' ', Model.Secret.Chunk(4).Select(c => new string(c)))</code></p>

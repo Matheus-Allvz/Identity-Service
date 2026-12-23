@@ -22,6 +22,7 @@ namespace IdentityService.Tests;
 [Collection("SharedContainers")]
 public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
 {
+    private static readonly string Senha = "Senha#Teste-" + Guid.NewGuid().ToString("N");
     private readonly TestSigningKey _signingKey = new("key-2026-01");
 
     private WebApplicationFactory<Program> Criar() =>
@@ -73,7 +74,7 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
                 "escrita" => new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/users/{admin:D}") { Content = Json(new { name = "Nome Novo" }) },
                 _ => new HttpRequestMessage(HttpMethod.Post, "/api/v1/users")
                 {
-                    Content = Json(new { email = $"novo.{Guid.NewGuid():N}@example.test", name = "Pessoa Nova", platform_role = "PLATFORM_ADMIN" })
+                    Content = Json(new { email = $"novo.{Guid.NewGuid():N}@example.test", name = "Pessoa Nova", platform_role = "PLATFORM_ADMIN", current_password = Senha })
                 }
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(admin, comAct));
@@ -227,7 +228,7 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
             "VALUES (@id, @e, @h, 'Admin Teste', 'ACTIVE', 'PLATFORM_ADMIN', 0, false, now(), now())", connection);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("e", $"admin.{id:N}@example.test");
-        command.Parameters.AddWithValue("h", new PasswordHasher().HashPassword("Senha#Teste-" + Guid.NewGuid().ToString("N")));
+        command.Parameters.AddWithValue("h", new PasswordHasher().HashPassword(Senha));
         await command.ExecuteNonQueryAsync();
         return id;
     }

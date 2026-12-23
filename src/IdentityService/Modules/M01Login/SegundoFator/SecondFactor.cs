@@ -13,7 +13,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 
 /// <summary>
 /// O que o login (<see cref="SecondFactorLogin"/>) e a gestão (<see cref="SecondFactorManagement"/>) têm em comum: ler o
-/// pedido com a cota por IP, aceitar ou contar um código, ativar e trocar códigos (ADR-27 §2.6). O que mexe na conta exige
+/// pedido com a cota por origem, aceitar ou contar um código, ativar e trocar códigos (ADR-27 §2.6). O que mexe na conta exige
 /// a conta travada na transação de quem chama.
 /// </summary>
 public sealed class SecondFactor(
@@ -25,12 +25,13 @@ public sealed class SecondFactor(
     TimeProvider timeProvider,
     ILogger<SecondFactor> logger)
 {
-    private const string Issuer = "Identity";
+    // %20 no espaço, e não +, que há aplicativo que mostra como está.
+    private static readonly string Issuer = Uri.EscapeDataString(PortalName.Value);
 
-    private static readonly object MfaOrigin = new { origin = "mfa" };
+    private const string Place = "mfa";
 
     /// <summary>
-    /// Corpo estrito, só com textos, e depois dele a cota por IP, uma só para todas as rotas do segundo fator. Sem
+    /// Corpo estrito, só com textos, e depois dele a cota por origem, uma só para todas as rotas do segundo fator. Sem
     /// <paramref name="required"/>, todas as chaves são obrigatórias.
     /// </summary>
     public async Task<JsonElement> ReadAsync(HttpContext httpContext, HashSet<string> keys, string[]? required = null)
@@ -153,18 +154,40 @@ public sealed class SecondFactor(
     public async Task<ApiErrorException> RejectCodeAsync(UserAccount user)
     {
         var wrong = await tokens.CountWrongCodeAsync(user.Id);
-        return await RejectAsync(user.Id, wrong % MfaTokenStore.MaxAttempts == 0
-            ? CredentialCheck.CountFailure(user, timeProvider.GetUtcNow())
-            : AuditEventType.LOGIN_FAILED);
+        if (wrong % MfaTokenStore.MaxAttempts == 0)
+        {
+            CredentialCheck.CountFailure(user, authContext.IpAddress, timeProvider.GetUtcNow(), auditLog, Place);
+        }
+        else
+        {
+            CredentialCheck.AuditFailure(user.Id, auditLog, Place);
+        }
+
+        await SaveAsync();
+        return Invalid();
     }
 
-    /// <summary>Grava a recusa mesmo que o cliente desista: senão ele escaparia da falha cortando a conexão.</summary>
-    public async Task<ApiErrorException> RejectAsync(Guid userId, AuditEventType eventType)
+    /// <summary>Recusa sem conferir o código: audita, sem contar.</summary>
+    public async Task<ApiErrorException> RejectAsync(Guid userId)
     {
-        auditLog.Append(eventType, userId, null, null, eventType == AuditEventType.LOGIN_FAILED ? MfaOrigin : null);
+        CredentialCheck.AuditFailure(userId, auditLog, Place);
+        await SaveAsync();
+        return Invalid();
+    }
+
+    /// <summary>
+    /// A conta pode seguir no segundo fator, neste instante e desta origem: a trava e o bloqueio valem para o código como valem
+    /// para a senha.
+    /// </summary>
+    public bool CanProceed(UserAccount user) =>
+        AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.Proceed &&
+        !LoginThrottle.IsBlocked(user, authContext.IpAddress, timeProvider.GetUtcNow(), logger);
+
+    /// <summary>Grava a recusa mesmo que o cliente desista: senão ele escaparia da falha cortando a conexão.</summary>
+    private async Task SaveAsync()
+    {
         await dbContext.SaveChangesAsync(CancellationToken.None);
         await dbContext.Database.CurrentTransaction!.CommitAsync(CancellationToken.None);
-        return Invalid();
     }
 
     public static ApiErrorException Invalid() => new("ERR-AUTH-012", "Segundo fator inválido ou expirado");

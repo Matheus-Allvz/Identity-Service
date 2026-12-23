@@ -42,7 +42,8 @@ namespace IdentityService.Tests;
 [Collection("SharedContainers")]
 public class M01ContasPessoalTests(TestcontainersFixture fixture)
 {
-    private const string FakeHash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g";
+    private const string SeedPassword = "SenhaDaConta#Pessoal-2026";
+    private static readonly string SeedHash = new PasswordHasher().HashPassword(SeedPassword);
     private const string NewPassword = "NovaSenha#Pessoal-2026";
     private const string UsersPath = "/api/v1/users";
 
@@ -111,6 +112,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         services.AddM01PasswordReset(PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PasswordResetSettings.EnabledVariable] = sendingEnabled ? "true" : "false",
+            [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test",
             [PasswordResetSettings.ApiKeyVariable] = "re_teste_" + Guid.NewGuid().ToString("N"),
             [PasswordResetSettings.EmailFromVariable] = "Remetente Teste <nao-responda@example.test>"
         }).Build()));
@@ -133,8 +135,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var seed = new Seed(Guid.NewGuid(), Guid.NewGuid());
 
         await using var db = fixture.CreateDbContext();
-        db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-p@example.test", PasswordHash = FakeHash, Name = "Platform Pessoal", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
-        db.UserAccounts.Add(new UserAccount { Id = seed.RegularUserId, Email = "comum-p@example.test", PasswordHash = FakeHash, Name = "Comum Pessoal", PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
+        db.UserAccounts.Add(new UserAccount { Id = seed.PlatformAdminId, Email = "platform-p@example.test", PasswordHash = SeedHash, Name = "Platform Pessoal", PlatformRole = PlatformRole.PLATFORM_ADMIN, CreatedAt = now, UpdatedAt = now });
+        db.UserAccounts.Add(new UserAccount { Id = seed.RegularUserId, Email = "comum-p@example.test", PasswordHash = SeedHash, Name = "Comum Pessoal", PlatformRole = PlatformRole.NONE, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync();
         return seed;
     }
@@ -165,8 +167,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
     private static StringContent EmptyObject() => Raw("{}");
 
-    private static object Body(string email = "nova.pessoa@example.test", string name = "Nova Pessoa", string role = "NONE")
-        => new { email, name, platform_role = role };
+    /// <summary>Criar administrador pede a senha de quem cria (T-014a); conta comum, não.</summary>
+    private static object Body(string email = "nova.pessoa@example.test", string name = "Nova Pessoa", string role = "NONE", string password = SeedPassword)
+        => role == "PLATFORM_ADMIN" ? new { email, name, platform_role = role, current_password = password } : new { email, name, platform_role = role };
 
     private static string InviteUrl(Guid userId) => $"{UsersPath}/{userId:D}/invite";
 
@@ -282,8 +285,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await WaitUntil(() => !mailer.Messages.IsEmpty);
         var mail = Assert.Single(mailer.Messages);
         Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
-        Assert.Equal("Seu convite para o Identity", mail.Content.Subject);
+        Assert.Equal("Seu convite para o Portal Allvz", mail.Content.Subject);
         Assert.Contains("vale por 72 horas", mail.Content.Text);
+        Assert.Contains("abra https://portal.example.test/convite, digite", mail.Content.Text); // T-014d
         var formatted = CodeIn(mail.Content);
         Assert.True(PasswordResetCode.TryNormalize(formatted, out var code));
         var stored = await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId);
@@ -351,7 +355,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await app.StartAsync();
         const string email = "troca.senha@example.test";
         var userId = await CreateAccountAsync(app, seed, email, role);
-        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId))).GetProperty("temporary_password").GetString()!;
+        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId,
+            role == "PLATFORM_ADMIN" ? JsonSerializer.Serialize(new { current_password = SeedPassword }) : "{}"))).GetProperty("temporary_password").GetString()!;
         var anonymous = app.GetTestClient();
 
         var firstLogin = await LoginAsync(anonymous, email, temp);
@@ -384,7 +389,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         }
 
         var existing = await LoadUserAsync(seed.RegularUserId);
-        Assert.Equal((PlatformRole.NONE, "Comum Pessoal", FakeHash), (existing.PlatformRole, existing.Name, existing.PasswordHash));
+        Assert.Equal((PlatformRole.NONE, "Comum Pessoal", SeedHash), (existing.PlatformRole, existing.Name, existing.PasswordHash));
         Assert.Equal(3, await UserCountAsync());
         await using var db = fixture.CreateDbContext();
         Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.USER_CREATED));
@@ -510,6 +515,95 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await using var db = fixture.CreateDbContext();
         Assert.Equal(1, await db.AuthAuditLogs.CountAsync(a => a.EventType == AuditEventType.INVITE_SENT));
         Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.TEMP_PASSWORD_REISSUED));
+    }
+
+    // ---- a senha de quem cria administrador (T-014a, ADR-27 §2.4) ----
+
+    private static Task<HttpResponseMessage> CreateFromAsync(HttpClient client, string ip, object body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, UsersPath) { Content = Json(body) };
+        request.Headers.Add("X-Forwarded-For", ip);
+        return client.SendAsync(request);
+    }
+
+    private static async Task IsAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == status, $"esperado {(int)status}, veio {(int)response.StatusCode}: {text}");
+        Assert.Equal(code, await ErrorCodeAsync(response));
+    }
+
+    // Sem a senha, com ela em outro tipo ou fora da política, nada é criado nem conta falha. Na conta comum a senha não é
+    // pedida, e mandá-la é chave a mais.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_CriarAdministradorSemSenha_400_EContaComumComSenha_400()
+    {
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var client = Admin(app, seed);
+        const string email = "nova.pessoa@example.test", name = "Nova Pessoa";
+
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN" }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN", current_password = 1 }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, Body(role: "PLATFORM_ADMIN", password: "curta")), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "NONE", current_password = SeedPassword }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+
+        Assert.Equal(2, await UserCountAsync());
+        Assert.Equal(0, (await LoadUserAsync(seed.PlatformAdminId)).FailedLoginAttempts);
+        await using (var db = fixture.CreateDbContext())
+        {
+            Assert.False(await db.AuthAuditLogs.AnyAsync());
+        }
+
+        Assert.Equal(HttpStatusCode.Created, (await CreateAsync(client, Body())).StatusCode);
+        await WaitUntil(() => !mailer.Messages.IsEmpty);
+        Assert.Single(mailer.Messages);
+    }
+
+    // Quem só tem a sessão não cria administrador: a mesma resposta com e-mail livre ou em uso, sem conta nem convite. Conta
+    // como no login: a 5.ª bloqueia a origem, que então recusa a senha certa. A conta comum, dali, segue livre.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_CriarAdministradorComSenhaErrada_401IgualParaQualquerEmail_ContaNaOrigem_SemConvite()
+    {
+        const string attacker = "203.0.113.7", home = "198.51.100.20", used = "comum-p@example.test";
+        var seed = await SeedAsync();
+        var mailer = new InviteMailer();
+        await using var app = CreateInviteApp(mailer);
+        await app.StartAsync();
+        var client = Admin(app, seed);
+
+        var details = new HashSet<string>();
+        foreach (var (email, password) in new[]
+                 {
+                     ("a@example.test", NewPassword), (used, NewPassword), ("b@example.test", NewPassword), (used, NewPassword), ("c@example.test", NewPassword),
+                     (used, SeedPassword), ("d@example.test", SeedPassword) // origem já bloqueada: nem com a senha certa
+                 })
+        {
+            var refused = await CreateFromAsync(client, attacker, Body(email, role: "PLATFORM_ADMIN", password: password));
+            await IsAsync(refused, HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+            details.Add((await ReadAsync(refused)).GetProperty("detail").GetString()!);
+        }
+
+        Assert.Single(details);
+        Assert.Equal(2, await UserCountAsync());
+        var admin = await LoadUserAsync(seed.PlatformAdminId);
+        Assert.Equal((5, UserStatus.ACTIVE), (admin.FailedLoginAttempts, admin.Status));
+        // As 7 recusas ficam na auditoria; só as 5 com a origem livre contam falha.
+        Assert.Equal("7", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type = 'LOGIN_FAILED' AND metadata ->> 'origin' = 'user_creation' " +
+            $"AND user_id = '{seed.PlatformAdminId}'"));
+        Assert.Equal("1", await ScalarAsync("""SELECT count(*) FROM auth_audit_log WHERE metadata @> '{"origin_blocked": true}'"""));
+        Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type IN ('USER_CREATED', 'INVITE_SENT')"));
+        Assert.Equal("1", await ScalarAsync($"SELECT count(*) FROM refresh_token WHERE user_id = '{seed.PlatformAdminId}' AND status = 'ACTIVE'"));
+
+        Assert.Equal(HttpStatusCode.Created, (await CreateFromAsync(client, attacker, Body("comum.nova@example.test"))).StatusCode);
+
+        // A mesma sessão, de outra origem, com a senha certa.
+        await IsAsync(await CreateFromAsync(client, home, Body(used, role: "PLATFORM_ADMIN")), HttpStatusCode.Conflict, "ERR-CTX-005");
+        Assert.Equal(HttpStatusCode.Created, (await CreateFromAsync(client, home, Body("d@example.test", role: "PLATFORM_ADMIN"))).StatusCode);
+        await WaitUntil(() => mailer.Messages.Count >= 2);
+        Assert.Equal(["comum.nova@example.test", "d@example.test"], mailer.Messages.Select(m => m.Email));
     }
 
     private sealed class FailOnAuditInterceptor : SaveChangesInterceptor
@@ -710,7 +804,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await using var db = fixture.CreateDbContext();
         Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_SENT));
         Assert.Null(await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, seed.RegularUserId));
-        Assert.Equal(FakeHash, (await LoadUserAsync(seed.RegularUserId)).PasswordHash);
+        Assert.Equal(SeedHash, (await LoadUserAsync(seed.RegularUserId)).PasswordHash);
         Assert.Empty(mailer.Messages);
     }
 
@@ -877,7 +971,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         async Task<ReissueResult> CallAsync(Guid id)
         {
             using var scope = app.Services.CreateScope();
-            return await scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>().ReissueTemporaryPasswordAsync(id);
+            var provisioner = scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>();
+            return await provisioner.ReissueTemporaryPasswordAsync(id, provisioner.GenerateTemporaryPassword());
         }
 
         // Ok: LOCKED pendente volta a ACTIVE, com novo hash e nova validade.
@@ -1085,6 +1180,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var (_, userId) = await CreateInviteAsync(app, seed, email);
         var code = await InviteCodeAsync(mailer);
         var client = app.GetTestClient();
+        await fixture.SeedLoginFailuresAsync(userId, 45, _timeProvider.GetUtcNow());
         for (var i = 0; i < 5; i++)
         {
             await LoginAsync(client, email, "Senha-Errada-1!");
@@ -1207,7 +1303,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
             "INSERT INTO user_account (id, email, password_hash, name, status, platform_role, locked_until, deleted_at, status_before_delete, created_at, updated_at) " +
-            $"VALUES (@id, @email, '{FakeHash}', @name, '{status}', '{role}', {(status == "LOCKED" ? "now() + interval '15 minutes'" : "NULL")}, " +
+            $"VALUES (@id, @email, '{SeedHash}', @name, '{status}', '{role}', {(status == "LOCKED" ? "now() + interval '15 minutes'" : "NULL")}, " +
             $"{(deleted ? "now()" : "NULL")}, {(deleted ? "'ACTIVE'" : "NULL")}, now(), now())", conn);
         cmd.Parameters.AddWithValue("id", userId);
         cmd.Parameters.AddWithValue("email", email);
@@ -1475,8 +1571,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
     // ---- Último administrador (T-009) ----
 
-    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status) =>
-        client.PatchAsync($"{UsersPath}/{userId}/status", Json(new { status, reason = "Teste do último administrador" }));
+    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status, string? password = null) =>
+        client.PatchAsync($"{UsersPath}/{userId}/status", password == null
+            ? Json(new { status, reason = "Teste do último administrador" })
+            : Json(new { status, reason = "Teste do último administrador", current_password = password }));
 
     private const string AccountsAndSessions =
         "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), " +
@@ -1490,19 +1588,24 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
         var other = await InsertUserAsync("Outro", "outro@example.test", "SUSPENDED", "PLATFORM_ADMIN"); // não conta
         var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        // Com troca de senha pendente também não conta. A própria conta ninguém muda: só ele chega a pedir a do último.
+        var pending = await InsertUserAsync("Pendente", "pendente@example.test", role: "PLATFORM_ADMIN");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() + interval '1 day' WHERE id = '{pending}'");
         await using var factory = CreateFactory();
-        var client = ClientFor(factory, admin);
+        var (client, pendingClient) = (ClientFor(factory, admin), ClientFor(factory, pending));
         var before = await ScalarAsync(AccountsAndSessions);
 
-        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
-
-        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
-        Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+        foreach (var (actor, status) in new[] { (pendingClient, "SUSPENDED"), (client, "SUSPENDED"), (client, "ACTIVE") })
+        {
+            var refused = await SetStatusAsync(actor, admin, status);
+            Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+            Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+        }
 
         // Conta comum e reativação seguem livres; travado conta como ativo, e então dá para suspender.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "ACTIVE")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE", SeedPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE", SeedPassword)).StatusCode);
         await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{admin}'");
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
     }
@@ -1523,9 +1626,11 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
             return Guid.Parse((await ReadAsync(created)).GetProperty("id").GetString()!);
         }
         var (first, second, third) = (await InviteAdminAsync("a@example.test"), await InviteAdminAsync("b@example.test"), await InviteAdminAsync("c@example.test"));
+        // Convidado não entra; a sessão direta no banco existe só para alguém pedir a suspensão do último, que não é ele mesmo.
+        var firstClient = ClientFor(factory, first);
         var before = await ScalarAsync(AccountsAndSessions);
 
-        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
+        var refused = await SetStatusAsync(firstClient, admin, "SUSPENDED");
 
         Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
         Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
@@ -1533,12 +1638,12 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         // Tirar quem só tem convite pendente segue livre, nas três operações.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, first, "SUSPENDED")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{UsersPath}/{second}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", EmptyObject())).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", Json(new { current_password = SeedPassword }))).StatusCode);
 
         // Com a senha definida, o convidado passa a contar.
         var fourth = await InviteAdminAsync("d@example.test");
         await ExecSqlAsync($"UPDATE user_account SET must_change_password = false, temporary_password_expires_at = NULL WHERE id = '{fourth}'");
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(ClientFor(factory, fourth), admin, "SUSPENDED")).StatusCode);
     }
 
     /// <summary>

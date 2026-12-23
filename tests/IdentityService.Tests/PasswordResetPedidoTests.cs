@@ -110,6 +110,7 @@ public class PasswordResetPedidoTests
     private static readonly (string, string)[] Ligada =
     [
         (PasswordResetSettings.EnabledVariable, "true"),
+        (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
         (PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N")),
         (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>"),
         // O IP do TestServer é o mesmo em todos os pedidos e o global é compartilhado: tetos altos nos testes.
@@ -491,8 +492,8 @@ public class PasswordResetPedidoTests
         var chave = "re_teste_sigiloso_" + Guid.NewGuid().ToString("N");
         foreach (var settings in new[]
                  {
-                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.ApiKeyVariable, chave) },
-                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>") }
+                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"), (PasswordResetSettings.ApiKeyVariable, chave) },
+                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"), (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>") }
                  })
         {
             await using var amb = Criar(settings);
@@ -667,20 +668,20 @@ public class PasswordResetPedidoTests
 
         var c = porTipo[MailMessageKind.InviteCode];
         Assert.Equal(convite, c.Email);
-        Assert.Equal("Seu convite para o Identity", c.Content.Subject);
+        Assert.Equal("Seu convite para o Portal Allvz", c.Content.Subject);
         Assert.Contains(codigoConvite, c.Content.Text);
         Assert.Contains(codigoConvite, c.Content.Html);
         Assert.Contains("vale por 72 horas", c.Content.Text);
 
         var t = porTipo[MailMessageKind.EmailChangeCode];
         Assert.Equal(troca, t.Email);
-        Assert.Equal("Seu código para confirmar o novo e-mail no Identity", t.Content.Subject);
+        Assert.Equal("Seu código para confirmar o novo e-mail no Portal Allvz", t.Content.Subject);
         Assert.Contains(codigoTroca, t.Content.Text);
         Assert.Contains("vale por 30 minutos", t.Content.Html);
 
         var a = porTipo[MailMessageKind.EmailChangedNotice];
         Assert.Equal(aviso, a.Email);
-        Assert.Equal("O e-mail da sua conta no Identity foi alterado", a.Content.Subject);
+        Assert.Equal("O e-mail da sua conta no Portal Allvz foi alterado", a.Content.Subject);
         Assert.Contains("13/12/2026 às 12:00 (horário de Brasília)", a.Content.Text);
 
         Assert.DoesNotContain(amb.Mailer.Sent, s => s.Email == convite || s.Email == troca || s.Email == aviso);
@@ -733,7 +734,7 @@ public class PasswordResetPedidoTests
         foreach (var config in new[]
                  {
                      new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "false" },
-                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "true" }
+                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "true", [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test" }
                  })
         {
             var settings = PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(config).Build());

@@ -13,7 +13,7 @@ public sealed record UserCodeFamily(string Prefix)
     /// <summary>Convite (EP-54, EP-44): carga = impressão da senha.</summary>
     public static readonly UserCodeFamily Invite = new("invite");
 
-    /// <summary>Troca de e-mail (EP-34, EP-35): carga = novo e-mail; tem também o contador <c>limit</c>.</summary>
+    /// <summary>Troca de e-mail (EP-34, EP-35): carga = impressão da senha, <c>|</c> e novo e-mail; tem também o contador <c>limit</c>.</summary>
     public static readonly UserCodeFamily EmailChange = new("email-change");
 
     public string CodeKey(Guid userId) => $"{Prefix}:code:{userId:D}";
@@ -33,7 +33,7 @@ public sealed record StoredUserCode(string Value)
     public static StoredUserCode Create(string codeHash, string payload) => new($"{codeHash}|{payload}");
 }
 
-/// <summary>Hash e conferência do código com o <see cref="IPasswordHasher"/>: o código em claro nunca vai ao Redis.</summary>
+/// <summary>Conferência do código com o <see cref="IPasswordHasher"/>: o código em claro nunca vai ao Redis.</summary>
 public sealed class UserCodes
 {
     private readonly IPasswordHasher _hasher;
@@ -42,8 +42,6 @@ public sealed class UserCodes
     {
         _hasher = hasher;
     }
-
-    public StoredUserCode Protect(string code, string payload) => StoredUserCode.Create(_hasher.HashPassword(code), payload);
 
     public bool Matches(StoredUserCode stored, string normalizedCode) => _hasher.VerifyPassword(normalizedCode, stored.Hash);
 

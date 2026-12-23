@@ -79,7 +79,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                     b.ToTable("auth_audit_log", null, t =>
                         {
-                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED','MFA_DEVICE_CHANGED','MFA_DISABLED','MFA_RECOVERY_CODES_GENERATED')");
+                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED','MFA_DEVICE_CHANGED','MFA_DISABLED','MFA_RECOVERY_CODES_GENERATED','LOGIN_MFA_REQUIRED')");
 
                             t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
 
@@ -347,6 +347,10 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("locked_until");
 
+                    b.Property<string>("LoginFailures")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("login_failures");
+
                     b.Property<DateTimeOffset?>("MfaEnabledAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("mfa_enabled_at");
@@ -422,7 +426,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
 
-                            t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
+                            t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 50");
 
                             t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
 

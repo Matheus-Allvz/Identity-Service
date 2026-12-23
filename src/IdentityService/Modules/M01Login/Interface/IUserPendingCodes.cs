@@ -11,4 +11,7 @@ public interface IUserPendingCodes
     /// (vira <c>503 ERR-SYS-002</c>) e a transação desfaz (EP-30, EP-47).
     /// </summary>
     Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Apaga só o código de redefinição de senha. Mesma regra: antes do commit.</summary>
+    Task DeletePasswordResetAsync(Guid userId);
 }

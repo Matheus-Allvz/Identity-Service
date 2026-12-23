@@ -1,0 +1,412 @@
+:root {
+    color-scheme: light dark;
+    --petroleo: #12474a;
+    --luz: #f2c14e;
+    --fundo: #f3f6f5;
+    --campo: #fff;
+    --tinta: #1a2b2c;
+    --apoio: #4d6062;
+    --linha: #cfd9d8;
+    --borda-campo: #758789;
+    --acao: #12474a;
+    --sobre-acao: #fff;
+    --alerta: #972c1f;
+    --alerta-fundo: #fbeae6;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --petroleo: #0d3436;
+        --fundo: #111c1d;
+        --campo: #182627;
+        --tinta: #e5edeb;
+        --apoio: #a5b6b5;
+        --linha: #2c3e3f;
+        --borda-campo: #7f9394;
+        --acao: #f2c14e;
+        --sobre-acao: #1a2b2c;
+        --alerta: #ffb7a8;
+        --alerta-fundo: #3a201b;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--fundo);
+    color: var(--tinta);
+    font: 1.0625rem/1.5 Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", source-sans-pro, sans-serif;
+}
+
+h1 {
+    margin: 0 0 1.5rem;
+    font-size: 2rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+}
+
+p {
+    margin: 0 0 1rem;
+    max-width: 34rem;
+}
+
+a {
+    color: var(--acao);
+    text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+    outline: 3px solid var(--acao);
+    outline-offset: 3px;
+}
+
+/* Telas de acesso: a porta acesa de um lado, o formulário do outro. */
+.porta {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    min-height: 100vh;
+}
+
+.placa {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 1.25rem 1.5rem 0;
+    background: var(--petroleo);
+    color: #fff;
+}
+
+.placa p {
+    margin: 0 0 1.25rem;
+    font-size: 1.375rem;
+    font-weight: 600;
+}
+
+.placa::after {
+    content: "";
+    width: 2.5rem;
+    height: 3.5rem;
+    border-radius: 1.25rem 1.25rem 0 0;
+    background: var(--luz);
+}
+
+.ficha {
+    width: 100%;
+    max-width: 27rem;
+    padding: 2.5rem 1.5rem;
+}
+
+label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-weight: 600;
+}
+
+input {
+    display: block;
+    width: 100%;
+    margin-bottom: 1.25rem;
+    padding: 0.6875rem 0.75rem;
+    border: 1px solid var(--borda-campo);
+    border-radius: 4px;
+    background: var(--campo);
+    color: inherit;
+    font: inherit;
+}
+
+button {
+    padding: 0.6875rem 1.5rem;
+    border: 0;
+    border-radius: 4px;
+    background: var(--acao);
+    color: var(--sobre-acao);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ficha button {
+    width: 100%;
+    margin-top: 0.25rem;
+}
+
+.erro {
+    padding: 0.75rem 1rem;
+    border-left: 4px solid var(--alerta);
+    background: var(--alerta-fundo);
+    color: var(--alerta);
+}
+
+.aviso {
+    padding: 0.75rem 1rem;
+    border-left: 4px solid var(--acao);
+    background: var(--campo);
+}
+
+.dica {
+    margin: 0 0 0.375rem;
+    color: var(--apoio);
+}
+
+.ficha h2 {
+    margin: 2.5rem 0 1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+[aria-invalid="true"] {
+    border: 2px solid var(--alerta);
+}
+
+/* O caminho para outra tela, depois do formulário. */
+.saida {
+    margin: 2rem 0 0.75rem;
+    padding: 0;
+    list-style: none;
+}
+
+.saida li {
+    margin-bottom: 0.75rem;
+}
+
+.botao {
+    display: block;
+    padding: 0.6875rem 1.5rem;
+    border-radius: 4px;
+    background: var(--acao);
+    color: var(--sobre-acao);
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+}
+
+.ficha .segundo,
+.conta .segundo {
+    border: 1px solid var(--acao);
+    background: transparent;
+    color: var(--acao);
+}
+
+.ficha .discreto {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--acao);
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+/* Preto no branco nos dois temas: é como os leitores esperam. */
+.qr {
+    max-width: 15rem;
+    margin: 0 0 1rem;
+    border: 1px solid var(--linha);
+    background: #fff;
+}
+
+.qr svg {
+    display: block;
+}
+
+code {
+    font: 1.0625rem/1.5 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+
+.chave,
+.codigos {
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--linha);
+    border-radius: 4px;
+    background: var(--campo);
+}
+
+.codigos {
+    margin: 0 0 1.5rem;
+    padding-left: 3rem;
+}
+
+@media (min-width: 52rem) {
+    .porta {
+        grid-template: 1fr / minmax(16rem, 2fr) 3fr;
+    }
+
+    .placa {
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 3rem 3rem 0;
+    }
+
+    .placa p {
+        font-size: 1.75rem;
+    }
+
+    .placa::after {
+        align-self: center;
+        width: min(60%, 13rem);
+        height: 58vh;
+        border-radius: 50vw 50vw 0 0;
+    }
+
+    .ficha {
+        align-self: center;
+        padding: 3rem 4rem;
+        max-width: 33rem;
+    }
+}
+
+/* Portal */
+.barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    padding: 0.875rem 1.5rem;
+    background: var(--petroleo);
+    color: #fff;
+}
+
+.barra p {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.barra div {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.barra span {
+    overflow-wrap: anywhere;
+}
+
+.barra button {
+    padding: 0.375rem 1rem;
+    border: 1px solid currentcolor;
+    background: transparent;
+    color: #fff;
+}
+
+.barra :focus-visible {
+    outline-color: var(--luz);
+}
+
+.quadro {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem;
+}
+
+.projetos {
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--linha);
+    list-style: none;
+}
+
+.projetos li {
+    border-bottom: 1px solid var(--linha);
+}
+
+.projetos a {
+    display: grid;
+    grid-template-columns: 3rem 1fr;
+    column-gap: 1rem;
+    align-items: center;
+    padding: 1rem 0.5rem;
+    color: inherit;
+    text-decoration: none;
+}
+
+.projetos a:hover {
+    background: var(--campo);
+}
+
+.projetos a:hover .nome {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+/* O arco da porta, em miniatura, segura o ícone. */
+.icone {
+    grid-row: span 2;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 3rem;
+    height: 3.25rem;
+    padding-top: 0.25rem;
+    border-radius: 1.5rem 1.5rem 0 0;
+    background: var(--luz);
+    color: #1a2b2c;
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.nome {
+    font-size: 1.1875rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.endereco {
+    color: var(--apoio);
+    overflow-wrap: anywhere;
+}
+
+.barra a {
+    color: #fff;
+}
+
+/* Minha conta */
+.conta section {
+    padding: 1.5rem 0 0.75rem;
+    border-top: 1px solid var(--linha);
+}
+
+.conta h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.valor {
+    overflow-wrap: anywhere;
+}
+
+.opcoes,
+.sessoes {
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+}
+
+.opcoes li {
+    margin-bottom: 0.75rem;
+}
+
+.sessoes li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding: 1rem 0;
+    border-top: 1px solid var(--linha);
+}
+
+.sessoes p {
+    margin: 0 0 0.25rem;
+    overflow-wrap: anywhere;
+}

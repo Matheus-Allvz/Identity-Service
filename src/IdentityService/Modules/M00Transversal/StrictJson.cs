@@ -12,10 +12,10 @@ public static class StrictJson
     /// <summary>
     /// Lê o corpo como objeto JSON estrito: não vazio, objeto, sem chave duplicada, desconhecida ou nula,
     /// sem NUL em textos, e com as chaves obrigatórias. Sem <paramref name="requiredKeys"/>, todas as permitidas são
-    /// obrigatórias.
+    /// obrigatórias. Com <paramref name="optional"/>, corpo vazio vale como <c>{}</c>.
     /// </summary>
     public static async Task<JsonElement> ReadObjectAsync(
-        HttpRequest request, HashSet<string> allowedKeys, IReadOnlyCollection<string>? requiredKeys = null)
+        HttpRequest request, HashSet<string> allowedKeys, IReadOnlyCollection<string>? requiredKeys = null, bool optional = false)
     {
         request.EnableBuffering();
         using var reader = new StreamReader(request.Body, leaveOpen: true);
@@ -24,7 +24,7 @@ public static class StrictJson
 
         if (string.IsNullOrWhiteSpace(jsonText))
         {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            jsonText = optional ? "{}" : throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
         JsonDocument doc;

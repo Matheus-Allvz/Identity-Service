@@ -1,4 +1,6 @@
 using IdentityService.Modules.M00Transversal.Redis;
+using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.UserCodes;
 using IdentityService.Modules.M02Refresh;
 using IdentityService.Modules.M02Refresh.Interface;
 using Xunit;
@@ -27,7 +29,7 @@ public class M02AccessRevokerTests
         var deny = new FakeDenylist();
         var user = Guid.NewGuid();
 
-        var n = await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.UserEverywhere, user);
+        var n = await new AccessRevoker(store, deny, new FakeCodes()).RevokeAsync(RevocationOperation.UserEverywhere, user);
 
         Assert.Equal(2, n);
         Assert.Equal(["user"], store.Calls);
@@ -40,7 +42,7 @@ public class M02AccessRevokerTests
         var store = new FakeStore();
         var deny = new FakeDenylist();
 
-        var n = await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.OwnFamily, Guid.NewGuid(), familyId: Guid.NewGuid());
+        var n = await new AccessRevoker(store, deny, new FakeCodes()).RevokeAsync(RevocationOperation.OwnFamily, Guid.NewGuid(), familyId: Guid.NewGuid());
 
         Assert.Equal(1, n);
         Assert.Equal(["family"], store.Calls);
@@ -53,7 +55,7 @@ public class M02AccessRevokerTests
         var store = new FakeStore();
         var deny = new FakeDenylist();
 
-        await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.FamilyByAdmin, Guid.NewGuid(), familyId: Guid.NewGuid());
+        await new AccessRevoker(store, deny, new FakeCodes()).RevokeAsync(RevocationOperation.FamilyByAdmin, Guid.NewGuid(), familyId: Guid.NewGuid());
 
         Assert.Equal(["family"], store.Calls);
         Assert.Empty(deny.Blocked);
@@ -66,7 +68,7 @@ public class M02AccessRevokerTests
         var deny = new FakeDenylist();
         var family = Guid.NewGuid();
 
-        await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.OtherFamilies, Guid.NewGuid(), familyId: family);
+        await new AccessRevoker(store, deny, new FakeCodes()).RevokeAsync(RevocationOperation.OtherFamilies, Guid.NewGuid(), familyId: family);
 
         Assert.Equal([$"user menos {family}"], store.Calls);
         Assert.Empty(deny.Blocked);
@@ -78,16 +80,66 @@ public class M02AccessRevokerTests
         var deny = new FakeDenylist { Fail = true };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new AccessRevoker(new FakeStore(), deny).RevokeAsync(RevocationOperation.UserEverywhere, Guid.NewGuid()));
+            new AccessRevoker(new FakeStore(), deny, new FakeCodes()).RevokeAsync(RevocationOperation.UserEverywhere, Guid.NewGuid()));
     }
 
     [Fact]
     public async Task ParametrosObrigatoriosAusentes_Lancam()
     {
-        var r = new AccessRevoker(new FakeStore(), new FakeDenylist());
+        var r = new AccessRevoker(new FakeStore(), new FakeDenylist(), new FakeCodes());
         await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.OwnFamily, Guid.NewGuid()));
         await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.FamilyByAdmin, Guid.NewGuid()));
         await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.OtherFamilies, Guid.NewGuid()));
+    }
+
+    // T-014a: só quem encerra todas as sessões apaga a troca de e-mail pendente, e nenhum outro código.
+    [Theory]
+    [InlineData(RevocationOperation.UserEverywhere, true)]
+    [InlineData(RevocationOperation.OwnFamily, false)]
+    [InlineData(RevocationOperation.FamilyByAdmin, false)]
+    [InlineData(RevocationOperation.OtherFamilies, false)]
+    public async Task T014a_TrocaDeEmailPendente_CaiComTodasAsSessoes(RevocationOperation op, bool consumed)
+    {
+        var codes = new FakeCodes();
+        var user = Guid.NewGuid();
+
+        await new AccessRevoker(new FakeStore(), new FakeDenylist(), codes).RevokeAsync(op, user, familyId: Guid.NewGuid());
+
+        Assert.Equal(consumed ? [(UserCodeFamily.EmailChange, user)] : [], codes.Consumed);
+    }
+
+    // O Redis pode cair depois da denylist, na leitura ou na remoção do pedido: a operação falha, em vez de deixá-lo valendo.
+    [Theory]
+    [InlineData(nameof(IUserCodeStore.ReadAsync))]
+    [InlineData(nameof(IUserCodeStore.ConsumeAsync))]
+    public async Task T014a_FalhaDoRedisNaLimpezaDoPedido_SobeParaATransacaoDesfazer(string failAt)
+    {
+        var deny = new FakeDenylist();
+        var user = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AccessRevoker(new FakeStore(), deny, new FakeCodes { FailAt = failAt }).RevokeAsync(RevocationOperation.UserEverywhere, user));
+
+        Assert.Equal([user], deny.Blocked);
+    }
+
+    private sealed class FakeCodes : IUserCodeStore
+    {
+        public List<(UserCodeFamily, Guid)> Consumed { get; } = [];
+        public string? FailAt { get; init; }
+
+        public Task<StoredUserCode?> ReadAsync(UserCodeFamily family, Guid userId) => FailAt == nameof(ReadAsync)
+            ? throw new InvalidOperationException("redis")
+            : Task.FromResult<StoredUserCode?>(StoredUserCode.Create("hash", "carga"));
+        public Task<bool> ConsumeAsync(UserCodeFamily family, Guid userId, StoredUserCode expected)
+        {
+            if (FailAt == nameof(ConsumeAsync)) throw new InvalidOperationException("redis");
+            Consumed.Add((family, userId));
+            return Task.FromResult(true);
+        }
+        public Task StoreAsync(UserCodeFamily family, Guid userId, StoredUserCode value, TimeSpan ttl) => throw new NotSupportedException();
+        public Task<(PasswordResetAttempt Result, long Attempt)> RegisterAttemptAsync(UserCodeFamily family, Guid userId, int maxAttempts) => throw new NotSupportedException();
+        public Task<long> RegisterRequestAsync(UserCodeFamily family, Guid userId, TimeSpan window) => throw new NotSupportedException();
     }
 
     private sealed class FakeStore : ISessionStore

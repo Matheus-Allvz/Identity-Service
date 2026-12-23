@@ -1,0 +1,17 @@
+@page "/convite"
+@model ConviteModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Aceitar o convite" : "Erro ao aceitar o convite";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Aceitar o convite</h1>
+<p>Digite o código do e-mail de convite e crie a sua senha.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Email", "E-mail que recebeu o convite", "username", "email", "email", Model.Email, foco: string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Codigo", "Código do convite", "one-time-code", valor: Model.Codigo, foco: !string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Nova", "Crie uma senha", "new-password", "password", dica: PasswordPageModel.Regra)' />
+    <button type="submit">Criar a senha</button>
+</form>
+<p class="saida"><a href="@Model.To("/entrar")">Voltar ao login</a></p>

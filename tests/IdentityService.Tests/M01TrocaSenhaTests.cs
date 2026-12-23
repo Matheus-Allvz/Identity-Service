@@ -214,10 +214,18 @@ public class M01TrocaSenhaTests
             Assert.Equal((i, "ACTIVE"), await StateAsync(userId));
         }
 
-        // 5.ª falha: bloqueio (LOCKED) com USER_LOCKED; a senha temporária certa não troca mais enquanto bloqueada.
+        // 5.ª falha desta origem: ela fica bloqueada, e a conta, não; daqui nem a senha temporária certa troca.
         var fifth = await ChangeAsync(client, email, "SenhaErrada123!xyz", NewPassword);
         Assert.Equal(HttpStatusCode.Unauthorized, fifth.StatusCode);
-        Assert.Equal((5, "LOCKED"), await StateAsync(userId));
+        Assert.Equal((5, "ACTIVE"), await StateAsync(userId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, email, temp, NewPassword)).StatusCode);
+        Assert.Equal((5, "ACTIVE"), await StateAsync(userId));
+
+        // 50.ª falha somada: bloqueio (LOCKED) com USER_LOCKED; a senha temporária certa não troca mais enquanto bloqueada.
+        _timeProvider.Advance(TimeSpan.FromMinutes(15));
+        await _fixture.SeedLoginFailuresAsync(userId, 49, _timeProvider.GetUtcNow());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, email, "SenhaErrada123!xyz", NewPassword)).StatusCode);
+        Assert.Equal((50, "LOCKED"), await StateAsync(userId));
         var whileLocked = await ChangeAsync(client, email, temp, NewPassword);
         Assert.Equal(HttpStatusCode.Unauthorized, whileLocked.StatusCode);
         await using (var db = _fixture.CreateDbContext())
@@ -386,17 +394,20 @@ public class M01TrocaSenhaTests
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
         Assert.Equal((3, "ACTIVE"), await StateAsync(userId));
 
-        // Conta suspensa: senha errada → 401 sem mexer no contador; senha certa → 403 ERR-AUTH-004.
-        await ExecAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{normalId}'");
+        // Conta suspensa: senha errada → 401 e conta a falha (T-014d); senha certa → 403 ERR-AUTH-004.
+        await ExecAsync($"UPDATE user_account SET status = 'SUSPENDED', failed_login_attempts = 0 WHERE id = '{normalId}'");
         Assert.Equal(HttpStatusCode.Unauthorized, (await ChangeAsync(client, normalEmail, "SenhaErrada123!xyz", NewPassword)).StatusCode);
-        Assert.Equal((3, "SUSPENDED"), await StateAsync(normalId));
+        Assert.Equal((1, "SUSPENDED"), await StateAsync(normalId));
         var suspended = await ChangeAsync(client, normalEmail, normalPassword, NewPassword);
         Assert.Equal(HttpStatusCode.Forbidden, suspended.StatusCode);
         Assert.Equal("ERR-AUTH-004", await CodeAsync(suspended));
 
         await using var db = _fixture.CreateDbContext();
-        Assert.All(await db.AuthAuditLogs.AsNoTracking().Where(l => l.EventType == AuditEventType.LOGIN_FAILED).ToListAsync(),
-            l => Assert.Equal("{}", l.Metadata));
+        // Só a senha certa tem motivo: na conta suspensa e na senha temporária vencida.
+        var failures = await db.AuthAuditLogs.AsNoTracking().Where(l => l.EventType == AuditEventType.LOGIN_FAILED).Select(l => l.Metadata).ToListAsync();
+        Assert.Single(failures, m => m == "{\"reason\": \"account_suspended\"}");
+        Assert.Single(failures, m => m == "{\"reason\": \"temporary_password_expired\"}");
+        Assert.Equal(2, failures.Count(m => m != "{}"));
     }
 
     [Fact(Timeout = 120000)]
@@ -409,7 +420,7 @@ public class M01TrocaSenhaTests
         var (userId, email, password) = await CreatePendingAccountAsync(app, "pendente@example.test");
 
         // Dentro da validade: 403 ERR-AUTH-011, contador zerado, sem token.
-        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 2 WHERE id = '{userId}'");
+        await _fixture.SeedLoginFailuresAsync(userId, 2, _timeProvider.GetUtcNow());
         var valid = await LoginAsync(client, email, password);
         Assert.Equal(HttpStatusCode.Forbidden, valid.StatusCode);
         Assert.Equal("ERR-AUTH-011", await CodeAsync(valid));
@@ -418,8 +429,8 @@ public class M01TrocaSenhaTests
         await AssertNoSessionAsync(userId);
 
         // Vencida: 401 ERR-AUTH-001, contador NÃO incrementado.
-        await ExecAsync($"UPDATE user_account SET failed_login_attempts = 2 WHERE id = '{userId}'");
         _timeProvider.Advance(TimeSpan.FromHours(72) + TimeSpan.FromSeconds(1));
+        await _fixture.SeedLoginFailuresAsync(userId, 2, _timeProvider.GetUtcNow());
         var expired = await LoginAsync(client, email, password);
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
         Assert.Equal("ERR-AUTH-001", await CodeAsync(expired));
@@ -487,7 +498,7 @@ public class M01TrocaSenhaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task NEW08_LoginFailed_MetadataContinuaVazio()
+    public async Task NEW08_LoginFailed_SoASenhaCertaTemMotivo()
     {
         await _fixture.CleanDatabaseAsync();
         await using var app = CreateTestApp();
@@ -503,8 +514,8 @@ public class M01TrocaSenhaTests
         await using var db = _fixture.CreateDbContext();
         var failed = await db.AuthAuditLogs.AsNoTracking()
             .Where(l => l.UserId == userId && l.EventType == AuditEventType.LOGIN_FAILED).ToListAsync();
-        Assert.Equal(3, failed.Count);
-        Assert.All(failed, l => Assert.Equal("{}", l.Metadata));
+        Assert.Equal(["{\"reason\": \"temporary_password\"}", "{\"reason\": \"temporary_password_expired\"}", "{}"],
+            failed.Select(l => l.Metadata).Order(StringComparer.Ordinal));
     }
 
     private static IConfiguration Config(string? ttl)

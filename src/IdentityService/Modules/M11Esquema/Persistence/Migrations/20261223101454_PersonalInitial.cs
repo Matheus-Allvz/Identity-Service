@@ -45,6 +45,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     status = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false, defaultValue: "ACTIVE"),
                     platform_role = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: false, defaultValue: "NONE"),
                     failed_login_attempts = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    login_failures = table.Column<string>(type: "jsonb", nullable: true),
                     locked_until = table.Column<DateTimeOffset>(type: "timestamptz", nullable: true),
                     must_change_password = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
                     temporary_password_expires_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: true),
@@ -65,7 +66,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     table.CheckConstraint("ck_user_account_deleted", "(status = 'DELETED') = (deleted_at IS NOT NULL)");
                     table.CheckConstraint("ck_user_account_deleted_state", "(status = 'DELETED') = (status_before_delete IS NOT NULL)");
                     table.CheckConstraint("ck_user_account_email", "email = lower(btrim(email)) AND char_length(email) >= 5");
-                    table.CheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
+                    table.CheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 50");
                     table.CheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
                     table.CheckConstraint("ck_user_account_mfa", "(mfa_enabled_at IS NULL) = (totp_secret_enc IS NULL)");
                     table.CheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
@@ -99,7 +100,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_auth_audit_log", x => x.id);
-                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED','MFA_DEVICE_CHANGED','MFA_DISABLED','MFA_RECOVERY_CODES_GENERATED')");
+                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED','MFA_DEVICE_CHANGED','MFA_DISABLED','MFA_RECOVERY_CODES_GENERATED','LOGIN_MFA_REQUIRED')");
                     table.CheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                     table.CheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
                     table.ForeignKey(

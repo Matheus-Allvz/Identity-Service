@@ -81,6 +81,7 @@ public class PasswordResetConfirmaTests
     private static readonly (string, string)[] Ligada =
     [
         (PasswordResetSettings.EnabledVariable, "true"),
+        (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
         (PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N")),
         (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>"),
         (PasswordResetSettings.LimitConfirmPerIpVariable, "1000")
@@ -509,6 +510,7 @@ public class PasswordResetConfirmaTests
         await using var amb = Criar(
         [
             (PasswordResetSettings.EnabledVariable, "true"),
+            (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
             (PasswordResetSettings.LimitConfirmPerIpVariable, "2")
         ]);
         var conta = await SeedUserAsync();

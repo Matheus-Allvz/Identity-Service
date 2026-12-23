@@ -41,6 +41,7 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
         user.DeletedAt = now;
         user.DeletedBy = deletedBy;
         user.FailedLoginAttempts = 0;
+        user.LoginFailures = null;
         user.LockedUntil = null;
         user.UpdatedAt = now;
 
@@ -57,16 +58,17 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
             return new AccountUnlockResult(false, false, default, 0, null);
         }
 
-        var changed = user.Status == UserStatus.LOCKED || user.FailedLoginAttempts > 0 || user.LockedUntil != null;
+        var changed = user.Status == UserStatus.LOCKED || user.FailedLoginAttempts > 0 || user.LoginFailures != null || user.LockedUntil != null;
         if (changed)
         {
-            // SUSPENDED continua SUSPENDED: o destravamento só zera o contador e o prazo.
+            // SUSPENDED continua SUSPENDED: o destravamento só zera a contagem, os bloqueios de origem e o prazo.
             if (user.Status == UserStatus.LOCKED)
             {
                 user.Status = UserStatus.ACTIVE;
             }
 
             user.FailedLoginAttempts = 0;
+            user.LoginFailures = null;
             user.LockedUntil = null;
             user.UpdatedAt = _timeProvider.GetUtcNow();
         }
@@ -135,6 +137,7 @@ public class UserAccountLifecycleWriter : IUserAccountLifecycleWriter
         user.PasswordHash = discardedPasswordHash;
         user.AnonymizedAt = now;
         user.FailedLoginAttempts = 0;
+        user.LoginFailures = null;
         user.LockedUntil = null;
         user.MustChangePassword = false;
         user.TemporaryPasswordExpiresAt = null;

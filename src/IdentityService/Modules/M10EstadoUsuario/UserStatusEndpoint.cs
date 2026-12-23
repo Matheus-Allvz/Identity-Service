@@ -3,6 +3,7 @@ using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M02Refresh.Interface;
@@ -17,8 +18,12 @@ public static class UserStatusEndpoint
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal)
     {
         "status",
-        "reason"
+        "reason",
+        "current_password"
     };
+
+    // Distingue na auditoria a senha errada daqui da errada no login.
+    private const string Place = "user_reactivation";
 
     public static async Task<IResult> HandleAsync(
         string user_id,
@@ -30,6 +35,7 @@ public static class UserStatusEndpoint
         MfaTokenStore tokens,
         IAuditLog auditLog,
         TimeProvider timeProvider,
+        OwnerPassword ownerPassword,
         CancellationToken cancellationToken)
     {
         // Layer 3 (b): Validate path parameter user_id
@@ -38,11 +44,24 @@ public static class UserStatusEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var (statusStr, trimmedReason) = await ReadAndValidateRequestAsync(httpContext.Request, cancellationToken);
+        var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: ["status", "reason"]);
+        var (statusStr, trimmedReason) = ReadRequest(body);
 
         var targetStatus = Enum.Parse<UserStatus>(statusStr);
 
+        // Ninguém suspende nem reativa a si mesmo. Reativar zera a contagem de senhas erradas, que a própria conta não zera (ADR-27 §2.5).
+        if (targetUserId == authContext.UserId)
+        {
+            throw ProtectionRules.Refuse("self_target");
+        }
+
+        // Reativar um administrador pede a senha de quem reativa; suspender, não: cortar acesso tem de ser rápido (ADR-27 §2.4).
+        var attempt = targetStatus == UserStatus.ACTIVE
+            ? await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken)
+            : await ownerPassword.VerifyIfAsync(false, body, Place, cancellationToken);
+
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        await ownerPassword.ConfirmForAsync(attempt, targetUserId, cancellationToken);
         var now = timeProvider.GetUtcNow();
 
         if (targetStatus == UserStatus.SUSPENDED)
@@ -98,78 +117,15 @@ public static class UserStatusEndpoint
         });
     }
 
-    private static async Task<(string Status, string Reason)> ReadAndValidateRequestAsync(
-        HttpRequest request,
-        CancellationToken cancellationToken)
+    private static (string Status, string Reason) ReadRequest(JsonElement body)
     {
-        request.EnableBuffering();
-        using var reader = new StreamReader(request.Body, leaveOpen: true);
-        var jsonText = await reader.ReadToEndAsync(cancellationToken);
-        request.Body.Position = 0;
-
-        if (string.IsNullOrWhiteSpace(jsonText))
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = StrictJson.Parse(jsonText);
-        }
-        catch (JsonException)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var prop in root.EnumerateObject())
-        {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (!AllowedKeys.Contains(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.Null)
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind != JsonValueKind.String)
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.GetString()!.Contains('\0'))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-        }
-
-        if (seenKeys.Count != 2)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        var statusStr = root.GetProperty("status").GetString();
+        var statusStr = StrictJson.ReadString(body, "status");
         if (statusStr is not ("ACTIVE" or "SUSPENDED"))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var reasonStr = root.GetProperty("reason").GetString()!;
-        var trimmedReason = reasonStr.Trim();
+        var trimmedReason = StrictJson.ReadString(body, "reason").Trim();
         if (trimmedReason.Length is < 5 or > 255)
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");

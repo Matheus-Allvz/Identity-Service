@@ -1,0 +1,27 @@
+@page "/conta/aparelho"
+@model ContaAparelhoModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro != null ? "Erro no segundo fator" : Model.Sessao.MfaEnabled ? "Trocar de aparelho" : "Ligar o segundo fator";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.Sessao.MfaEnabled)
+{
+    <h1>Trocar de aparelho</h1>
+    <p>Na próxima tela você cadastra o aplicativo do aparelho novo. Até você confirmar lá, o aparelho atual continua valendo.</p>
+}
+else
+{
+    <h1>Ligar o segundo fator</h1>
+    <p>Você vai precisar de um aplicativo autenticador no celular, como o Google Authenticator. Nada muda até você confirmar o primeiro código dele, na próxima tela.</p>
+}
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Senha", "Senha atual", "current-password", "password", foco: true)' />
+    @if (Model.Sessao.MfaEnabled)
+    {
+        <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo atual", "one-time-code", dica: "Os 6 números que ele mostra agora. Perdeu o aparelho? Use um código de recuperação.")' />
+    }
+    <button type="submit">Continuar</button>
+</form>
+<partial name="_VoltarConta" />

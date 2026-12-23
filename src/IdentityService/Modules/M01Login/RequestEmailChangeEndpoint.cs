@@ -1,8 +1,8 @@
-using System.Text.Json;
 using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
@@ -15,7 +15,9 @@ namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// EP-34 (REQ-007, TDD §4.4): <c>POST /api/v1/users/{user_id}/email-change</c>. Titular ou PLATFORM_ADMIN.
-/// Guarda o hash do código + o novo e-mail (C7) e enfileira o código para o <b>novo</b> endereço (C6). Resposta 202 sem corpo.
+/// O titular manda a senha atual, conferida antes de qualquer resposta sobre o novo e-mail; o administrador também, se a conta é
+/// de outro administrador, e na conta comum, não. Guarda o hash do código + o novo e-mail (C7) e enfileira o código para o <b>novo</b> endereço (C6).
+/// Resposta 202 sem corpo.
 /// </summary>
 public static class RequestEmailChangeEndpoint
 {
@@ -25,13 +27,19 @@ public static class RequestEmailChangeEndpoint
     public const int MaxRequestsPerWindow = 3;
     public static readonly TimeSpan Window = TimeSpan.FromHours(1);
 
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "new_email", "current_password" };
+
+    // Distingue na auditoria a senha errada daqui da errada no login.
+    private const string Place = "email_change";
+
     public static async Task<IResult> HandleAsync(
         string user_id,
         HttpContext httpContext,
         IdentityDbContext dbContext,
         IAuthContext authContext,
+        OwnerPassword ownerPassword,
         IUserCodeStore codeStore,
-        UserCodes.UserCodes userCodes,
+        IPasswordHasher passwordHasher,
         UserCodeTtls ttls,
         ITransactionalMail mail,
         IAuditLog auditLog,
@@ -42,12 +50,12 @@ public static class RequestEmailChangeEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        // Corpo estrito {new_email: string} → 400; formato inválido → 422 ERR-VAL-003 (AC-007.7).
-        var rawEmail = await ReadNewEmailAsync(httpContext.Request, cancellationToken);
-        var newEmail = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
-
         // C14: nem titular nem PLATFORM_ADMIN → 403.
         await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
+
+        // Corpo estrito → 400; formato inválido → 422 ERR-VAL-003 (AC-007.7).
+        var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: ["new_email"]);
+        var newEmail = CredentialFormat.ValidateEmail(StrictJson.ReadString(body, "new_email")).ToLowerInvariant();
 
         // Envio desligado → 503, sem gravar nada (§4.6.6).
         if (!mail.SendingEnabled)
@@ -55,11 +63,14 @@ public static class RequestEmailChangeEndpoint
             throw new ApiErrorException("ERR-SYS-002", "Dependência indisponível");
         }
 
-        var user = await dbContext.UserAccounts
-            .AsNoTracking()
-            .Where(u => u.Id == targetUserId)
-            .Select(u => new { u.Email, u.Status })
-            .SingleOrDefaultAsync(cancellationToken);
+        var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
+        var code = PasswordResetCode.Generate();
+        var codeHash = passwordHasher.HashPassword(code); // Argon2: antes da transação, que pode pegar a trava da plataforma
+
+        // Com a conta travada até o fim: quem revoga as sessões apaga o pedido sob a mesma trava, e este não nasce no meio.
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        await ownerPassword.ConfirmForAsync(attempt, targetUserId, cancellationToken);
+        var user = await dbContext.LockUserAccountAsync(targetUserId, cancellationToken);
         if (user is null || !AccountStatusRule.AppearsInListing(user.Status))
         {
             throw new ApiErrorException("ERR-CTX-008", "Recurso de domínio não encontrado");
@@ -82,9 +93,8 @@ public static class RequestEmailChangeEndpoint
             throw new ApiErrorException("ERR-CTX-005", "Conflito de unicidade de registo");
         }
 
-        // Pedido novo substitui o anterior; no Redis só o hash do código + o novo e-mail.
-        var code = PasswordResetCode.Generate();
-        await codeStore.StoreAsync(UserCodeFamily.EmailChange, targetUserId, userCodes.Protect(code, newEmail), ttls.EmailChange);
+        // Pedido novo substitui o anterior; no Redis só o hash do código, a impressão da senha de agora e o novo e-mail.
+        await codeStore.StoreAsync(UserCodeFamily.EmailChange, targetUserId, StoredUserCode.Create(codeHash, $"{PasswordResetCode.Fingerprint(user.PasswordHash)}|{newEmail}"), ttls.EmailChange);
 
         // Para o novo endereço (AC-007.3); fila cheia → 503 antes da auditoria.
         mail.EnqueueCodeOrFail(MailMessageKind.EmailChangeCode, newEmail, PasswordResetCode.Format(code), ttls.EmailChange);
@@ -96,32 +106,8 @@ public static class RequestEmailChangeEndpoint
             projectId: null,
             metadata: new { new_email = newEmail });
         await dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
 
         return Results.StatusCode(StatusCodes.Status202Accepted);
-    }
-
-    private static async Task<string> ReadNewEmailAsync(HttpRequest request, CancellationToken cancellationToken)
-    {
-        using var reader = new StreamReader(request.Body, leaveOpen: true);
-        var jsonText = await reader.ReadToEndAsync(cancellationToken);
-
-        try
-        {
-            using var doc = StrictJson.Parse(jsonText);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object)
-            {
-                var props = root.EnumerateObject().ToList();
-                if (props.Count == 1 && props[0].Name == "new_email" && props[0].Value.ValueKind == JsonValueKind.String)
-                {
-                    return props[0].Value.GetString()!;
-                }
-            }
-        }
-        catch (JsonException)
-        {
-        }
-
-        throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
     }
 }

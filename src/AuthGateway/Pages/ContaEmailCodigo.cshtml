@@ -1,0 +1,17 @@
+@page "/conta/email/codigo"
+@model ContaEmailCodigoModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Confirmar o e-mail novo" : "Erro no código do e-mail";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Confirmar o e-mail novo</h1>
+<p>Digite o código que enviamos ao endereço novo. Ele vale por 30 minutos, e um pedido novo cancela o anterior. Não chegou? Veja no spam.</p>
+<p>Ao confirmar, todas as sessões da conta terminam, inclusive esta. Entre de novo com o e-mail novo e a mesma senha.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Codigo", "Código do e-mail", "one-time-code", foco: true)' />
+    <button type="submit">Trocar o e-mail</button>
+</form>
+<p class="saida"><a href="/conta/email">Pedir outro código</a></p>
+<p><a href="/conta">Voltar para Minha conta</a></p>

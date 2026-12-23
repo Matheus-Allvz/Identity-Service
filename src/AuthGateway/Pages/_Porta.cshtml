@@ -1,0 +1,10 @@
+@{ Layout = "_Layout"; }
+@* Telas de acesso: a porta acesa de um lado, o conteúdo do outro. *@
+<main class="porta">
+    <div class="placa">
+        <p>@GatewaySettings.PortalName</p>
+    </div>
+    <div class="ficha">
+        @RenderBody()
+    </div>
+</main>

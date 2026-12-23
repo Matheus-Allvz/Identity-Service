@@ -40,6 +40,7 @@ public static class AuditMetadataKeys
             [AuditEventType.MFA_DEVICE_CHANGED] = Set(),
             [AuditEventType.MFA_DISABLED] = Set("origin"),
             [AuditEventType.MFA_RECOVERY_CODES_GENERATED] = Set(),
+            [AuditEventType.LOGIN_MFA_REQUIRED] = Set(),
         };
 
     /// <summary>Chaves permitidas dos tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
@@ -50,7 +51,7 @@ public static class AuditMetadataKeys
             [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
             [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
             [AuditEventType.TEMP_PASSWORD_REISSUED] = Set("origin"),
-            [AuditEventType.LOGIN_FAILED] = Set("origin"),
+            [AuditEventType.LOGIN_FAILED] = Set("origin", "origin_blocked", "reason"),
             [AuditEventType.LOGIN_SUCCESS] = Set("second_factor"),
         };
 

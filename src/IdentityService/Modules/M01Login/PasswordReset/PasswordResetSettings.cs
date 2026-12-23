@@ -12,6 +12,7 @@ public sealed class PasswordResetSettings
     public const string EnabledVariable = "PASSWORD_RESET_ENABLED";
     public const string ApiKeyVariable = "RESEND_API_KEY";
     public const string EmailFromVariable = "PASSWORD_RESET_EMAIL_FROM";
+    public const string PortalUrlVariable = "PORTAL_URL";
     public const string CodeTtlVariable = "PASSWORD_RESET_CODE_TTL_MINUTES";
     public const string MaxAttemptsVariable = "PASSWORD_RESET_MAX_ATTEMPTS";
     public const string LimitPerEmailVariable = "PASSWORD_RESET_LIMIT_PER_EMAIL";
@@ -32,12 +33,13 @@ public sealed class PasswordResetSettings
         };
 
     private PasswordResetSettings(
-        bool enabled, string? apiKey, string? emailFrom, TimeSpan codeTtl, int maxAttempts,
+        bool enabled, string? apiKey, string? emailFrom, string? inviteUrl, TimeSpan codeTtl, int maxAttempts,
         int limitPerEmail, int limitPerIp, int limitConfirmPerIp, int limitGlobal)
     {
         Enabled = enabled;
         ApiKey = apiKey;
         EmailFrom = emailFrom;
+        InviteUrl = inviteUrl;
         CodeTtl = codeTtl;
         MaxAttempts = maxAttempts;
         LimitPerEmail = limitPerEmail;
@@ -52,6 +54,9 @@ public sealed class PasswordResetSettings
     public string? ApiKey { get; }
 
     public string? EmailFrom { get; }
+
+    /// <summary>T-014d: tela de convite do portal (<c>PORTAL_URL</c> mais <c>/convite</c>). Só é nula com o envio desligado.</summary>
+    public string? InviteUrl { get; }
     public TimeSpan CodeTtl { get; }
     public int MaxAttempts { get; }
     public int LimitPerEmail { get; }
@@ -76,6 +81,7 @@ public sealed class PasswordResetSettings
             enabled,
             ReadText(configuration, ApiKeyVariable),
             ReadText(configuration, EmailFromVariable),
+            ReadInviteUrl(configuration, required: enabled),
             TimeSpan.FromMinutes(ReadNumber(configuration, CodeTtlVariable)),
             ReadNumber(configuration, MaxAttemptsVariable),
             ReadNumber(configuration, LimitPerEmailVariable),
@@ -110,6 +116,26 @@ public sealed class PasswordResetSettings
     {
         var raw = configuration[variable];
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+    }
+
+    private static string? ReadInviteUrl(IConfiguration configuration, bool required)
+    {
+        var raw = ReadText(configuration, PortalUrlVariable);
+        if (raw is null && !required)
+        {
+            return null;
+        }
+
+        // PathAndQuery "/" recusa caminho e consulta; o "#" e o usuário vazios somem do Uri, por isso a busca no texto.
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url)
+            || (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && url.Host == "localhost"))
+            || url.PathAndQuery != "/" || raw!.Contains('#') || raw.Contains('@'))
+        {
+            throw new InvalidOperationException(
+                $"{PortalUrlVariable} ausente ou inválida: use o endereço do portal, em https e sem caminho, como https://portal.example.com.");
+        }
+
+        return url.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) + "/convite";
     }
 
     private static int ReadNumber(IConfiguration configuration, string variable)

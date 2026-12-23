@@ -97,6 +97,7 @@ public class PasswordResetAvisoTests
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.example.test");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, $"Remetente Teste <nao-responda@{Guid.NewGuid():N}.example.test>");
             builder.UseSetting(PasswordResetSettings.LimitConfirmPerIpVariable, "1000");
@@ -194,7 +195,7 @@ public class PasswordResetAvisoTests
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         Assert.Equal([conta.Email], root.GetProperty("to").EnumerateArray().Select(e => e.GetString()!).ToArray());
-        Assert.Equal("Sua senha do Identity foi alterada", root.GetProperty("subject").GetString());
+        Assert.Equal("Sua senha do Portal Allvz foi alterada", root.GetProperty("subject").GetString());
         foreach (var part in new[] { root.GetProperty("subject").GetString()!, root.GetProperty("html").GetString()!, root.GetProperty("text").GetString()! })
         {
             Assert.DoesNotContain(conta.Name, part);

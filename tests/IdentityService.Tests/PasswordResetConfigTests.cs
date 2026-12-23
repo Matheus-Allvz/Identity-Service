@@ -24,6 +24,8 @@ namespace IdentityService.Tests;
 [Trait("Fase", "NEW13")]
 public class PasswordResetSettingsTests
 {
+    private const string Portal = "https://portal.example.test";
+
     private static IConfiguration Config(params (string Key, string? Value)[] values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => v.Value)).Build();
 
@@ -74,7 +76,7 @@ public class PasswordResetSettingsTests
 
         foreach (var raw in new[] { "true", "TRUE", "1" })
         {
-            Assert.True(PasswordResetSettings.Resolve(Config((PasswordResetSettings.EnabledVariable, raw))).Enabled);
+            Assert.True(PasswordResetSettings.Resolve(Config((PasswordResetSettings.EnabledVariable, raw), (PasswordResetSettings.PortalUrlVariable, Portal))).Enabled);
         }
 
         foreach (var raw in new[] { "talvez", "yes", "on", "2" })
@@ -85,13 +87,67 @@ public class PasswordResetSettingsTests
         }
     }
 
+    // ---- T-014d: endereço do portal ----
+
+    [Theory]
+    [InlineData("https://portal.example.test", "https://portal.example.test/convite")]
+    [InlineData(" https://PORTAL.example.test/ ", "https://portal.example.test/convite")]
+    [InlineData("https://portal.example.test:8443", "https://portal.example.test:8443/convite")]
+    [InlineData("http://localhost:8100", "http://localhost:8100/convite")]
+    public void T014d_EnderecoDoPortal_ViraODaTelaDeConvite(string portal, string invite)
+    {
+        foreach (var enabled in new[] { "true", "false" })
+            Assert.Equal(invite, PasswordResetSettings.Resolve(Config(
+                (PasswordResetSettings.EnabledVariable, enabled), (PasswordResetSettings.PortalUrlVariable, portal))).InviteUrl);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void T014d_EnderecoDoPortalAusente_SoFalhaComOEnvioLigado(string? portal)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => PasswordResetSettings.Resolve(Config(
+            (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, portal))));
+        Assert.Contains("PORTAL_URL", ex.Message);
+        Assert.Null(PasswordResetSettings.Resolve(Config((PasswordResetSettings.PortalUrlVariable, portal))).InviteUrl);
+    }
+
+    [Theory]
+    [InlineData("portal.sigiloso.test")]
+    [InlineData("/convite")]
+    [InlineData("http://portal.sigiloso.test")]
+    [InlineData("http://127.0.0.1:8100")]
+    [InlineData("http://localhost.sigiloso.test")]
+    [InlineData("ftp://portal.sigiloso.test")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://")]
+    [InlineData("https://usuario:senha@portal.sigiloso.test")]
+    [InlineData("https://@portal.sigiloso.test")]
+    [InlineData("https://:@portal.sigiloso.test")]
+    [InlineData("https://portal.sigiloso.test/?a=1")]
+    [InlineData("https://portal.sigiloso.test/?")]
+    [InlineData("https://portal.sigiloso.test/#x")]
+    [InlineData("https://portal.sigiloso.test/convite")]
+    public void T014d_EnderecoDoPortalInvalido_FalhaMesmoComOEnvioDesligadoSemOValor(string portal)
+    {
+        foreach (var enabled in new[] { "true", "false" })
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => PasswordResetSettings.Resolve(Config(
+                (PasswordResetSettings.EnabledVariable, enabled), (PasswordResetSettings.PortalUrlVariable, portal))));
+            Assert.Contains("PORTAL_URL", ex.Message);
+            Assert.DoesNotContain("sigiloso", ex.Message);
+        }
+    }
+
     [Fact]
     public async Task AC_007_4_ChaveERemetente_SoPorConfiguracao_ChaveNuncaNoTexto()
     {
         var key = "re_teste_" + Guid.NewGuid().ToString("N");
         const string from = "Remetente Teste <nao-responda@example.test>";
         var settings = PasswordResetSettings.Resolve(Config(
-            (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.ApiKeyVariable, key), (PasswordResetSettings.EmailFromVariable, from)));
+            (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, Portal),
+            (PasswordResetSettings.ApiKeyVariable, key), (PasswordResetSettings.EmailFromVariable, from)));
 
         Assert.Equal(key, settings.ApiKey);
         Assert.Equal(from, settings.EmailFrom);
@@ -252,7 +308,8 @@ public class PasswordResetConfigTests
         var key = "re_teste_sigiloso_" + Guid.NewGuid().ToString("N");
         var capture = new CaptureProvider();
         await using (var factory = CreateFactory(_fixture.GetConnectionString(), capture,
-                         (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.ApiKeyVariable, key)))
+                         (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
+                         (PasswordResetSettings.ApiKeyVariable, key)))
         {
             Assert.Equal(HttpStatusCode.OK, (await factory.CreateClient().GetAsync("/.well-known/jwks.json")).StatusCode);
         }
@@ -297,6 +354,7 @@ public class PasswordResetConfigTests
             (PasswordResetSettings.EnabledVariable, "valor-sigiloso-do-interruptor"),
             (PasswordResetSettings.EnabledVariable, "yes"),
             (PasswordResetSettings.CodeTtlVariable, "999"),
+            (PasswordResetSettings.PortalUrlVariable, "http://portal.sigiloso.test"),
             (PasswordResetSettings.LimitGlobalVariable, "limite-sigiloso")
         ];
 
@@ -309,5 +367,11 @@ public class PasswordResetConfigTests
             Assert.DoesNotContain(value, output);
             Assert.DoesNotContain(key, output);
         }
+
+        // T-014d: envio ligado sem o endereço do portal.
+        var (code, semPortal) = await RunServiceAsync((PasswordResetSettings.ApiKeyVariable, key), (PasswordResetSettings.EnabledVariable, "true"));
+        Assert.NotEqual(0, code);
+        Assert.Contains("PORTAL_URL", semPortal);
+        Assert.DoesNotContain(key, semPortal);
     }
 }

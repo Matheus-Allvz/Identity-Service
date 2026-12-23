@@ -245,12 +245,32 @@ public class M00TransversalTests
         Assert.Contains("ERR-SYS-001", body);
         var log = Assert.Single(logger.Lines);
         Assert.Contains("42501", log);
+        Assert.Contains("DbUpdateException > PostgresException", log);
         Assert.DoesNotContain("42501", body);
         foreach (var leak in new[] { "segredo_x", "detalhe_x", "permission denied", "gravação recusada" })
         {
             Assert.DoesNotContain(leak, body);
             Assert.DoesNotContain(leak, log);
         }
+    }
+
+    /// <summary>Sem o tipo, a falta de memória e qualquer outro defeito davam a mesma linha.</summary>
+    [Fact]
+    public async Task Falha_interna_registra_os_tipos_da_excecao_sem_a_mensagem()
+    {
+        var logger = new CaptureLogger();
+        foreach (var error in new Exception[] { new AggregateException("segredo_a", new OutOfMemoryException("segredo_b")), new HashQueueFullException() })
+        {
+            var context = new DefaultHttpContext();
+            context.Response.Body = new MemoryStream();
+            await new GlobalExceptionHandlerMiddleware(_ => throw error, logger).InvokeAsync(context, new AuthContext());
+        }
+
+        Assert.Equal(2, logger.Lines.Count);
+        Assert.Contains("AggregateException > OutOfMemoryException", logger.Lines[0]);
+        Assert.Contains("HashQueueFullException", logger.Lines[1]);
+        Assert.All(logger.Lines, l => Assert.DoesNotContain("segredo", l));
+        Assert.All(logger.Lines, l => Assert.DoesNotContain("Muitas conferências", l));
     }
 
     private sealed class CaptureLogger : ILogger<GlobalExceptionHandlerMiddleware>

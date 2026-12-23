@@ -275,7 +275,7 @@ public class M08ContaExcluidaSessaoTests
         var (adminAccess, _) = await LoginAsync(client, admin);
 
         var response = await Send(client, HttpMethod.Post, "/api/v1/users", adminAccess,
-            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN" });
+            new { email = excluida.Email, name = "Outra Pessoa", platform_role = "PLATFORM_ADMIN", current_password = admin.Password });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("ERR-CTX-005", await ErrorCode(response));

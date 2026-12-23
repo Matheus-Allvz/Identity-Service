@@ -21,14 +21,14 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// novos códigos e desliga (EP-58). Tudo pede a senha e, se a conta já tem segundo fator, um código dele; o erro conta para
 /// o bloqueio como no login. Conta, sessão e papel são relidos com a conta travada: o que mudou no meio do pedido vale.
 /// Senha errada, <c>401 ERR-AUTH-001</c>; código errado ou cadastro que não serve, <c>401 ERR-AUTH-012</c>; teto de
-/// códigos errados da conta ou da cota por IP, <c>429 ERR-REQ-005</c>.
+/// códigos errados da conta ou da cota por origem, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorManagement(
     IdentityDbContext dbContext,
     SecondFactor factor,
     SecondFactorReset reset,
     MfaTokenStore tokens,
-    IPasswordHasher passwordHasher,
+    OwnerPassword ownerPassword,
     IAccessRevoker accessRevoker,
     IAuditLog auditLog,
     IAuthContext authContext,
@@ -37,7 +37,7 @@ public sealed class SecondFactorManagement(
     public const string Path = "/api/v1/auth/me/mfa";
 
     // Distingue na auditoria a senha errada daqui da errada no login.
-    private static readonly object ManagementOrigin = new { origin = "mfa_management" };
+    private const string Place = "mfa_management";
 
     // Handlers estáticos: o teste de arquitetura acha por eles o guarda deste arquivo.
     public static Task<IResult> EnrollAsync(HttpContext http, SecondFactorManagement management, CancellationToken ct) => management.Enroll(http, ct);
@@ -54,7 +54,7 @@ public sealed class SecondFactorManagement(
 
         var attempt = await VerifyPasswordAsync(body, cancellationToken);
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var user = await ConfirmPasswordAsync(attempt, cancellationToken);
+        var user = await ownerPassword.ConfirmAsync(attempt, cancellationToken);
         if (user.MfaEnabledAt != null)
         {
             await SpendCodeAsync(user, code, cancellationToken);
@@ -76,9 +76,9 @@ public sealed class SecondFactorManagement(
         var code = StrictJson.ReadString(await factor.ReadAsync(httpContext, ["code"]), "code");
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var user = await dbContext.LockUserAccountAsync(authContext.UserId!.Value, cancellationToken) ?? throw SessionEnded();
-        await EnsureLiveSessionAsync(cancellationToken);
-        if (AccountStatusRule.LoginAttempt(user.Status) != LoginAttemptTreatment.Proceed ||
+        var user = await dbContext.LockUserAccountAsync(authContext.UserId!.Value, cancellationToken) ?? throw OwnerPassword.SessionEnded();
+        await ownerPassword.EnsureLiveSessionAsync(cancellationToken);
+        if (!factor.CanProceed(user) ||
             await tokens.ReadDeviceAsync(user.Id, Owner(user)) is not { } secretEnc)
         {
             throw SecondFactor.Invalid();
@@ -109,7 +109,7 @@ public sealed class SecondFactorManagement(
 
         var attempt = await VerifyPasswordAsync(body, cancellationToken);
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var user = await ConfirmPasswordAsync(attempt, cancellationToken);
+        var user = await ownerPassword.ConfirmAsync(attempt, cancellationToken);
         await SpendCodeAsync(user, StrictJson.ReadString(body, "code"), cancellationToken);
 
         var codes = await factor.ReplaceRecoveryCodesAsync(user, CancellationToken.None);
@@ -125,7 +125,7 @@ public sealed class SecondFactorManagement(
 
         var attempt = await VerifyPasswordAsync(body, cancellationToken);
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var user = await ConfirmPasswordAsync(attempt, cancellationToken);
+        var user = await ownerPassword.ConfirmAsync(attempt, cancellationToken);
         if (user.PlatformRole == PlatformRole.PLATFORM_ADMIN)
         {
             throw ProtectionRules.Refuse("admin_second_factor");
@@ -144,32 +144,8 @@ public sealed class SecondFactorManagement(
         await WriteGuard.RequireSelfAsync(httpContext, authContext.UserId!.Value, allowPlatformAdmin: false);
     }
 
-    /// <summary>O Argon2 roda antes da transação, como no login. Senha que a política recusa responde <c>422</c> sem contar falha.</summary>
-    private async Task<CredentialCheck.Attempt> VerifyPasswordAsync(JsonElement body, CancellationToken cancellationToken)
-    {
-        var password = StrictJson.ReadString(body, "password");
-        CredentialFormat.ValidatePasswordPolicy(password);
-        var email = await dbContext.UserAccounts.Where(u => u.Id == authContext.UserId).Select(u => u.Email).SingleOrDefaultAsync(cancellationToken)
-            ?? throw SessionEnded();
-        var attempt = await CredentialCheck.VerifyPasswordAsync(email, password, dbContext, passwordHasher, auditLog, timeProvider, cancellationToken, ManagementOrigin);
-        return attempt.Account.Id == authContext.UserId ? attempt : throw SessionEnded(); // o e-mail mudou de dono entre as duas leituras
-    }
-
-    /// <summary>Trava a conta, decide a senha e só então confere se a sessão do token ainda vale.</summary>
-    private async Task<UserAccount> ConfirmPasswordAsync(CredentialCheck.Attempt attempt, CancellationToken cancellationToken)
-    {
-        var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
-        await EnsureLiveSessionAsync(cancellationToken);
-        return user;
-    }
-
-    private async Task EnsureLiveSessionAsync(CancellationToken cancellationToken)
-    {
-        if (!await dbContext.AccountWithLiveSession(authContext, timeProvider.GetUtcNow()).AnyAsync(cancellationToken))
-        {
-            throw SessionEnded();
-        }
-    }
+    private Task<CredentialCheck.Attempt> VerifyPasswordAsync(JsonElement body, CancellationToken cancellationToken) =>
+        ownerPassword.VerifyAsync(StrictJson.ReadString(body, "password"), Place, cancellationToken);
 
     /// <summary>Gasta um código do segundo fator atual. Sem segundo fator, ou sem código no pedido, não há o que contar.</summary>
     private async Task SpendCodeAsync(UserAccount user, string code, CancellationToken cancellationToken)
@@ -197,6 +173,4 @@ public sealed class SecondFactorManagement(
         await dbContext.SaveChangesAsync(CancellationToken.None);
         await tx.CommitAsync(CancellationToken.None);
     }
-
-    private static ApiErrorException SessionEnded() => new("ERR-AUTH-002", "Token de acesso ausente, inválido, expirado ou revogado");
 }

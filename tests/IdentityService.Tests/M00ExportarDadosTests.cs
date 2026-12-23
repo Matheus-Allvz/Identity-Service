@@ -26,7 +26,9 @@ namespace IdentityService.Tests;
 public class M00ExportarDadosTests
 {
     private const string Password = "PasswordSegura123!";
-    private static readonly Guid Project = Guid.Parse("01900000-0000-7000-8000-0000000000f1");
+    private const string IpDaPessoa = "203.0.113.9";
+    private const string IpDeQuemAgiu = "198.51.100.77";
+    private static readonly Guid ProjectId = Guid.Parse("01900000-0000-7000-8000-0000000000f1");
     private readonly TestcontainersFixture _fixture;
     private readonly TestSigningKey _signingKey = new("key-2026-01");
     private readonly TestTimeProvider _timeProvider = new(new DateTimeOffset(2026, 4, 19, 12, 0, 0, TimeSpan.Zero));
@@ -72,7 +74,7 @@ public class M00ExportarDadosTests
 
         Audit(db, AuditEventType.LOGIN_SUCCESS, target, null, now.AddMinutes(-3), "{\"code\":\"123\"}");
         Audit(db, AuditEventType.USER_UPDATED, target, pa, now.AddMinutes(-2),
-            "{\"field\":\"name\",\"old_name\":\"A\",\"new_name\":\"B\",\"password_hash\":\"h\",\"token\":\"t\"}", Project);
+            "{\"field\":\"name\",\"old_name\":\"A\",\"new_name\":\"B\",\"password_hash\":\"h\",\"token\":\"t\"}", ProjectId);
         Audit(db, AuditEventType.SESSIONS_LISTED, other, target, now.AddMinutes(-1), "{\"sessions_count\":1}");
         Audit(db, AuditEventType.LOGIN_SUCCESS, other, null, now.AddMinutes(-1), "{}");
         await db.SaveChangesAsync();
@@ -83,7 +85,7 @@ public class M00ExportarDadosTests
         db.AuthAuditLogs.Add(new AuthAuditLog
         {
             Id = Guid.CreateVersion7(at), EventType = type, UserId = user, ActorUserId = actor, ProjectId = project,
-            IpAddress = "203.0.113.9", CorrelationId = Guid.NewGuid(), Metadata = metadata, CreatedAt = at
+            IpAddress = actor is null || actor == user ? IpDaPessoa : IpDeQuemAgiu, CorrelationId = Guid.NewGuid(), Metadata = metadata, CreatedAt = at
         });
 
     private HttpClient Client(WebApplication app, string token)
@@ -119,7 +121,7 @@ public class M00ExportarDadosTests
         Assert.Contains("application/json", response.Content.Headers.ContentType?.ToString());
 
         var body = JsonDocument.Parse(text).RootElement;
-        Assert.Equal(["generated_at", "user", "audit_events", "audit_events_truncated"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["generated_at", "user", "project_access", "audit_events", "audit_events_truncated"], body.EnumerateObject().Select(p => p.Name));
         Assert.Equal("2026-04-19T12:00:00Z", body.GetProperty("generated_at").GetString());
         var user = body.GetProperty("user");
         Assert.Equal(["created_at", "email", "mfa_enabled", "name", "platform_role", "status", "updated_at", "user_id"], user.EnumerateObject().Select(p => p.Name).Order());
@@ -127,8 +129,9 @@ public class M00ExportarDadosTests
 
         var events = body.GetProperty("audit_events").EnumerateArray().ToArray();
         Assert.Equal(["SESSIONS_LISTED", "USER_UPDATED", "LOGIN_SUCCESS"], events.Select(e => e.GetProperty("event_type").GetString()));
-        Assert.All(events, e => Assert.Equal("203.0.113.9", e.GetProperty("ip_address").GetString()));
-        Assert.Equal([null, Project.ToString("D"), null], events.Select(e => e.GetProperty("project_id").GetString()));
+        // SESSIONS_LISTED a própria pessoa gerou, sobre outra conta; USER_UPDATED é do administrador; LOGIN_SUCCESS não tem ator.
+        Assert.Equal([IpDeQuemAgiu, null, IpDaPessoa], events.Select(e => e.GetProperty("ip_address").GetString()));
+        Assert.Equal([null, ProjectId.ToString("D"), null], events.Select(e => e.GetProperty("project_id").GetString()));
         Assert.False(body.GetProperty("audit_events_truncated").GetBoolean());
 
         Assert.Equal(["SELF"], await ExportAuditAsync(s.Target));
@@ -163,5 +166,70 @@ public class M00ExportarDadosTests
         Assert.Equal(HttpStatusCode.OK, (await platform.GetAsync(Url(s.Target))).StatusCode);
         Assert.Equal(["PLATFORM_ADMIN"], await ExportAuditAsync(s.Target));
         Assert.Equal(HttpStatusCode.NotFound, (await platform.GetAsync(Url(Guid.NewGuid()))).StatusCode);
+    }
+
+    // T-014a: o IP sai só do que a própria pessoa fez ou do que não tem ator, também quando quem exporta é o administrador.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_Exportacao_NaoMostraOIpDeOutroAtor_EOEventoContinuaNaLista()
+    {
+        var s = await SeedAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            Audit(db, AuditEventType.SESSION_REVOKED, s.Target, s.Target, _timeProvider.GetUtcNow(), "{\"scope\":\"ALL\"}");
+            Audit(db, AuditEventType.USER_STATUS_CHANGED, s.Target, s.PlatformAdmin, _timeProvider.GetUtcNow(), "{\"status\":\"ACTIVE\"}");
+            await db.SaveChangesAsync();
+        }
+
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        foreach (var token in new[] { CreateToken(s.Target), CreateToken(s.PlatformAdmin, PlatformRole.PLATFORM_ADMIN) })
+        {
+            var text = await (await Client(app, token).GetAsync(Url(s.Target))).Content.ReadAsStringAsync();
+            var ips = JsonDocument.Parse(text).RootElement.GetProperty("audit_events").EnumerateArray()
+                .Where(e => e.GetProperty("event_type").GetString() != "DATA_EXPORTED")
+                .ToDictionary(e => e.GetProperty("event_type").GetString()!, e => e.GetProperty("ip_address").GetString());
+            Assert.Equal(5, ips.Count);
+            Assert.Equal(IpDaPessoa, ips["LOGIN_SUCCESS"]);
+            Assert.Equal(IpDaPessoa, ips["SESSION_REVOKED"]);
+            Assert.Equal(IpDeQuemAgiu, ips["SESSIONS_LISTED"]);
+            Assert.Null(ips["USER_UPDATED"]);
+            Assert.Null(ips["USER_STATUS_CHANGED"]);
+        }
+    }
+
+    // T-014a: os acessos atuais da pessoa, sem quem os deu e sem os de outra conta. Projeto suspenso continua sendo acesso.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_Exportacao_TrazOsAcessosAtuais_SemQuemDeu()
+    {
+        var s = await SeedAsync();
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+        var client = Client(app, CreateToken(s.Target));
+        async Task<JsonElement> AcessosAsync() =>
+            JsonDocument.Parse(await (await client.GetAsync(Url(s.Target))).Content.ReadAsStringAsync()).RootElement.GetProperty("project_access");
+
+        Assert.Equal(0, (await AcessosAsync()).GetArrayLength());
+
+        var now = _timeProvider.GetUtcNow();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            foreach (var (slug, status, user, role) in new[]
+                     {
+                         ("alfa", ProjectStatus.ACTIVE, s.Target, ProjectRole.USER), ("beta", ProjectStatus.SUSPENDED, s.Target, ProjectRole.ADMIN),
+                         ("gama", ProjectStatus.ACTIVE, s.Other, ProjectRole.USER)
+                     })
+            {
+                var id = Guid.NewGuid();
+                db.Projects.Add(new Project { Id = id, Slug = slug, Name = "Projeto " + slug, Url = $"https://{slug}.example.test", Icon = "x", Status = status, CreatedAt = now, UpdatedAt = now });
+                db.ProjectAccesses.Add(new ProjectAccess { ProjectId = id, UserId = user, Role = role, CreatedAt = now.AddDays(-2), CreatedBy = s.PlatformAdmin });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var acessos = await AcessosAsync();
+        Assert.Equal(
+            """[{"slug":"alfa","name":"Projeto alfa","role":"USER","created_at":"2026-04-17T12:00:00Z"},{"slug":"beta","name":"Projeto beta","role":"ADMIN","created_at":"2026-04-17T12:00:00Z"}]""",
+            acessos.GetRawText());
     }
 }
