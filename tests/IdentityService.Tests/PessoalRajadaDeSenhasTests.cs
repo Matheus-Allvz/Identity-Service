@@ -111,6 +111,7 @@ public sealed class PessoalRajadaDeSenhasTests(TestcontainersFixture fixture)
                 Interlocked.Increment(ref procuradas);
             return Task.CompletedTask;
         });
+        using var solta = hasher; // se o teste falhar no meio, o serviço ainda consegue encerrar
         var client = factory.CreateClient();
         Task<HttpResponseMessage> Entrar(string email, string senha) =>
             client.PostAsJsonAsync("/api/v1/auth/login", new { email, password = senha });
@@ -158,7 +159,7 @@ public sealed class PessoalRajadaDeSenhasTests(TestcontainersFixture fixture)
     }
 
     /// <summary>Segura cada conferência até o teste soltar e conta quantas houve ao mesmo tempo. Nada de Argon2 de verdade.</summary>
-    private sealed class HasherPreso : IPasswordHasher
+    private sealed class HasherPreso : IPasswordHasher, IDisposable
     {
         private readonly ManualResetEventSlim _solto = new(true);
         private int _presos, _maximo;
@@ -166,6 +167,7 @@ public sealed class PessoalRajadaDeSenhasTests(TestcontainersFixture fixture)
         public int Maximo => Volatile.Read(ref _maximo);
         public void Prender() => _solto.Reset();
         public void Soltar() => _solto.Set();
+        public void Dispose() => Soltar();
         public string HashPassword(string password) => throw new NotSupportedException();
 
         public bool VerifyPassword(string password, string hash)
