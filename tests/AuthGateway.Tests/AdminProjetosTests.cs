@@ -303,6 +303,7 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
     [InlineData("Slug", "Com Espaço")]
     [InlineData("Slug", "")]
     [InlineData("Slug", "a\nimport x")]
+    [InlineData("Slug", "monitoramento-dos-servicos-da-vps-pessoal")] // 41
     [InlineData("Nome", "a")]
     [InlineData("Nome", "")]
     [InlineData("Nome", "Plan\u200bner")]
@@ -796,6 +797,9 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         // O teclado alcança o trecho, que rola para o lado, e só os campos obrigatórios são exigidos.
         Assert.Matches("<pre[^>]* tabindex=\"0\"", editar.Html);
         Assert.Equal(["nome", "slug", "endereco"], Regex.Matches(paginas[1].Html, "<input[^>]* required").Select(m => Regex.Match(m.Value, " id=\"([^\"]+)\"").Groups[1].Value));
+        // O navegador corta em silêncio no maxlength: acima do limite do Identity, para o excesso virar erro no campo.
+        foreach (var (id, limite) in new[] { ("nome", 160), ("slug", 40), ("endereco", 2048), ("icone", 64), ("ordem", 11) })
+            Assert.InRange(int.Parse(Regex.Match(paginas[1].Html, $"<input id=\"{id}\"[^>]* maxlength=\"(\\d+)\"").Groups[1].Value), limite + 1, 4096);
         // Salvar por cima do que outra pessoa mudou: o aviso recebe o foco e vem antes do formulário.
         Assert.Matches("id=\"erro\" role=\"alert\" tabindex=\"-1\" autofocus", paginas[^1].Html);
     }

@@ -1,12 +1,13 @@
 @model AdminProjetoPageModel
 @{
+    // Os tetos do navegador ficam acima dos do Identity: ele corta em silêncio, e o excesso precisa virar erro no campo.
     var salvo = Model.Projeto?.Data;
 }
-<partial name="_Campo" model='Model.Campo("Nome", "Nome", "off", valor: Model.Valor("Nome", salvo?.Name), dica: "Como aparece no portal.", foco: Model.SoFormulario) with { Maximo = 160 }' />
+<partial name="_Campo" model='Model.Campo("Nome", "Nome", "off", valor: Model.Valor("Nome", salvo?.Name), dica: "Como aparece no portal.", foco: Model.SoFormulario) with { Maximo = 200 }' />
 @if (Model is AdminProjetoNovoModel)
 {
-    <partial name="_Campo" model='Model.Campo("Slug", "Identificador", "off", valor: Model.Valor("Slug", null), dica: "De 2 a 40 letras minúsculas sem acento, números ou hífens. Vai no Caddy e não muda depois.") with { Maximo = 40 }' />
+    <partial name="_Campo" model='Model.Campo("Slug", "Identificador", "off", valor: Model.Valor("Slug", null), dica: "De 2 a 40 letras minúsculas sem acento, números ou hífens. Vai no Caddy e não muda depois.")' />
 }
-<partial name="_Campo" model='Model.Campo("Endereco", "Endereço", "off", "url", "url", Model.Valor("Endereco", salvo?.Url), $"Completo, como https://planner.{Model.Dominio}.") with { Maximo = 2048 }' />
+<partial name="_Campo" model='Model.Campo("Endereco", "Endereço", "off", "url", "url", Model.Valor("Endereco", salvo?.Url), $"Completo, como https://planner.{Model.Dominio}.") with { Maximo = 2100 }' />
 <partial name="_Campo" model='Model.Campo("Icone", "Ícone (opcional)", "off", valor: Model.Valor("Icone", salvo?.Icon), dica: "Um emoji ou até duas letras. Sem ele, o portal mostra a inicial do nome.") with { Obrigatorio = false }' />
-<partial name="_Campo" model='Model.Campo("Ordem", "Ordem no portal (opcional)", "off", valor: Model.Valor("Ordem", salvo?.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture)), dica: "Um número inteiro; os menores vêm antes. Em branco, vale 0.") with { Maximo = 11, Obrigatorio = false }' />
+<partial name="_Campo" model='Model.Campo("Ordem", "Ordem no portal (opcional)", "off", valor: Model.Valor("Ordem", salvo?.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture)), dica: "Um número inteiro; os menores vêm antes. Em branco, vale 0.") with { Obrigatorio = false }' />
