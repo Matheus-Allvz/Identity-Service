@@ -23,6 +23,12 @@ public class AdminProjetoNovoModel(IAntiforgery antiforgery, GatewaySettings set
             return elsewhere;
         }
 
+        // Já existe com estes dados: a resposta de um envio anterior se perdeu.
+        if (Projetos.FirstOrDefault(p => p.Slug == slug && p.Data == data) is { } same)
+        {
+            return Accept(change, print, new(UrlOf(same, "criado")));
+        }
+
         if (RefuseUrl(data.Url, slug) is { } refused)
         {
             return refused;

@@ -558,6 +558,30 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.Equal(1, await EventosAsync());
     }
 
+    /// <summary>O projeto nasceu, e só a resposta se perdeu: dizer que o identificador é de outro projeto seria falso.</summary>
+    [Fact]
+    public async Task Resposta_perdida_ao_criar_nao_vira_conflito_no_envio_seguinte()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        var campos = Campos(" planner ", " Agenda & Ação ", $" {Planner}/início ", "📅", "2");
+        var gravando = 0;
+        Ponte.Depois = rota => rota == Api && ++gravando == 2 ? throw new HttpRequestException("caiu") : Task.CompletedTask; // o primeiro é a lista
+        var perdido = await CriarAsync(navegador, campos);
+        Ponte.Depois = _ => Task.CompletedTask;
+        Assert.Equal((503, 1), (perdido.Status, await ProjetosAsync()));
+
+        // Com qualquer dado diferente, é outro projeto.
+        foreach (var (campo, valor) in new[] { ("Nome", "Outro"), ("Endereco", Planner), ("Icone", ""), ("Ordem", "3") })
+        {
+            var outro = await navegador.PreencherAsync(Novo, perdido, [.. campos.Select(c => c.Item1 == campo ? (campo, valor) : c)]);
+            Assert.Equal((409, campo), (outro.Status, campo));
+            ErroNoCampo(outro, "slug");
+        }
+
+        Assert.Equal((302, $"{Lista}/{(await LerAsync()).Id}?aviso=criado"), StatusEDestino(await navegador.PreencherAsync(Novo, perdido, campos)));
+        Assert.Equal((1, 1), (await ProjetosAsync(), await EventosAsync()));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
