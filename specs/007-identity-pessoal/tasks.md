@@ -201,9 +201,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-010
 - Done when: administrador não desliga o próprio (`409 ERR-CTX-009`); gerar códigos invalida os antigos; o aparelho antigo só para de valer depois do `confirm` do novo.
 - Tests: `SegundoFatorGestaoTests.cs` — `AC_005_2_zerar_revoga_sessoes`, `AC_006_5_...`, `AC_006_6_...`, `Comando_recuperar_conta_...`.
-- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidir entre `recuperar-conta` gerar senha temporária e `change-password` aceitar conta ativa com a senha atual.
+- Requisito: com o e-mail desligado, continua havendo caminho para trocar ou recuperar a senha de uma conta ativa. Decidido: `recuperar-conta <email> --nova-senha` gera uma senha temporária, trocada no `change-password`, que não mudou.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -435,3 +435,5 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-010 | Nenhum removido. Entram como administrador e passam a fazer o segundo passo pelo auxiliar `Fixtures/SegundoFator.cs`, com as mesmas asserções: `M01PlatformAdminBootstrapTests.cs`, `M05AcessosTests.cs`, `M08ContaExcluidaSessaoTests.cs`, `PasswordResetConfigTests.cs`, `PasswordResetConfirmaTests.cs`, `PessoalAdministracaoTests.cs`, `PessoalRevogacaoTests.cs` e `PessoalSemKafkaTests.cs`. Em `M01ContasPessoalTests.cs`, `AC_005_2_senha_temporaria_ContaCriada_...` confere também que o administrador recebe `mfa_token` e o convidado, a sessão | Administrador não recebe sessão só com a senha |
 | T-010 | Nenhum removido. Listas fechadas: `ArquiteturaEscritaTests.cs` ganha as 3 rotas; `M11EsquemaTests.cs`, a tabela `recovery_code` e as permissões dela (`identity_app` tem `DELETE` nela e `UPDATE` só em `used_at`); `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`, o tipo `MFA_ENABLED`; `M00ExportarDadosTests.cs`, o campo `mfa_enabled`. `TestcontainersFixture.cs` limpa `recovery_code` e `AcceptanceEnvironmentFixture.cs` define `MFA_ENCRYPTION_KEY` | Acréscimo, nada saiu |
 | T-010, rodada 1 | Nenhum removido. Mudam de sentido em `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_vale_o_ultimo_segredo` vira `..._ou_simultaneo_devolve_o_mesmo_segredo`, e `Limite_por_IP_e_o_das_outras_rotas_anonimas` vira `Acima_da_cota_por_IP_responde_429_sem_gastar_o_token` | Repetir o `enroll` invalidava o QR já lido; o segundo fator tem cota própria, com `429` acima dela |
+| T-011 | Nenhum removido. Listas fechadas: `ArquiteturaEscritaTests.cs` ganha as 4 rotas de `/api/v1/auth/me/mfa`; `PessoalAdministracaoTests.cs`, `DELETE /api/v1/users/{user_id}/mfa`, também entre as que não leem corpo; `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`, os tipos `MFA_DEVICE_CHANGED`, `MFA_DISABLED` e `MFA_RECOVERY_CODES_GENERATED`; `M02AccessRevokerTests.cs`, a operação `OtherFamilies`, com o `FakeStore` recebendo a família que fica | Acréscimo, nada saiu |
+| T-011 | Nenhum removido. `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_ou_simultaneo_devolve_o_mesmo_segredo` baixa o prazo do token para 2 minutos antes do `enroll` | Com o prazo cheio, não provava que o `enroll` não o estende |
