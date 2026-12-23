@@ -231,8 +231,11 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-009, T-012a
 - Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
-- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
-- Requisito: a cota de 20 pedidos por IP do segundo fator vale para o IP que o gateway repassar; os testes contra o Identity real variam o IP.
+- Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway (ADR-27 §2.7): ele sobrescreve o cabeçalho, nunca acrescenta ao que veio do cliente.
+- Requisito: `CF-Connecting-IP` só vale se quem conectou for o Caddy local, que só o repassa quando a conexão veio da Cloudflare; senão vale o IP da conexão, que para quem chega ao Caddy por fora da Cloudflare é o de quem conectou nele.
+- Requisito: o valor enviado é um IP válido, sem porta. Sem IP válido, o gateway recusa o pedido em vez de omitir o cabeçalho.
+- Requisito: testes pelo gateway provam que o cabeçalho mandado pelo cliente (`X-Forwarded-For` ou `CF-Connecting-IP`) é ignorado, e que um cliente bloqueado não barra outro.
+- Requisito: a cota de 20 pedidos por origem do segundo fator (IPv4, ou prefixo /48 do IPv6) vale para o IP que o gateway repassar; os testes contra o Identity real variam a origem.
 - Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
 - Gate: padrão.
 - Status: todo
@@ -299,7 +302,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
 - Depends on: T-014, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
-- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o valor único de `X-Forwarded-For`: chega o IP real do cliente pela Cloudflare; `X-Forwarded-For` e `CF-Connecting-IP` forjados não chegam, nem pela Cloudflare nem direto no servidor; e um cliente bloqueado não barra outro.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
@@ -457,3 +460,4 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-012a | Nenhuma asserção removida: a 5ª falha deixa de travar a conta, e a 50ª trava. `M01LoginTests.cs`: `CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_Borda_BloqueioDaContaApos50TentativasFalhadas`, com 49 e 50 falhas anteriores; `F01AceitacaoTests.cs`: `CA_01_4_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_BloqueioDaContaApos50TentativasFalhadas`; `PessoalRevogacaoTests.cs`: `Quinta_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio` virou `Quinquagesima_senha_errada_...` | Trava por origem (ADR-27 §2.5) |
 | T-012a | Nenhum removido. Partem de 45 ou 49 falhas de outras origens, postas por `SeedLoginFailuresAsync`: `M01TrocaSenhaTests.cs` (`CA_NEW08_12_...`, que ganha o bloqueio só da origem), `M01ContasPessoalTests.cs` (`AC_005_2_convite_ContaTravada_...`), `PessoalRevogacaoTests.cs` (`AC_002_8_trava_...` e `Senhas_erradas_simultaneas_...`), `SegundoFatorLoginTests.cs` (`Ciclo_de_senha_certa_...`, `Parar_no_quarto_codigo_...` e `Travas_sucessivas_...`) e `SegundoFatorGestaoTests.cs` (`Senha_errada_conta_...` e `Codigo_errado_soma_...`). Em `Senhas_erradas_simultaneas_...`, a falha que trava também bloqueia a origem e passa a somar um `LOGIN_FAILED` | Trava por origem (ADR-27 §2.5) |
 | T-012a | Só montagem: `M01TrocaSenhaTests.cs` (`CA_NEW08_10_...`) põe as 2 falhas anteriores pela contagem nova, não por `UPDATE` em `failed_login_attempts` | A coluna virou resumo da contagem |
+| T-012a, rodada 1 | Nenhum removido. A origem IPv6 passa de /64 a /48: em `PessoalTravaPorOrigemTests.cs`, `..._ou_o_prefixo_64_...` virou `..._ou_o_prefixo_48_...`, com dois /64 do mesmo /48 agora na mesma origem. `SegundoFatorLoginTests.cs`: `Acima_da_cota_por_IP_...` confere a chave da origem, e `AC_002_8_codigos_errados_bloqueiam_a_origem_...` chega à 5ª falha com 4 senhas e 5 códigos errados, não com 25 códigos. `Fixtures/SegundoFator.cs`: `NovoIp` sorteia na faixa 3fff::/20 | A cota do segundo fator vale por origem, e 25 códigos da mesma origem passam dos 20 pedidos |
