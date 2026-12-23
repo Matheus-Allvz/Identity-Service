@@ -313,6 +313,127 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         SemIdentidade(resposta);
     }
 
+    // ---- pedido que vem de outro subdomínio ----
+
+    private const string Forca = "https://forca.exemplo.test";
+
+    /// <summary>O que o navegador e o Caddy mandam num WebSocket.</summary>
+    private static readonly (string, string)[] WebSocket = [("Connection", "Upgrade"), ("Upgrade", "websocket"), ("Sec-WebSocket-Version", "13")];
+
+    /// <summary>De onde o pedido partiu. Nulo: o cabeçalho não vem.</summary>
+    private static (string, string)[] De(string? origin, string? site) =>
+        [.. origin == null ? Array.Empty<(string, string)>() : [("Origin", origin)], .. site == null ? Array.Empty<(string, string)>() : [("Sec-Fetch-Site", site)]];
+
+    [Theory]
+    // O próprio projeto: formulário, fetch e, com Referrer-Policy no-referrer, o formulário que manda null.
+    [InlineData(Planner, "same-origin", true)]
+    [InlineData(Planner, null, true)]
+    [InlineData("null", "same-origin", true)]
+    [InlineData("null", "none", true)]
+    [InlineData(null, "same-origin", true)]
+    [InlineData(null, "none", true)]
+    // Não é navegador: monitor, curl, integração.
+    [InlineData(null, null, true)]
+    // Outro subdomínio, outro site e quem esconde de onde veio.
+    [InlineData(Forca, "same-site", false)]
+    [InlineData(Forca, null, false)]
+    [InlineData(Forca, "same-origin", false)] // o Origin decide sozinho
+    [InlineData("https://mal.example", "cross-site", false)]
+    [InlineData("null", "same-site", false)]
+    [InlineData("null", "cross-site", false)]
+    [InlineData("null", null, false)]
+    [InlineData(null, "same-site", false)]
+    [InlineData(null, "cross-site", false)]
+    [InlineData(null, "inventado", false)]
+    [InlineData(null, "", false)]
+    // Quase o mesmo endereço.
+    [InlineData("http://planner.exemplo.test", "same-site", false)]
+    [InlineData(Planner + ":8443", "same-site", false)]
+    [InlineData(Planner + ".mal.example", "cross-site", false)]
+    [InlineData("https://xplanner.exemplo.test", "same-site", false)]
+    [InlineData(Planner + "/", null, false)]
+    [InlineData(Planner + ", " + Forca, null, false)]
+    [InlineData("", null, false)]
+    public async Task Envio_e_websocket_de_outro_lugar_sao_recusados_e_a_leitura_segue(string? origin, string? site, bool aceito)
+    {
+        var navegador = await EntrarAsync();
+        foreach (var metodo in new[] { "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "get" })
+            await ConferirAsync(aceito, metodo, De(origin, site));
+        await ConferirAsync(aceito, "GET", [.. WebSocket, .. De(origin, site)]);
+        await ConferirAsync(aceito, "GET", [("Connection", "Upgrade"), ("Upgrade", "h2c"), .. De(origin, site)]);
+        foreach (var metodo in new[] { "GET", "HEAD" })
+            await ConferirAsync(true, metodo, De(origin, site));
+
+        async Task ConferirAsync(bool passa, string metodo, (string, string)[] extras)
+        {
+            var resposta = await VerificarAsync(navegador, metodo: metodo, extras: extras);
+            Assert.True(passa == (resposta.Status == 200), $"{metodo}: {resposta.Status}");
+            if (passa)
+                return;
+            Assert.Equal(403, resposta.Status);
+            SemIdentidade(resposta);
+        }
+    }
+
+    [Theory]
+    [InlineData("planner.exemplo.test:8443", "https://planner.exemplo.test:8443", true)]
+    [InlineData("planner.exemplo.test:8443", Planner, false)]
+    [InlineData("planner.exemplo.test:443", Planner, true)]
+    [InlineData("PLANNER.Exemplo.test", Planner, true)]
+    [InlineData("planner.exemplo.test", "https://PLANNER.exemplo.TEST", true)]
+    [InlineData("forca.exemplo.test", Planner, false)]
+    public async Task Origem_e_comparada_com_o_endereco_aberto_com_porta_e_sem_diferenca_de_maiusculas(string host, string origin, bool aceito) =>
+        Assert.Equal(aceito ? 200 : 403, (await VerificarAsync(await EntrarAsync(), metodo: "POST", host: host, extras: De(origin, null))).Status);
+
+    /// <summary>Em linhas separadas, como o Caddy repassa: o HttpClient juntaria as duas.</summary>
+    [Theory]
+    [InlineData("X-Forwarded-Method: POST", "Origin: " + Planner, 200)]
+    [InlineData("X-Forwarded-Method: POST", "Origin: " + Planner + "\r\nOrigin: " + Forca, 403)]
+    [InlineData("X-Forwarded-Method: POST", "Origin: " + Planner + "\r\nOrigin: " + Planner, 403)]
+    [InlineData("X-Forwarded-Method: POST", "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Site: same-site", 403)]
+    [InlineData("X-Forwarded-Method: POST", "Origin: " + Planner + "\r\nX-Forwarded-Host: forca.exemplo.test", 403)]
+    [InlineData("X-Forwarded-Method: GET", "Origin: " + Forca, 200)]
+    [InlineData("X-Forwarded-Method: GET\r\nX-Forwarded-Method: POST", "Origin: " + Forca, 403)]
+    [InlineData("X-Outro: 1", "Origin: " + Forca, 403)] // sem o método, vale o pior
+    public async Task Cabecalho_repetido_ou_ausente_nao_passa_por_seguro(string metodo, string origem, int status)
+    {
+        var navegador = await EntrarAsync();
+        var endereco = Cliente(Gateway).BaseAddress!;
+        using var tcp = new System.Net.Sockets.TcpClient();
+        await tcp.ConnectAsync(endereco.Host, endereco.Port);
+        await tcp.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+            $"GET /verificar?projeto=planner HTTP/1.1\r\nHost: planner.exemplo.test\r\nX-Forwarded-Host: planner.exemplo.test\r\nX-Real-IP: 198.51.100.20\r\n"
+            + $"{metodo}\r\n{origem}\r\nCookie: {Navegador.Sessao}={navegador.Cookies[Navegador.Sessao]}\r\nConnection: close\r\n\r\n"));
+        using var leitor = new StreamReader(tcp.GetStream());
+        Assert.StartsWith($"HTTP/1.1 {status} ", await leitor.ReadLineAsync());
+    }
+
+    [Fact]
+    public async Task Pedido_de_outro_lugar_tem_texto_proprio_e_vai_ao_log_sem_dado_pessoal()
+    {
+        var navegador = await EntrarAsync();
+        var tela = await VerificarAsync(navegador, metodo: "POST", extras: De(Forca, "same-site"));
+        Assert.Contains("<h1>Envio recusado</h1>", tela.Html);
+        Assert.Contains("não partiu de uma página deste projeto", tela.Texto);
+        Assert.DoesNotContain("Sua conta não tem acesso", tela.Texto);
+        Assert.Contains($"href=\"{Publico}/\"", tela.Html);
+        var texto = await VerificarAsync(navegador, metodo: "POST", aceita: "*/*", extras: De(null, "same-site"));
+        Assert.Equal("O pedido não partiu de uma página deste projeto.", texto.Html);
+        await VerificarAsync(navegador, extras: [.. WebSocket, .. De("null", null)]);
+
+        var avisos = Logs.Linhas.Where(l => l.StartsWith("Warning: Pedido ao projeto")).ToList();
+        Assert.Equal(3, avisos.Count);
+        Assert.All(avisos, l => Assert.Contains("\"planner\"", l));
+        Assert.Contains("Origin de outro endereço", avisos[0]);
+        Assert.All(avisos.Skip(1), l => Assert.Contains("Sec-Fetch-Site", l));
+        foreach (var dado in new[] { UserId.ToString(), Email, "198.51.100.20", "forca" })
+            Assert.All(avisos, l => Assert.DoesNotContain(dado, l));
+
+        // Quem não tem sessão, ou não tem o projeto, recebe a resposta de sempre.
+        Assert.Equal(401, (await VerificarAsync(Abrir(), metodo: "POST", extras: De(Forca, "same-site"))).Status);
+        Assert.Contains("Sua conta não tem acesso", (await VerificarAsync(navegador, "projeto=outro", metodo: "POST", extras: De(Forca, "same-site"))).Texto);
+    }
+
     [Theory]
     [InlineData("projeto=inventado", "inventado")]
     [InlineData("projeto=PLANNER", "PLANNER")]

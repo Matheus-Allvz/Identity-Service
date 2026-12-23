@@ -18,6 +18,9 @@ public class AvisoModel(GatewaySettings settings) : PageModel
     /// <summary>Falhou no <c>/verificar</c>: a tela sai no domínio do projeto, e os endereços dela são completos.</summary>
     public bool NoProjeto { get; private set; }
 
+    /// <summary>O <c>403</c> do <c>/verificar</c> foi por o pedido não vir de uma página do projeto.</summary>
+    public bool DeOutroLugar => VerifyEndpoint.IsForeign(HttpContext);
+
     public IActionResult OnGet() => Show();
     public IActionResult OnPost() => Show();
 
@@ -41,12 +44,13 @@ public class AvisoModel(GatewaySettings settings) : PageModel
         }
 
         Volta = settings.PublicOrigin + "/";
-        return VerifyEndpoint.AcceptsHtml(Request) ? Page() : Content(ShortText(Response.StatusCode), "text/plain", Encoding.UTF8);
+        return VerifyEndpoint.AcceptsHtml(Request) ? Page() : Content(ShortText(Response.StatusCode, DeOutroLugar), "text/plain", Encoding.UTF8);
     }
 
-    private static string ShortText(int status) => status switch
+    private static string ShortText(int status, bool foreign) => status switch
     {
         StatusCodes.Status401Unauthorized => "Entre pelo portal para continuar.",
+        StatusCodes.Status403Forbidden when foreign => "O pedido não partiu de uma página deste projeto.",
         StatusCodes.Status403Forbidden => "Sem acesso a este projeto.",
         StatusCodes.Status503ServiceUnavailable => "Login fora do ar. Tente de novo em alguns minutos.",
         _ => "Não foi possível verificar o acesso."
