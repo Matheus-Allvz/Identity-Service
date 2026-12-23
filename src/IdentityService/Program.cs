@@ -52,7 +52,18 @@ if (!isTesting)
 
 // Registro dos módulos
 builder.Services.AddM00Transversal(builder.Configuration);
-builder.Services.AddM01Login(builder.Configuration);
+try
+{
+    builder.Services.AddM01Login(builder.Configuration);
+}
+catch (InvalidOperationException ex) when (!isTesting)
+{
+    // MFA_ENCRYPTION_KEY e prazos: a mensagem cita só o nome da variável. Em Testing a exceção sobe para o host de teste.
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
 builder.Services.AddM02Refresh();
 builder.Services.AddM07Chaves();
 builder.Services.AddM08Acessos();

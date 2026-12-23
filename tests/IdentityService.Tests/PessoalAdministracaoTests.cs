@@ -409,7 +409,7 @@ public class PessoalAdministracaoTests(TestcontainersFixture fixture)
     }
 
     private static async Task<string> LoginTokenAsync(HttpClient client, string email) =>
-        (await PostAsync(client, "/api/v1/auth/login", new { email, password = Password })).Body.GetProperty("access_token").GetString()!;
+        (await ReadAsync(await SegundoFator.EntrarAsync(client, email, Password))).GetProperty("access_token").GetString()!;
 
     private static async Task<(HttpStatusCode Status, string? Code)> SendAsync(HttpClient client, string method, string path, string userId, string? token)
     {

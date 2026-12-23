@@ -122,7 +122,7 @@ public class M00ExportarDadosTests
         Assert.Equal(["generated_at", "user", "audit_events", "audit_events_truncated"], body.EnumerateObject().Select(p => p.Name));
         Assert.Equal("2026-04-19T12:00:00Z", body.GetProperty("generated_at").GetString());
         var user = body.GetProperty("user");
-        Assert.Equal(["created_at", "email", "name", "platform_role", "status", "updated_at", "user_id"], user.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal(["created_at", "email", "mfa_enabled", "name", "platform_role", "status", "updated_at", "user_id"], user.EnumerateObject().Select(p => p.Name).Order());
         Assert.Equal("alvo@example.test", user.GetProperty("email").GetString());
 
         var events = body.GetProperty("audit_events").EnumerateArray().ToArray();

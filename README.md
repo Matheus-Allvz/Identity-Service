@@ -4,9 +4,9 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, redefinição de senha por e-mail, projetos, acessos e auditoria. Segundo fator, gateway com as telas, painel e implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP) no login, redefinição de senha por e-mail, projetos, acessos e auditoria. Gestão do segundo fator, gateway com as telas, painel e implantação ainda vão ser feitos.
 
-A configuração está em [`.env.example`](.env.example). Com o serviço no ar, o contrato da API fica em `/swagger` e `/openapi.json`.
+A configuração está em [`.env.example`](.env.example). `MFA_ENCRYPTION_KEY`, a chave que cifra o segundo fator, é obrigatória: 32 bytes em base64, por exemplo de `openssl rand -base64 32`. Com o serviço no ar, o contrato da API fica em `/swagger` e `/openapi.json`.
 
 ## Testes
 

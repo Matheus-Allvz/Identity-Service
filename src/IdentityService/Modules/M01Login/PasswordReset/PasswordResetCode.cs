@@ -22,9 +22,10 @@ public static class PasswordResetCode
 
     /// <summary>
     /// Normaliza o que a pessoa digitou: retira hífen e espaços, passa a maiúsculas e troca <c>O</c> por <c>0</c> e
-    /// <c>I</c>/<c>L</c> por <c>1</c>. Falso se o resultado não tem 8 caracteres do alfabeto (conta como código errado).
+    /// <c>I</c>/<c>L</c> por <c>1</c>. Falso se o resultado não tem <paramref name="length"/> caracteres
+    /// do alfabeto (conta como código errado). O segundo fator usa a mesma leitura nos códigos de recuperação.
     /// </summary>
-    public static bool TryNormalize(string? input, out string code)
+    public static bool TryNormalize(string? input, out string code, int length = Length)
     {
         code = string.Empty;
         if (string.IsNullOrEmpty(input) || input.Length > 64)
@@ -32,7 +33,7 @@ public static class PasswordResetCode
             return false;
         }
 
-        var builder = new StringBuilder(Length);
+        var builder = new StringBuilder(length);
         foreach (var raw in input)
         {
             if (raw == '-' || char.IsWhiteSpace(raw))
@@ -47,7 +48,7 @@ public static class PasswordResetCode
                 var other => other
             };
 
-            if (Alphabet.IndexOf(c) < 0 || builder.Length == Length)
+            if (Alphabet.IndexOf(c) < 0 || builder.Length == length)
             {
                 return false;
             }
@@ -55,7 +56,7 @@ public static class PasswordResetCode
             builder.Append(c);
         }
 
-        if (builder.Length != Length)
+        if (builder.Length != length)
         {
             return false;
         }

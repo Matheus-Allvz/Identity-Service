@@ -9,6 +9,7 @@ public class IdentityDbContext : DbContext
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
+    public DbSet<RecoveryCode> RecoveryCodes => Set<RecoveryCode>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectAccess> ProjectAccesses => Set<ProjectAccess>();
 
@@ -39,6 +40,8 @@ public class IdentityDbContext : DbContext
             entity.Property(e => e.DeletedBy);
             entity.Property(e => e.AnonymizedAt).HasColumnType("timestamptz");
             entity.Property(e => e.StatusBeforeDelete).HasConversion<string>().HasMaxLength(16);
+            entity.Property(e => e.MfaEnabledAt).HasColumnType("timestamptz");
+            entity.Property(e => e.LastTotpStep).HasDefaultValue(0L).IsRequired();
             entity.Property(e => e.CreatedAt).HasColumnType("timestamptz").IsRequired();
             entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz").IsRequired();
 
@@ -65,7 +68,22 @@ public class IdentityDbContext : DbContext
                 t.HasCheckConstraint("ck_user_account_anonymized", "anonymized_at IS NULL OR status = 'DELETED'");
                 t.HasCheckConstraint("ck_user_account_status_before_delete", "status_before_delete IS NULL OR status_before_delete IN ('ACTIVE','SUSPENDED')");
                 t.HasCheckConstraint("ck_user_account_deleted_state", "(status = 'DELETED') = (status_before_delete IS NOT NULL)");
+                t.HasCheckConstraint("ck_user_account_mfa", "(mfa_enabled_at IS NULL) = (totp_secret_enc IS NULL)");
             });
+        });
+
+        // Códigos de recuperação do segundo fator (ADR-27 §2.6).
+        modelBuilder.Entity<RecoveryCode>(entity =>
+        {
+            entity.ToTable("recovery_code");
+            entity.HasKey(e => new { e.UserId, e.CodeHash }).HasName("pk_recovery_code");
+            entity.Property(e => e.CodeHash).HasColumnType("char(64)").IsRequired();
+            entity.Property(e => e.UsedAt).HasColumnType("timestamptz");
+
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(e => e.UserId)
+                .HasConstraintName("fk_recovery_code_user_id").OnDelete(DeleteBehavior.Restrict);
+
+            entity.ToTable(t => t.HasCheckConstraint("ck_recovery_code_code_hash", "code_hash ~ '^[0-9a-f]{64}$'"));
         });
 
         // ENT-08 refresh_token
@@ -194,7 +212,7 @@ public class IdentityDbContext : DbContext
                     "'USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED'," +
                     "'SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED'," +
                     "'PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED'," +
-                    "'PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
+                    "'PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED')");
                 t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                 t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
             });

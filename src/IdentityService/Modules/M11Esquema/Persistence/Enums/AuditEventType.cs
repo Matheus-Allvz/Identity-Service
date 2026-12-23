@@ -35,5 +35,6 @@ public enum AuditEventType
     // Acessos (feature 007, EP-53).
     PROJECT_ACCESS_GRANTED,
     PROJECT_ACCESS_ROLE_CHANGED,
-    PROJECT_ACCESS_REMOVED
+    PROJECT_ACCESS_REMOVED,
+    MFA_ENABLED
 }

@@ -78,18 +78,7 @@ public static class CredentialCheck
                 throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
             }
 
-            // O teto é o do check do banco: conta ACTIVE já com 5 falhas (só por UPDATE manual) também trava.
-            user.FailedLoginAttempts = Math.Min(user.FailedLoginAttempts + 1, 5);
-            user.UpdatedAt = now;
-            if (user.FailedLoginAttempts < 5)
-            {
-                throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
-            }
-
-            // 5.ª falha: trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
-            user.Status = UserStatus.LOCKED;
-            user.LockedUntil = now.AddSeconds(900);
-            throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, AuditEventType.USER_LOCKED);
+            throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, CountFailure(user, now));
         }
 
         if (AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.RejectAsSuspended)
@@ -99,6 +88,26 @@ public static class CredentialCheck
         }
 
         return user;
+    }
+
+    /// <summary>
+    /// Soma uma falha de login à conta travada na transação, da senha ou do segundo fator, e devolve o evento a auditar.
+    /// Quem chama já conferiu que a conta aceita login.
+    /// </summary>
+    public static AuditEventType CountFailure(UserAccount user, DateTimeOffset now)
+    {
+        // O teto é o do check do banco: conta ACTIVE já com 5 falhas (só por UPDATE manual) também trava.
+        user.FailedLoginAttempts = Math.Min(user.FailedLoginAttempts + 1, 5);
+        user.UpdatedAt = now;
+        if (user.FailedLoginAttempts < 5)
+        {
+            return AuditEventType.LOGIN_FAILED;
+        }
+
+        // 5.ª falha: trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
+        user.Status = UserStatus.LOCKED;
+        user.LockedUntil = now.AddSeconds(900);
+        return AuditEventType.USER_LOCKED;
     }
 
     /// <summary>Audita, grava o que estiver pendente, confirma a transação aberta (se houver) e devolve o <c>ERR-AUTH-001</c> a lançar.</summary>

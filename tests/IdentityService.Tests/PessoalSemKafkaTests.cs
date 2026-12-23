@@ -84,6 +84,7 @@ public class PessoalSemKafkaTests(TestcontainersFixture fixture)
 
         Assert.NotNull(response);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SegundoFator.CompletarAsync(client, response, email)).StatusCode);
     }
 
     [Fact]

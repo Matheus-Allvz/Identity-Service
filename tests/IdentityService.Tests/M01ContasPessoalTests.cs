@@ -360,7 +360,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
         var change = await ChangePasswordAsync(anonymous, email, temp);
         Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(anonymous, email, NewPassword)).StatusCode);
+        var nextLogin = await LoginAsync(anonymous, email, NewPassword);
+        Assert.Equal(HttpStatusCode.OK, nextLogin.StatusCode);
+        Assert.Contains(role == "PLATFORM_ADMIN" ? "mfa_token" : "access_token", Keys(await ReadAsync(nextLogin)));
     }
 
     [Fact(Timeout = 120000)]

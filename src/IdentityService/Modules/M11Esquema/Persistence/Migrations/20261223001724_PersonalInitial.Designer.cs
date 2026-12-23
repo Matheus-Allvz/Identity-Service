@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 {
     [DbContext(typeof(IdentityDbContext))]
-    [Migration("20261222183831_PersonalInitial")]
+    [Migration("20261223001724_PersonalInitial")]
     partial class PersonalInitial
     {
         /// <inheritdoc />
@@ -82,7 +82,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                     b.ToTable("auth_audit_log", null, t =>
                         {
-                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
+                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED','MFA_ENABLED')");
 
                             t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
 
@@ -194,6 +194,29 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     b.ToTable("project_access", null, t =>
                         {
                             t.HasCheckConstraint("ck_project_access_role", "role IN ('USER','ADMIN')");
+                        });
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.RecoveryCode", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("CodeHash")
+                        .HasColumnType("char(64)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("used_at");
+
+                    b.HasKey("UserId", "CodeHash")
+                        .HasName("pk_recovery_code");
+
+                    b.ToTable("recovery_code", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recovery_code_code_hash", "code_hash ~ '^[0-9a-f]{64}$'");
                         });
                 });
 
@@ -317,9 +340,19 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("failed_login_attempts");
 
+                    b.Property<long>("LastTotpStep")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("last_totp_step");
+
                     b.Property<DateTimeOffset?>("LockedUntil")
                         .HasColumnType("timestamptz")
                         .HasColumnName("locked_until");
+
+                    b.Property<DateTimeOffset?>("MfaEnabledAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("mfa_enabled_at");
 
                     b.Property<bool>("MustChangePassword")
                         .ValueGeneratedOnAdd()
@@ -364,6 +397,10 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("temporary_password_expires_at");
 
+                    b.Property<byte[]>("TotpSecretEnc")
+                        .HasColumnType("bytea")
+                        .HasColumnName("totp_secret_enc");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("updated_at");
@@ -391,6 +428,8 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                             t.HasCheckConstraint("ck_user_account_failed_login_attempts", "failed_login_attempts BETWEEN 0 AND 5");
 
                             t.HasCheckConstraint("ck_user_account_locked_until", "(status = 'LOCKED') = (locked_until IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_user_account_mfa", "(mfa_enabled_at IS NULL) = (totp_secret_enc IS NULL)");
 
                             t.HasCheckConstraint("ck_user_account_name", "char_length(btrim(name)) >= 2");
 
@@ -447,6 +486,16 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_project_access_user_id");
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.RecoveryCode", b =>
+                {
+                    b.HasOne("IdentityService.Modules.M11Esquema.Persistence.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_recovery_code_user_id");
                 });
 
             modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.RefreshToken", b =>

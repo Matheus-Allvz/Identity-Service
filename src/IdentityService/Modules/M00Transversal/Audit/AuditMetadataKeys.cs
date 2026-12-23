@@ -36,6 +36,7 @@ public static class AuditMetadataKeys
             [AuditEventType.PROJECT_ACCESS_GRANTED] = Set("role"),
             [AuditEventType.PROJECT_ACCESS_ROLE_CHANGED] = Set("role"),
             [AuditEventType.PROJECT_ACCESS_REMOVED] = Set("role"),
+            [AuditEventType.MFA_ENABLED] = Set(),
         };
 
     /// <summary>Chaves permitidas dos tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>
@@ -46,6 +47,7 @@ public static class AuditMetadataKeys
             [AuditEventType.USER_CREATED] = Set("platform_role", "origin"),
             [AuditEventType.PASSWORD_CHANGED] = Set("origin"),
             [AuditEventType.LOGIN_FAILED] = Set("origin"),
+            [AuditEventType.LOGIN_SUCCESS] = Set("second_factor"),
         };
 
     /// <summary>

@@ -20,6 +20,13 @@ public class UserAccount
 
     /// <summary>Status a devolver na restauração (só ACTIVE ou SUSPENDED); preenchido se e só se Status = DELETED (ADR-26).</summary>
     public UserStatus? StatusBeforeDelete { get; set; }
+
+    /// <summary>Segredo do segundo fator, cifrado pelo <c>ISecretProtector</c>; preenchido se e só se <see cref="MfaEnabledAt"/> (ADR-27 §2.6).</summary>
+    public byte[]? TotpSecretEnc { get; set; }
+    public DateTimeOffset? MfaEnabledAt { get; set; }
+
+    /// <summary>Último passo TOTP aceito: um código só vale se o passo dele for maior.</summary>
+    public long LastTotpStep { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

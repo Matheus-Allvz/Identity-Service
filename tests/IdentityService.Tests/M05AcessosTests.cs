@@ -541,9 +541,10 @@ public class M05AcessosTests(TestcontainersFixture fixture)
 
     private static async Task<HttpClient> LoginAsync(WebApplicationFactory<Program> factory, string email)
     {
-        var login = await SendAsync(factory.CreateClient(), HttpMethod.Post, "/api/v1/auth/login", JsonSerializer.Serialize(new { email, password = Password }));
-        Assert.Equal(HttpStatusCode.OK, login.Status);
-        return WithToken(factory, login.Body.GetProperty("access_token").GetString()!);
+        var login = await SegundoFator.EntrarAsync(factory.CreateClient(), email, Password);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        using var body = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        return WithToken(factory, body.RootElement.GetProperty("access_token").GetString()!);
     }
 
     private async Task<(HttpClient Client, Guid Id)> AdminAsync(WebApplicationFactory<Program> factory)
