@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace AuthGateway.Pages;
 
 /// <summary>Um acesso na lista da ficha ou do projeto: o alvo é o que varia nela, o projeto ou a pessoa.</summary>
-public sealed record Acesso(Guid Alvo, string Nome, string Tela, string Detalhe, string Papel, string Remover);
+/// <param name="SemEfeito">A pessoa administra o portal, e entra em todos os projetos ativos com ou sem este acesso.</param>
+public sealed record Acesso(Guid Alvo, string Nome, string Tela, string Detalhe, string Papel, string Remover, bool SemEfeito);
 
 /// <summary>
 /// Quem entra em cada projeto (EP-53). A ficha da pessoa e a tela do projeto mostram e mudam a mesma coisa, cada uma pelo seu
@@ -19,6 +20,16 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
     protected static readonly string[] AccessFields = ["Alvo", "Papel", "Visto"];
 
     public static readonly IReadOnlyList<(string Valor, string Texto)> Papeis = [("USER", "Usuário"), ("ADMIN", "Administrador")];
+
+    /// <summary>O que dizer depois de mudar um acesso; nulo se o aviso pedido é outro.</summary>
+    protected static string? AvisoDeAcesso(string? aviso) => aviso switch
+    {
+        "acesso" => "Acesso salvo. Ele vale em até um minuto.",
+        "removido" => "Acesso removido. Ele para de valer em até um minuto.",
+        "acesso-guardado" => "Papel guardado. Ele não tem efeito enquanto a pessoa administra o portal, porque ela já entra em todos os projetos ativos.",
+        "removido-guardado" => "Papel guardado apagado. A pessoa continua entrando em todos os projetos ativos, porque administra o portal.",
+        _ => null
+    };
 
     /// <summary>Quem já tem acesso.</summary>
     public virtual IReadOnlyList<Acesso> Acessos => [];
@@ -57,8 +68,9 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
 
     /// <summary>Libera ou troca o papel. Quem já entra com ele recebe a mesma resposta.</summary>
     /// <param name="missing">O que dizer se o alvo não foi escolhido ou deixou de existir.</param>
+    /// <param name="back">A tela que mostra o resultado.</param>
     protected async Task<IActionResult> SetAccessAsync(
-        Person? person, AdminProject? project, string missing, string done, IFormCollection form, AccountChange change, byte[] print)
+        Person? person, AdminProject? project, string missing, string back, IFormCollection form, AccountChange change, byte[] print)
     {
         var first = form["Acao"] == Grant && ParaLiberar.Count > 0;
         if (person == null || project == null)
@@ -87,8 +99,11 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
             }
         }
 
-        return Accept(change, print, new(done));
+        return Accept(change, print, new(back + "?aviso=acesso" + Kept(person)));
     }
+
+    /// <summary>O fim do nome do aviso quando a pessoa administra o portal.</summary>
+    protected static string Kept(Person person) => person.IsAdmin ? "-guardado" : "";
 
     /// <summary>A recusa se o acesso não é mais o que a pessoa viu, para uma não desfazer em silêncio o que outra fez; nula se é.</summary>
     // ponytail: entre esta leitura e a gravação cabe outra mudança, por milissegundos; se incomodar, o papel visto no PUT do Identity.

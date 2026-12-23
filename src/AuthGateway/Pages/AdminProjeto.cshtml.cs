@@ -30,16 +30,14 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
         "ja-suspenso" => "Este projeto já existe com estes mesmos dados, e está suspenso: ninguém entra nele. Para voltar a usá-lo, escolha Reativar o projeto, em Situação, no fim desta tela.",
         "salvo" => "Alterações salvas. O portal as mostra em até um minuto. Se o endereço mudou, atualize também o Caddy.",
         "suspenso" => "Projeto suspenso. Quem estava nele perde o acesso em até um minuto.",
-        "acesso" => "Acesso salvo. Ele vale em até um minuto.",
-        "removido" => "Acesso removido. Ele para de valer em até um minuto.",
         "reativado" => "Projeto reativado. Quem tinha acesso volta a entrar em até um minuto.",
-        _ => null
+        var aviso => AvisoDeAcesso(aviso)
     };
 
     public override IReadOnlyList<Acesso> Acessos => Projeto == null ? [] :
         [.. Pessoas.Where(p => p.Access.ContainsKey(Projeto.Slug)).Select(p => new Acesso(p.Id, p.Name, UrlOf(p),
             (p.Status == PersonStatus.Suspended ? "Suspensa · " : "") + (p.IsAdmin ? "Administra o portal · " : "") + p.Email,
-            p.Access[Projeto.Slug], UrlToRemove(p, Projeto) + "?de=projeto"))];
+            p.Access[Projeto.Slug], UrlToRemove(p, Projeto) + "?de=projeto", p.IsAdmin))];
 
     public override IReadOnlyList<(string Valor, string Texto)> ParaLiberar => Projeto == null ? [] :
         [.. Pessoas.Where(p => !p.Access.ContainsKey(Projeto.Slug)).Select(p => (p.Id.ToString(), $"{p.Name} ({p.Email}{(p.IsAdmin ? ", administra o portal" : "")})"))];
@@ -53,7 +51,7 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
         var project = Projeto!;
         if (form["Acao"].ToString() is Grant or ChangeRole)
         {
-            return await SetAccessAsync(FindPerson(form["Alvo"]), project, "Escolha uma pessoa da lista.", UrlOf(project, "acesso"), form, change, print);
+            return await SetAccessAsync(FindPerson(form["Alvo"]), project, "Escolha uma pessoa da lista.", UrlOf(project), form, change, print);
         }
 
         if (form["Acao"] == "reativar")

@@ -15,7 +15,14 @@ else
                 <div id="acesso-@i">
                     <p class="nome"><a href="@acesso.Tela">@acesso.Nome</a></p>
                     <p class="endereco">@acesso.Detalhe</p>
-                    <p>Entra como <strong>@AdminAcessoPageModel.NomeDoPapel(acesso.Papel)</strong></p>
+                    @if (acesso.SemEfeito)
+                    {
+                        <p>Papel guardado: <strong>@AdminAcessoPageModel.NomeDoPapel(acesso.Papel)</strong>. Ele não tem efeito enquanto a pessoa administra o portal.</p>
+                    }
+                    else
+                    {
+                        <p>Entra como <strong>@AdminAcessoPageModel.NomeDoPapel(acesso.Papel)</strong></p>
+                    }
                 </div>
                 <form method="post">
                     <input type="hidden" name="Acao" value="papel">

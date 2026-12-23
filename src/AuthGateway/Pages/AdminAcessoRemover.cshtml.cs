@@ -49,6 +49,6 @@ public class AdminAcessoRemoverModel(IAntiforgery antiforgery, GatewaySettings s
             }
         }
 
-        return Accept(change, print, new(Volta + "?aviso=removido"));
+        return Accept(change, print, new(Volta + "?aviso=removido" + Kept(Pessoa!)));
     });
 }

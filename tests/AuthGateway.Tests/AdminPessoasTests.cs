@@ -624,7 +624,6 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
         var ficha = await navegador.GetAsync(pessoa);
         Assert.Contains("Suspenso", Item(ficha, "Parado"));
         Assert.Contains("entra em todos os projetos ativos", ficha.Texto);
-        Assert.Contains("continua entrando", (await navegador.GetAsync(Remover(pessoa, suspenso))).Texto);
         Assert.Contains("Administra o portal", Item(await navegador.GetAsync(suspenso), "Ana Ação"));
 
         // Com tudo liberado, não sobra formulário.
@@ -635,6 +634,37 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
         await ContarAsync(db => db.ProjectAccesses.ExecuteDeleteAsync());
         await ContarAsync(db => db.Projects.ExecuteDeleteAsync());
         Assert.Contains("Nenhum projeto cadastrado ainda", (await navegador.GetAsync(pessoa)).Texto);
+    }
+
+    /// <summary>O papel de quem administra o portal fica guardado e não muda nada: nenhuma tela diz que a pessoa entra ou deixa de entrar por ele.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Papel_de_quem_administra_o_portal_fica_guardado_sem_efeito(bool peloProjeto)
+    {
+        const string semEfeito = "não tem efeito enquanto";
+        var (pessoa, projeto) = (await CriarPessoaAsync(ajuste: Administradora), await CriarProjetoSemAcessoAsync());
+        var (url, alvo, nome) = peloProjeto ? (projeto, pessoa, "Ana Ação") : (pessoa, projeto, "Planner");
+        var navegador = await EntrarComoAdminAsync();
+        var liberado = await navegador.PreencherAsync(url, await navegador.GetAsync(url), Liberar(alvo));
+        var tela = await navegador.GetAsync(liberado.Destino!);
+        Assert.Contains(semEfeito, Aviso(tela));
+        Assert.DoesNotContain("em até um minuto", Aviso(tela));
+        Assert.Contains("Papel guardado: Usuário", Item(tela, nome));
+        Assert.Contains(semEfeito, Item(tela, nome));
+        Assert.DoesNotContain("Entra como", Item(tela, nome));
+        Assert.Contains(semEfeito, Aviso(await navegador.GetAsync((await navegador.PreencherAsync(url, tela, Trocar(tela, alvo, "ADMIN"))).Destino!)));
+
+        var remover = Remover(pessoa, projeto) + (peloProjeto ? "?de=projeto" : "");
+        var confirmacao = await navegador.GetAsync(remover);
+        Assert.Contains("continua entrando em todos os projetos ativos", confirmacao.Texto);
+        Assert.Contains("Administrador", confirmacao.Texto);
+        Assert.DoesNotContain("deixa de entrar", confirmacao.Texto);
+        Assert.DoesNotContain("Hoje entra como", confirmacao.Texto);
+        var removido = Aviso(await navegador.GetAsync((await ConfirmarAsync(navegador, remover, confirmacao)).Destino!));
+        Assert.Contains("continua entrando", removido);
+        Assert.DoesNotContain("para de valer", removido);
+        Assert.Equal("nenhum", await PapelAsync(pessoa, projeto));
     }
 
     [Fact]

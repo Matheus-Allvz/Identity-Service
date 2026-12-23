@@ -26,7 +26,7 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
 
     public override IReadOnlyList<Acesso> Acessos => Pessoa == null ? [] :
         [.. Projetos.Where(p => Pessoa.Access.ContainsKey(p.Slug)).Select(p => new Acesso(p.Id, p.Data.Name, UrlOf(p),
-            (p.Active ? "" : "Suspenso · ") + p.Slug, Pessoa.Access[p.Slug], UrlToRemove(Pessoa, p)))];
+            (p.Active ? "" : "Suspenso · ") + p.Slug, Pessoa.Access[p.Slug], UrlToRemove(Pessoa, p), Pessoa.IsAdmin))];
 
     public override IReadOnlyList<(string Valor, string Texto)> ParaLiberar => Pessoa == null ? [] :
         [.. Projetos.Where(p => !Pessoa.Access.ContainsKey(p.Slug)).Select(p => (p.Id.ToString(), p.Data.Name + (p.Active ? "" : " (suspenso)")))];
@@ -39,9 +39,7 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
         "ja-criada" => "Esta conta já estava criada com estes dados, e não dá para saber se o convite chegou a sair. Se a pessoa não o recebeu, reenvie nesta tela.",
         "convite" => "Convite enviado. Se havia um código anterior, ele deixou de valer.",
         "salvo" => "Nome salvo. Os projetos o recebem em até um minuto.",
-        "acesso" => "Acesso salvo. Ele vale em até um minuto.",
-        "removido" => "Acesso removido. Ele para de valer em até um minuto.",
-        _ => null
+        var aviso => AvisoDeAcesso(aviso)
     };
 
     protected override async Task<IActionResult?> EnterAsync() =>
@@ -53,7 +51,7 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
     public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Acao", "Nome", "Versao", .. AccessFields, "Senha"],
         (form, change, print) => form["Acao"].ToString() switch
         {
-            Grant or ChangeRole => SetAccessAsync(Pessoa, FindProject(form["Alvo"]), "Escolha um projeto da lista.", UrlOf(Pessoa!, "acesso"), form, change, print),
+            Grant or ChangeRole => SetAccessAsync(Pessoa, FindProject(form["Alvo"]), "Escolha um projeto da lista.", UrlOf(Pessoa!), form, change, print),
             "convite" => ResendInviteAsync(form, change, print),
             _ => RenameAsync(form, change, print)
         });
