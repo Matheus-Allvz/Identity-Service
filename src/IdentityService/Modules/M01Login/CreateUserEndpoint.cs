@@ -47,8 +47,7 @@ public static class CreateUserEndpoint
         var name = StrictJson.ReadName(root);
         var rawRole = StrictJson.ReadString(root, "platform_role");
 
-        if (rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN))
-            || root.TryGetProperty("current_password", out _) != (rawRole == nameof(PlatformRole.PLATFORM_ADMIN)))
+        if (rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN)))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
@@ -57,9 +56,7 @@ public static class CreateUserEndpoint
         var email = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
 
         // Só com a sessão aberta ninguém cria administrador, e a recusa vem antes de dizer se o e-mail existe.
-        var attempt = rawRole == nameof(PlatformRole.PLATFORM_ADMIN)
-            ? await ownerPassword.VerifyAsync(StrictJson.ReadString(root, "current_password"), Place, cancellationToken)
-            : null;
+        var attempt = await ownerPassword.VerifyIfAsync(rawRole == nameof(PlatformRole.PLATFORM_ADMIN), root, Place, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         if (attempt != null)

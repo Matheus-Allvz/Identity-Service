@@ -123,7 +123,7 @@ public class M15DocsTests
         {
             ["/api/v1/users"] = ["201", "400", "401", "403", "409", "422", "503"],
             ["/api/v1/users/{user_id}/invite"] = ["202", "400", "401", "403", "404", "503"],
-            ["/api/v1/users/{user_id}/temporary-password"] = ["200", "400", "401", "403", "404"]
+            ["/api/v1/users/{user_id}/temporary-password"] = ["200", "400", "401", "403", "404", "422"]
         };
 
         foreach (var (path, codes) in expected)

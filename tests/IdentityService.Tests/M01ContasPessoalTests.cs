@@ -353,7 +353,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await app.StartAsync();
         const string email = "troca.senha@example.test";
         var userId = await CreateAccountAsync(app, seed, email, role);
-        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId))).GetProperty("temporary_password").GetString()!;
+        var temp = (await ReadAsync(await ReissueAsync(Admin(app, seed), userId,
+            role == "PLATFORM_ADMIN" ? JsonSerializer.Serialize(new { current_password = SeedPassword }) : "{}"))).GetProperty("temporary_password").GetString()!;
         var anonymous = app.GetTestClient();
 
         var firstLogin = await LoginAsync(anonymous, email, temp);

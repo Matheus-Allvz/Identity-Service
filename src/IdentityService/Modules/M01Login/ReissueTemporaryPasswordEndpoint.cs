@@ -14,11 +14,15 @@ namespace IdentityService.Modules.M01Login;
 /// <summary>
 /// EP-54 (AC-005.2): <c>POST /api/v1/users/{user_id}/temporary-password</c>, só para PLATFORM_ADMIN. Gera a senha temporária
 /// de qualquer conta com troca pendente (IF-02.3) e descarta o convite em aberto. A senha só existe na resposta.
+/// Na conta de um administrador, pede a senha de quem gera (ADR-27 §2.4).
 /// </summary>
 public static class ReissueTemporaryPasswordEndpoint
 {
     public const string Path = "/api/v1/users/{user_id}/temporary-password";
-    private static readonly HashSet<string> NoKeys = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "current_password" };
+
+    // Distingue na auditoria a senha errada daqui da errada no login.
+    private const string Place = "temporary_password";
 
     public static async Task<IResult> HandleAsync(
         string user_id,
@@ -27,17 +31,20 @@ public static class ReissueTemporaryPasswordEndpoint
         IAuthContext authContext,
         IAuditLog auditLog,
         IUserAccountProvisioner provisioner,
+        OwnerPassword ownerPassword,
         CancellationToken cancellationToken)
     {
-        // UUID do path e corpo {} estrito.
+        // UUID do path e corpo estrito.
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        await StrictJson.ReadObjectAsync(httpContext.Request, NoKeys);
+        var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: []);
+        var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        await ownerPassword.ConfirmForAsync(attempt, targetUserId, cancellationToken);
 
         var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, cancellationToken);
         switch (result.Outcome)

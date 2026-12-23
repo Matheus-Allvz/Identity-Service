@@ -714,10 +714,10 @@
         "tags": ["Governança"],
         "operationId": "reissueTemporaryPassword",
         "summary": "Gerar senha temporária para uma conta com troca pendente",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Vale para qualquer conta com troca pendente. A senha anterior e o convite em aberto deixam de valer; a nova vale 72 h a partir da geração. Conta `LOCKED` volta a `ACTIVE`, e as falhas de login e os bloqueios de origem são zerados.",
+        "description": "Corpo `{}` na conta comum. Exige `PLATFORM_ADMIN`. Vale para qualquer conta com troca pendente. A senha anterior e o convite em aberto deixam de valer; a nova vale 72 h a partir da geração. Conta `LOCKED` volta a `ACTIVE`, e as falhas de login e os bloqueios de origem são zerados. **Na conta de um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: temporary_password}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": {} }, "example": {} } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } } }, "example": {} } } },
         "responses": {
           "200": {
             "description": "Senha gerada",
@@ -745,10 +745,11 @@
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `user_id` inválido no path ou corpo diferente de `{}`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `user_id` inválido no path, corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, conta sem troca pendente ou suspensa" },
-          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente ou excluída" }
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente ou excluída" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" }
         }
       }
     },
@@ -793,13 +794,13 @@
         "tags": ["Governança"],
         "operationId": "requestEmailChange",
         "summary": "Pedir troca de e-mail",
-        "description": "Titular ou `PLATFORM_ADMIN`. O titular, inclusive administrador na própria conta, manda `{new_email, current_password}`; o administrador, na conta de outra pessoa, só `{new_email}`. A senha é conferida antes de qualquer resposta sobre o novo e-mail: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: email_change}` e não derruba sessões. Formato inválido → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. O pedido cai se a senha da conta mudar, se todas as sessões forem revogadas ou se a conta for suspensa. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
+        "description": "Titular ou `PLATFORM_ADMIN`. O titular, inclusive administrador na própria conta, manda `{new_email, current_password}`; o administrador, na conta de outro administrador, também; na conta comum, só `{new_email}`. A senha é sempre a de quem pede. Ela é conferida antes de qualquer resposta sobre a conta ou o novo e-mail: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: email_change}` e não derruba sessões. Formato inválido → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. O pedido cai se a senha da conta mudar, se todas as sessões forem revogadas ou se a conta for suspensa. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" }, "current_password": { "type": "string", "description": "Obrigatória para o titular; recusada com `400` na conta de outra pessoa." } } } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" }, "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória para o titular e na conta de administrador; recusada com `400` na conta comum de outra pessoa." } } } } } },
         "responses": {
           "202": { "description": "Código enviado ao novo endereço" },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, senha ausente do titular ou enviada para a conta de outra pessoa, ou e-mail igual ao atual" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, senha ausente quando é pedida ou enviada para a conta comum de outra pessoa, ou e-mail igual ao atual" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`; `ERR-AUTH-004` conta suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
@@ -965,16 +966,18 @@
         "tags": ["Governança"],
         "operationId": "resetUserSecondFactor",
         "summary": "Zerar o segundo fator de alguém (EP-57)",
-        "description": "Só `PLATFORM_ADMIN`, para outra pessoa. Apaga o segredo e os códigos de recuperação, zera a contagem de códigos errados e revoga todas as sessões; o status da conta não muda. Conta sem segundo fator → `204` sem auditoria nem revogação, mas o cadastro começado numa sessão aberta (`/api/v1/auth/me/mfa/enroll`) é descartado. O começado no login, preso ao `mfa_token` que a senha deu, segue até vencer. Auditoria `MFA_DISABLED`, com o administrador como autor.",
+        "description": "Só `PLATFORM_ADMIN`, para outra pessoa. Apaga o segredo e os códigos de recuperação, zera a contagem de códigos errados e revoga todas as sessões; o status da conta não muda. Conta sem segundo fator → `204` sem auditoria nem revogação, mas o cadastro começado numa sessão aberta (`/api/v1/auth/me/mfa/enroll`) é descartado. O começado no login, preso ao `mfa_token` que a senha deu, segue até vencer. Auditoria `MFA_DISABLED`, com o administrador como autor. Na conta comum não leva corpo. **Na conta de um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: mfa_reset}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } } } } } },
         "responses": {
           "204": { "description": "Segundo fator zerado, ou a conta não tinha", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente ou excluída" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` o próprio segundo fator" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível; nada muda" }
         }
       }

@@ -1,18 +1,22 @@
+using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M08Acessos;
+using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// A senha de quem está com a sessão aberta, pedida de novo no que essa sessão, roubada, não pode fazer sozinha: mexer no
-/// segundo fator ou no e-mail da própria conta e criar administrador. É a
-/// conferência do login (<see cref="CredentialCheck"/>), com a mesma contagem de falhas, sobre a conta e a sessão do token.
+/// segundo fator ou no e-mail da própria conta, criar administrador e mexer na credencial de outro. É a conferência do login
+/// (<see cref="CredentialCheck"/>), com a mesma contagem de falhas, sobre a conta e a sessão do token.
 /// </summary>
 public sealed class OwnerPassword(
     IdentityDbContext dbContext,
@@ -40,6 +44,45 @@ public sealed class OwnerPassword(
         var user = await CredentialCheck.ConfirmAsync(attempt, dbContext, auditLog, timeProvider, cancellationToken);
         await EnsureLiveSessionAsync(cancellationToken);
         return user;
+    }
+
+    /// <summary>
+    /// Para mexer na credencial de <paramref name="targetUserId"/>: a senha é pedida se a conta é a de quem age ou a de um
+    /// administrador, em qualquer estado (ADR-27 §2.4). Ver <see cref="VerifyIfAsync"/>.
+    /// </summary>
+    public async Task<CredentialCheck.Attempt?> VerifyForAsync(Guid targetUserId, JsonElement body, string place, CancellationToken cancellationToken) =>
+        await VerifyIfAsync(targetUserId == authContext.UserId || await dbContext.UserAccounts
+            .AnyAsync(u => u.Id == targetUserId && u.PlatformRole == PlatformRole.PLATFORM_ADMIN, cancellationToken), body, place, cancellationToken);
+
+    /// <summary>Confere <c>current_password</c> do corpo quando é pedida. Pedida e ausente, ou enviada sem ser pedida: <c>400</c>.</summary>
+    public async Task<CredentialCheck.Attempt?> VerifyIfAsync(bool asked, JsonElement body, string place, CancellationToken cancellationToken)
+    {
+        if (body.TryGetProperty("current_password", out _) != asked)
+        {
+            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+        }
+
+        return asked ? await VerifyAsync(StrictJson.ReadString(body, "current_password"), place, cancellationToken) : null;
+    }
+
+    /// <summary>
+    /// <see cref="ConfirmAsync"/> da conferência de <see cref="VerifyForAsync"/>, antes de travar a conta de
+    /// <paramref name="targetUserId"/>. Com duas contas a travar, a trava da plataforma vem primeiro: dois administradores agindo
+    /// um sobre o outro não se bloqueiam.
+    /// </summary>
+    public async Task ConfirmForAsync(CredentialCheck.Attempt? attempt, Guid targetUserId, CancellationToken cancellationToken)
+    {
+        if (attempt == null)
+        {
+            return;
+        }
+
+        if (attempt.Account.Id != targetUserId)
+        {
+            await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
+        }
+
+        await ConfirmAsync(attempt, cancellationToken);
     }
 
     public async Task EnsureLiveSessionAsync(CancellationToken cancellationToken)

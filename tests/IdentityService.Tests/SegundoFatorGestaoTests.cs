@@ -383,7 +383,7 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         await SqlAsync($"UPDATE user_account SET platform_role = '{role}' WHERE id = '{conta.Id}'");
         var (admin, adminSessao, _) = await AdministradorAsync();
 
-        var response = await PedirAsync($"DELETE /api/v1/users/{conta.Id}/mfa", null, adminSessao);
+        var response = await PedirAsync($"DELETE /api/v1/users/{conta.Id}/mfa", role == PlatformRole.PLATFORM_ADMIN ? new { current_password = Password } : null, adminSessao);
 
         Assert.Equal((HttpStatusCode.NoContent, ""), (response.Status, response.Text));
         Assert.True(response.Cache?.NoStore);
@@ -446,7 +446,8 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         var (ana, anaSessao, _) = await AdministradorAsync();
         var (bia, biaSessao, _) = await AdministradorAsync();
 
-        // Os dois pedidos passam pelo filtro e esperam a trava da conta do outro; a soltura os põe para correr juntos.
+        // Os dois pedidos passam pelo filtro e esperam: cada um trava a conta de quem pede e a do outro. Quem chega primeiro
+        // encerra as sessões do outro, que então já não pode zerar ninguém.
         await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -454,19 +455,21 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
             await cmd.ExecuteNonQueryAsync();
         var requests = new[]
         {
-            PedirAsync($"DELETE /api/v1/users/{bia.Id}/mfa", null, anaSessao),
-            PedirAsync($"DELETE /api/v1/users/{ana.Id}/mfa", null, biaSessao)
+            PedirAsync($"DELETE /api/v1/users/{bia.Id}/mfa", new { current_password = Password }, anaSessao),
+            PedirAsync($"DELETE /api/v1/users/{ana.Id}/mfa", new { current_password = Password }, biaSessao)
         };
         while (requests.All(r => !r.IsCompleted) && await SqlAsync("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") != "2")
             await Task.Delay(20);
         await tx.CommitAsync();
 
-        Assert.All(await Task.WhenAll(requests), r => Assert.True(r.Status == HttpStatusCode.NoContent, r.Text));
-        foreach (var conta in new[] { ana, bia })
-        {
-            Assert.Equal(SemFator, await FatorAsync(conta));
-            Assert.Equal("", await AtivasAsync(conta));
-        }
+        var responses = await Task.WhenAll(requests);
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Unauthorized], responses.Select(r => r.Status).Order());
+        AssertErro(responses.Single(r => r.Status != HttpStatusCode.NoContent), HttpStatusCode.Unauthorized, "ERR-AUTH-002");
+        var (cortada, inteira, inteiraSessao) = responses[0].Status == HttpStatusCode.NoContent ? (bia, ana, anaSessao) : (ana, bia, biaSessao);
+        Assert.Equal(SemFator, await FatorAsync(cortada));
+        Assert.Equal("", await AtivasAsync(cortada));
+        Assert.NotEqual(SemFator, await FatorAsync(inteira));
+        await AssertViva(inteiraSessao);
     }
 
     [Theory(Timeout = 60000)]
