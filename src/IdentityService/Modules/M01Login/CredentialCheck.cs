@@ -16,6 +16,9 @@ namespace IdentityService.Modules.M01Login;
 /// </summary>
 public static class CredentialCheck
 {
+    /// <summary>O <c>reason</c> do <c>LOGIN_FAILED</c> da senha certa em conta suspensa; a senha errada não tem motivo.</summary>
+    private const string SuspendedReason = "account_suspended";
+
     /// <summary>
     /// A conta como foi lida antes do Argon2, sem rastreamento, se a senha confere com o hash lido, o IP de quem tenta e onde a
     /// senha foi pedida, se fora do login.
@@ -89,7 +92,11 @@ public static class CredentialCheck
 
         if (AccountStatusRule.LoginAttempt(user.Status) == LoginAttemptTreatment.RejectAsSuspended)
         {
-            // RN-33, RG-05: sem alterar BD
+            // RN-33, RG-05: a conta não muda e nenhuma falha é contada. A auditoria diz ao dono que alguém tem a senha.
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, attempt.Place == null
+                ? new { reason = SuspendedReason }
+                : new { origin = attempt.Place, reason = SuspendedReason });
+            await SaveAsync(dbContext, cancellationToken);
             throw new ApiErrorException("ERR-AUTH-004", "Utilizador suspenso ou revogado globalmente");
         }
 

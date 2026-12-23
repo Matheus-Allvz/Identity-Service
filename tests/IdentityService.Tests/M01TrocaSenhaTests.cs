@@ -403,8 +403,10 @@ public class M01TrocaSenhaTests
         Assert.Equal("ERR-AUTH-004", await CodeAsync(suspended));
 
         await using var db = _fixture.CreateDbContext();
-        Assert.All(await db.AuthAuditLogs.AsNoTracking().Where(l => l.EventType == AuditEventType.LOGIN_FAILED).ToListAsync(),
-            l => Assert.Equal("{}", l.Metadata));
+        // A senha certa na conta suspensa, a última, é a única com motivo.
+        var failures = await db.AuthAuditLogs.AsNoTracking().Where(l => l.EventType == AuditEventType.LOGIN_FAILED).OrderBy(l => l.Id).Select(l => l.Metadata).ToListAsync();
+        Assert.Equal("{\"reason\": \"account_suspended\"}", failures[^1]);
+        Assert.All(failures[..^1], m => Assert.Equal("{}", m));
     }
 
     [Fact(Timeout = 120000)]

@@ -510,6 +510,29 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         Assert.Equal("0", await EventosAsync("event_type = 'USER_LOCKED'"));
     }
 
+    /// <summary>O dono precisa saber que alguém tem a senha, mesmo com a conta suspensa.</summary>
+    [Fact(Timeout = 60000)]
+    public async Task T014c_senha_certa_em_conta_suspensa_fica_na_auditoria_com_o_motivo_sem_contar_falha()
+    {
+        const string ComMotivo = "event_type = 'LOGIN_FAILED' AND metadata = '{\"reason\": \"account_suspended\"}'";
+        await SuspenderAsync();
+        await ErrarAsync(Atacante, 2);
+        Assert.Equal("0", await EventosAsync(ComMotivo)); // a senha errada não leva o motivo
+
+        var antes = await SqlAsync($"SELECT (u.login_failures, u.failed_login_attempts, u.updated_at)::text FROM user_account u WHERE id = '{_userId}'");
+        Assert.Equal(Suspensa, await EntrarAsync(Atacante));
+        Assert.Equal(Suspensa, await TrocarSenhaAsync(Titular, Password));
+        Assert.Equal(antes, await SqlAsync($"SELECT (u.login_failures, u.failed_login_attempts, u.updated_at)::text FROM user_account u WHERE id = '{_userId}'"));
+        Assert.Equal("4", await EventosAsync("event_type = 'LOGIN_FAILED'"));
+        Assert.Equal("1", await EventosAsync(ComMotivo + $" AND ip_address = '{Atacante}'"));
+        Assert.Equal("1", await EventosAsync(ComMotivo + $" AND ip_address = '{Titular}'"));
+
+        // O painel lê o motivo.
+        using var lidos = await SendAsync($"GET /api/v1/users/{_userId:D}/audit-events?event_type=LOGIN_FAILED", null, Titular, AdminToken());
+        var itens = JsonNode.Parse(await lidos.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        Assert.Equal(["account_suspended", "account_suspended", null, null], itens.Select(i => (string?)i!["metadata"]!["reason"]));
+    }
+
     [Fact(Timeout = 60000)]
     public async Task T014d_teto_da_conta_suspensa_recusa_todas_as_origens_por_15_minutos_sem_travar_nem_reativar()
     {
@@ -524,7 +547,7 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         Assert.Equal("50:SUSPENDED", await ContaAsync());
         Assert.Equal("", await SqlAsync($"SELECT locked_until FROM user_account WHERE id = '{_userId}'"));
         Assert.Equal("0", await EventosAsync("event_type = 'USER_LOCKED'"));
-        Assert.Equal("50", await EventosAsync("event_type = 'LOGIN_FAILED'"));
+        Assert.Equal("50", await EventosAsync("event_type = 'LOGIN_FAILED' AND NOT metadata ? 'reason'")); // fora a senha certa do titular
 
         _hasher.Take();
         Assert.Equal(Recusado, await EntrarAsync(Titular));
