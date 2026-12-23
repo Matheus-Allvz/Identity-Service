@@ -32,7 +32,7 @@ public sealed class RedisPasswordResetLimiter : IPasswordResetLimiter
     // acima do limite, recusa SEM tocar nas seguintes. Para o pedido a ordem é IP, e-mail, global: um IP já barrado não
     // gasta o limite do e-mail da vítima nem o teto global (que protege a cota do Resend), e um e-mail barrado não gasta
     // o global. ARGV[1] = janela (ms); ARGV[2..] = limite de cada chave, na ordem de KEYS.
-    private const string CountScript = """
+    internal const string CountScript = """
         for i, key in ipairs(KEYS) do
             local n = redis.call('INCR', key)
             if n == 1 or redis.call('PTTL', key) < 0 then

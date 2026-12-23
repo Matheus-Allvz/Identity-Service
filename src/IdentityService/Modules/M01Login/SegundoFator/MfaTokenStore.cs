@@ -21,9 +21,27 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
 {
     public const int MaxAttempts = 5;
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan WrongCodesTtl = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan WrongCodesTtl = TimeSpan.FromHours(24);
+    private const int RequestsPerIp = 20;
+    private static readonly TimeSpan RequestsWindow = TimeSpan.FromMinutes(15);
+
+    // Grava o segredo só se o token ainda não tem um, sem mudar o prazo, e devolve o valor que vale.
+    private const string SecretScript = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+        end
+        return redis.call('GET', KEYS[1])
+        """;
 
     private IDatabase Database => redis.GetDatabase();
+
+    /// <summary>
+    /// Conta um pedido por IP na cota do segundo fator, uma só para as três rotas. Falso se passou dela. Redis fora do ar
+    /// lança (503), como no login.
+    /// </summary>
+    public async Task<bool> TryRequestAsync(string ip) =>
+        (long)await Database.ScriptEvaluateAsync(RedisPasswordResetLimiter.CountScript, [$"mfa:rl:ip:{ip}"],
+            [(long)RequestsWindow.TotalMilliseconds, RequestsPerIp]) == 1;
 
     public async Task<string> IssueAsync(UserAccount user)
     {
@@ -34,9 +52,10 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
         return token;
     }
 
-    public async Task<PendingLogin?> ReadAsync(string token)
+    public async Task<PendingLogin?> ReadAsync(string token) => Parse((string?)await Database.StringGetAsync(Keys(token)[0]));
+
+    private static PendingLogin? Parse(string? raw)
     {
-        var raw = (string?)await Database.StringGetAsync(Keys(token)[0]);
         if (raw == null)
         {
             return null;
@@ -46,22 +65,24 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
         return new PendingLogin(raw, Guid.Parse(parts[0]), parts[1], parts[2] == "1", parts[3] == "" ? null : Convert.FromBase64String(parts[3]));
     }
 
-    /// <summary>Guarda o segredo pendente no lugar do anterior, sem mudar prazo nem tentativas. Falso se o token já não vale.</summary>
-    public Task<bool> SetSecretAsync(string token, PendingLogin pending, byte[] secretEnc) =>
-        Database.StringSetAsync(Keys(token)[0], pending.Raw[..(pending.Raw.LastIndexOf('|') + 1)] + Convert.ToBase64String(secretEnc),
-            expiry: null, keepTtl: true, when: When.Exists);
+    /// <summary>
+    /// Guarda o segredo pendente, sem mudar prazo nem tentativas. Se outro pedido guardou antes, vale o dele: é o do QR
+    /// que a pessoa pode já ter lido. Devolve o que vale, ou nada se o token já não serve.
+    /// </summary>
+    public async Task<PendingLogin?> SetSecretAsync(string token, PendingLogin pending, byte[] secretEnc) =>
+        Parse((string?)await Database.ScriptEvaluateAsync(SecretScript, [Keys(token)[0]], [pending.Raw, pending.Raw + Convert.ToBase64String(secretEnc)]));
 
     /// <summary>Conta a tentativa antes de conferir o código. Devolve o número dela, ou 0 se não pode conferir.</summary>
     public async Task<long> RegisterAttemptAsync(string token) =>
         Math.Max(0, (long)await Database.ScriptEvaluateAsync(RedisPasswordResetCodeStore.AttemptScript, Keys(token), [MaxAttempts]));
 
-    /// <summary>Encerra o token. Falso se outro pedido o usou ou trocou o segredo pendente.</summary>
+    /// <summary>Encerra o token. Falso se outro pedido o usou.</summary>
     public async Task<bool> ConsumeAsync(string token, PendingLogin pending) =>
         (long)await Database.ScriptEvaluateAsync(RedisPasswordResetCodeStore.ConsumeScript, Keys(token), [pending.Raw]) == 1;
 
     /// <summary>
-    /// Códigos errados da conta, somados entre tokens. O prazo recomeça a cada erro e é maior que o do token, então os 5
-    /// erros de um mesmo token sempre contam seguidos.
+    /// Códigos errados da conta, somados entre tokens. O prazo, longo, recomeça a cada erro: quem erra pouco e
+    /// espera também acaba somando falhas.
     /// </summary>
     public async Task<long> CountWrongCodeAsync(Guid userId)
     {

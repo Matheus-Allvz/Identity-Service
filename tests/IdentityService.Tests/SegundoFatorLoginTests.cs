@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -217,15 +218,23 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
     }
 
     [Fact(Timeout = 60000)]
-    public async Task AC_006_1_enroll_repetido_vale_o_ultimo_segredo()
+    public async Task AC_006_1_enroll_repetido_ou_simultaneo_devolve_o_mesmo_segredo()
     {
         var conta = await CriarAsync();
-        var (token, first) = await CadastrarAsync(conta);
-        var second = SegundoFator.FromBase32((await MfaAsync("enroll", new { mfa_token = token })).Get("secret_base32"));
+        var token = await SenhaAsync(conta);
 
-        Assert.NotEqual(first, second);
-        AssertRecusado(await MfaAsync("confirm", new { mfa_token = token, code = Codigo(first) }));
-        Assert.Equal(HttpStatusCode.OK, (await MfaAsync("confirm", new { mfa_token = token, code = Codigo(second) })).Status);
+        var simultaneous = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => MfaAsync("enroll", new { mfa_token = token })));
+        Assert.All(simultaneous, r => Assert.Equal(HttpStatusCode.OK, r.Status));
+        var enroll = Assert.Single(simultaneous.Select(r => r.Text).Distinct());
+        Assert.Equal(enroll, (await MfaAsync("enroll", new { mfa_token = token })).Text);
+        await AssertPrazoAsync($"mfa:token:{Hash(token)}", TimeSpan.FromMinutes(5)); // o enroll não tira nem estende o prazo
+
+        // O QR lido na primeira resposta continua valendo.
+        var secret = SegundoFator.FromBase32(simultaneous[0].Get("secret_base32"));
+        Assert.Equal(HttpStatusCode.OK, (await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) })).Status);
+
+        // Outro login, outro segredo.
+        Assert.NotEqual(secret, (await CadastrarAsync(await CriarAsync())).Secret);
     }
 
     // ---- AC-006.2 e AC-006.5 (login) ----
@@ -388,6 +397,20 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.Equal("5:LOCKED", await FalhasAsync(conta));
     }
 
+    [Fact(Timeout = 60000)]
+    public async Task Erros_de_codigo_somam_por_24_horas_desde_o_ultimo()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        var key = $"mfa:wrong:{conta.Id}";
+        AssertRecusado(await VerificarAsync(await SenhaAsync(conta), CodigoErrado(aparelho.Secret)));
+        await AssertPrazoAsync(key, TimeSpan.FromHours(24));
+
+        await _redis.GetDatabase().KeyExpireAsync(key, TimeSpan.FromHours(1));
+        AssertRecusado(await VerificarAsync(await SenhaAsync(conta), CodigoErrado(aparelho.Secret)));
+        await AssertPrazoAsync(key, TimeSpan.FromHours(24));
+        Assert.Equal("2", (string?)await _redis.GetDatabase().StringGetAsync(key));
+    }
+
     // ---- AC-006.4 ----
 
     [Fact(Timeout = 60000)]
@@ -399,8 +422,8 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.EndsWith("LOGIN_SUCCESS{\"second_factor\": \"recovery_code\"}", await EventosAsync(conta));
         AssertRecusado(await VerificarAsync(await SenhaAsync(conta), aparelho.Codes[0]));
 
-        // Digitado sem hífen e em minúsculas também serve.
-        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(await SenhaAsync(conta), aparelho.Codes[1].Replace("-", " ").ToLowerInvariant())).Status);
+        // Digitado com espaço no lugar do hífen e nas pontas, e em minúsculas, também serve.
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(await SenhaAsync(conta), $" {aparelho.Codes[1].Replace("-", " ").ToLowerInvariant()} ")).Status);
         Assert.Equal("2", await SqlAsync($"SELECT count(*) FROM recovery_code WHERE user_id = '{conta.Id}' AND used_at IS NOT NULL"));
 
         // O de outra conta não serve.
@@ -476,19 +499,19 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         AssertRecusado(await VerificarAsync(spent, Codigo(aparelho.Secret, 1)));
 
         var expired = await SenhaAsync(conta);
-        var keys = Chaves().Where(k => Regex.IsMatch(k!, "[0-9a-f]{64}")).ToArray();
-        Assert.NotEmpty(keys);
-        foreach (var key in keys)
-        {
-            Assert.InRange((await _redis.GetDatabase().KeyTimeToLiveAsync(key))!.Value, TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(5));
-            await _redis.GetDatabase().KeyExpireAsync(key, TimeSpan.Zero);
-        }
+        await AssertPrazoAsync($"mfa:token:{Hash(expired)}", TimeSpan.FromMinutes(5));
+        await _redis.GetDatabase().KeyExpireAsync($"mfa:token:{Hash(expired)}", TimeSpan.Zero);
 
         AssertRecusado(await VerificarAsync(expired, Codigo(aparelho.Secret, 1)));
         AssertRecusado(await VerificarAsync("desconhecido", Codigo(aparelho.Secret, 1)));
         AssertRecusado(await MfaAsync("enroll", new { mfa_token = "desconhecido" }));
         AssertRecusado(await MfaAsync("confirm", new { mfa_token = "desconhecido", code = "123456" }));
     }
+
+    private static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private async Task AssertPrazoAsync(string key, TimeSpan ttl) =>
+        Assert.InRange((await _redis.GetDatabase().KeyTimeToLiveAsync(key))!.Value, ttl - TimeSpan.FromMinutes(1), ttl);
 
     private string?[] Chaves() => _redis.GetServer(_redis.GetEndPoints()[0]).Keys(pattern: "mfa:*").Select(k => (string?)k).ToArray();
 
@@ -592,24 +615,65 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.True(response.Cache?.NoStore);
     }
 
+    private static object Corpo(string route, string token = "x", string code = "123456") =>
+        route == "enroll" ? new { mfa_token = token } : new { mfa_token = token, code };
+
+    private static void AssertProblema(Resposta resposta, HttpStatusCode status, string code, string title)
+    {
+        Assert.Equal((status, code), (resposta.Status, resposta.Code));
+        Assert.Equal(["type", "title", "status", "code", "detail", "correlation_id"], resposta.Keys);
+        Assert.Equal(title, resposta.Get("title"));
+        Assert.True(resposta.Cache?.NoStore);
+    }
+
     [Theory(Timeout = 60000)]
     [InlineData("enroll")]
     [InlineData("confirm")]
     [InlineData("verify")]
-    public async Task Limite_por_IP_e_o_das_outras_rotas_anonimas(string route)
+    public async Task Acima_da_cota_por_IP_responde_429_sem_gastar_o_token(string route)
     {
         var (conta, aparelho) = await ComSegundoFatorAsync();
         var ip = SegundoFator.NovoIp();
-        for (var i = 0; i < 20; i++) // PASSWORD_RESET_LIMIT_CONFIRM_PER_IP
+        for (var i = 0; i < 20; i++)
+            AssertRecusado(await MfaAsync(route, Corpo(route), ip));
+
+        // Uma cota para as três rotas; acima dela nem o token certo passa.
+        var token = await SenhaAsync(conta);
+        foreach (var other in new[] { "enroll", "confirm", "verify" })
+            AssertProblema(await MfaAsync(other, Corpo(other, token, Codigo(aparelho.Secret)), ip), HttpStatusCode.TooManyRequests, "ERR-REQ-005", "Limite de pedidos excedido");
+        await AssertPrazoAsync($"mfa:rl:ip:{ip}", TimeSpan.FromMinutes(15));
+
+        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(token, Codigo(aparelho.Secret))).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Cota_das_outras_rotas_de_codigo_esgotada_nao_barra_o_segundo_fator()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        var ip = SegundoFator.NovoIp();
+        for (var i = 0; i < 21; i++)
         {
-            object body = route == "enroll" ? new { mfa_token = "x" } : new { mfa_token = "x", code = "123456" };
-            AssertRecusado(await MfaAsync(route, body, ip));
+            var invite = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/invite/accept")
+            {
+                Content = JsonContent.Create(new { email = "ninguem@example.test", code = "AAAA-AAAA", new_password = Password })
+            };
+            invite.Headers.Add("X-Forwarded-For", ip);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(invite)).StatusCode);
         }
 
-        // Acima do limite nem o token certo passa, e ele não é gasto.
-        var token = await SenhaAsync(conta);
-        AssertRecusado(await MfaAsync("verify", new { mfa_token = token, code = Codigo(aparelho.Secret) }, ip));
-        Assert.Equal(HttpStatusCode.OK, (await VerificarAsync(token, Codigo(aparelho.Secret))).Status);
+        Assert.Equal("21", (string?)await _redis.GetDatabase().StringGetAsync($"pwreset:rl:confirm:ip:{ip}")); // passou do limite de 20
+        var body = new { mfa_token = await SenhaAsync(conta), code = Codigo(aparelho.Secret) };
+        Assert.Equal(HttpStatusCode.OK, (await MfaAsync("verify", body, ip)).Status);
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Redis_fora_do_ar_responde_503_nas_tres_rotas()
+    {
+        await using var factory = _factory.WithWebHostBuilder(b =>
+            b.UseSetting("REDIS_CONNECTION_STRING", "127.0.0.1:1,connectTimeout=300,syncTimeout=300,asyncTimeout=300"));
+        var client = factory.CreateClient();
+        foreach (var route in new[] { "enroll", "confirm", "verify" })
+            AssertProblema(await LerAsync(await SegundoFator.PostAsync(client, route, Corpo(route))), HttpStatusCode.ServiceUnavailable, "ERR-SYS-002", "Dependência indisponível");
     }
 
     // ---- segredos ----
@@ -626,8 +690,6 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         var redis = string.Concat(Chaves().Select(k => k + (string?)database.StringGet(k)));
         Assert.Contains(conta.Id.ToString(), redis);
         Assert.All(forms, f => Assert.DoesNotContain(f, redis));
-        foreach (var key in Chaves())
-            Assert.InRange((await database.KeyTimeToLiveAsync(key))!.Value, TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(15)); // o enroll não tira o prazo
 
         var sessao = await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) });
         var rows = await SqlAsync($"SELECT (SELECT u::text FROM user_account u WHERE id = '{conta.Id}') || (SELECT string_agg(r::text, ' ') FROM recovery_code r)");
@@ -651,6 +713,27 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         var response = await VerificarAsync(await SenhaAsync(outra), Codigo(aparelho.Secret));
         Assert.Equal((HttpStatusCode.ServiceUnavailable, "ERR-SYS-002"), (response.Status, response.Code));
         Assert.Equal("1", await SessoesAsync(outra));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Chave_trocada_da_503_e_o_log_aponta_a_cifra_sem_valores()
+    {
+        var (conta, aparelho) = await ComSegundoFatorAsync();
+        var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        await using var factory = _factory.WithWebHostBuilder(b => b.UseSetting(AesGcmSecretProtector.KeyVariable, key));
+        var token = await SenhaAsync(conta);
+        _logs.Entries.Clear();
+
+        var response = await LerAsync(await SegundoFator.PostAsync(factory.CreateClient(), "verify", new { mfa_token = token, code = Codigo(aparelho.Secret) }));
+
+        AssertProblema(response, HttpStatusCode.ServiceUnavailable, "ERR-SYS-002", "Dependência indisponível");
+        var log = string.Join('\n', _logs.Entries);
+        Assert.Contains("Segundo fator: falha ao decifrar", log);
+        Assert.Contains(AesGcmSecretProtector.KeyVariable, log);
+        var stored = await SqlAsync($"SELECT encode(totp_secret_enc, 'base64') FROM user_account WHERE id = '{conta.Id}'");
+        foreach (var value in new[] { key, Environment.GetEnvironmentVariable(AesGcmSecretProtector.KeyVariable)!, token, stored, Totp.ToBase32(aparelho.Secret) })
+            Assert.DoesNotContain(value, log + response.Text);
+        Assert.DoesNotMatch($@"\b{Codigo(aparelho.Secret)}\b", log);
     }
 
     [Fact(Timeout = 60000)]

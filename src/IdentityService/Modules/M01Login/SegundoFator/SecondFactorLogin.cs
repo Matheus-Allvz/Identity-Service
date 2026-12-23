@@ -15,18 +15,18 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// <summary>
 /// Segundo passo do login (ADR-27 §2.6): EP-55 (<c>enroll</c> e <c>confirm</c>) para quem ainda não tem segundo fator e
 /// EP-56 (<c>verify</c>) para quem tem. Rotas anônimas: a credencial é o <c>mfa_token</c> do login. Token inválido,
-/// vencido, gasto ou de outra finalidade, código errado, conta que não pode mais entrar e limite por IP: sempre o mesmo
-/// <c>401 ERR-AUTH-012</c>.
+/// vencido, gasto ou de outra finalidade, código errado, conta que não pode mais entrar: sempre o mesmo
+/// <c>401 ERR-AUTH-012</c>. Acima da cota por IP, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorLogin(
     IdentityDbContext dbContext,
     MfaTokenStore tokens,
     ISecretProtector protector,
-    IPasswordResetLimiter limiter,
     LoginSession loginSession,
     IAuditLog auditLog,
     IAuthContext authContext,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<SecondFactorLogin> logger)
 {
     private const string Issuer = "Identity";
 
@@ -44,13 +44,12 @@ public sealed class SecondFactorLogin(
             throw Invalid();
         }
 
-        var secret = RandomNumberGenerator.GetBytes(20);
-        if (!await tokens.SetSecretAsync(token, pending, protector.Protect(secret, user.Id)))
+        if (pending.SecretEnc == null)
         {
-            throw Invalid();
+            pending = await tokens.SetSecretAsync(token, pending, protector.Protect(RandomNumberGenerator.GetBytes(20), user.Id)) ?? throw Invalid();
         }
 
-        var base32 = Totp.ToBase32(secret);
+        var base32 = Totp.ToBase32(Unprotect(pending.SecretEnc!, user.Id));
         return Results.Ok(new
         {
             secret_base32 = base32,
@@ -92,7 +91,7 @@ public sealed class SecondFactorLogin(
         }
 
         var secretEnc = enroll ? pending.SecretEnc! : user.TotpSecretEnc!;
-        var factor = await AcceptAsync(user, protector.Unprotect(secretEnc, user.Id), code, recoveryAllowed: !enroll, cancellationToken);
+        var factor = await AcceptAsync(user, Unprotect(secretEnc, user.Id), code, recoveryAllowed: !enroll, cancellationToken);
         if (factor == null)
         {
             if (attempt == MfaTokenStore.MaxAttempts)
@@ -152,7 +151,21 @@ public sealed class SecondFactorLogin(
         return codes;
     }
 
-    /// <summary>Corpo estrito e, depois dele, o limite por IP das outras rotas anônimas de código (EP-25 e EP-44).</summary>
+    /// <summary>A falha vira 503. O log diz a causa, que a resposta não diz, sem conta nem valor.</summary>
+    private byte[] Unprotect(byte[] secretEnc, Guid userId)
+    {
+        try
+        {
+            return protector.Unprotect(secretEnc, userId);
+        }
+        catch (CryptographicException)
+        {
+            logger.LogError("Segundo fator: falha ao decifrar o segredo da conta. Confira se {Variable} é a chave usada no cadastro.", AesGcmSecretProtector.KeyVariable);
+            throw;
+        }
+    }
+
+    /// <summary>Corpo estrito e, depois dele, a cota por IP.</summary>
     private async Task<JsonElement> ReadAsync(HttpContext httpContext, HashSet<string> keys)
     {
         httpContext.Response.Headers.CacheControl = "no-store";
@@ -163,7 +176,9 @@ public sealed class SecondFactorLogin(
             StrictJson.ReadString(body, key);
         }
 
-        return await limiter.TryConfirmAsync(authContext.IpAddress) ? body : throw Invalid();
+        return await tokens.TryRequestAsync(authContext.IpAddress)
+            ? body
+            : throw new ApiErrorException("ERR-REQ-005", "Limite de pedidos excedido");
     }
 
     private async Task<PendingLogin> FindAsync(string token, bool enroll) =>
@@ -189,16 +204,8 @@ public sealed class SecondFactorLogin(
 
 public static class SecondFactorRoutes
 {
-    /// <summary>
-    /// Como em <c>MapPasswordReset</c>, só com a configuração da recuperação registrada: dela vem o limite por IP.
-    /// </summary>
     public static IEndpointRouteBuilder MapSecondFactorLogin(this IEndpointRouteBuilder app)
     {
-        if (app.ServiceProvider.GetService<PasswordResetSettings>() is null)
-        {
-            return app;
-        }
-
         app.MapPost("/api/v1/auth/mfa/enroll", (HttpContext http, SecondFactorLogin login, CancellationToken ct) => login.EnrollAsync(http, ct)).AllowAnonymous();
         app.MapPost("/api/v1/auth/mfa/confirm", (HttpContext http, SecondFactorLogin login, CancellationToken ct) => login.ConfirmAsync(http, ct)).AllowAnonymous();
         app.MapPost("/api/v1/auth/mfa/verify", (HttpContext http, SecondFactorLogin login, CancellationToken ct) => login.VerifyAsync(http, ct)).AllowAnonymous();

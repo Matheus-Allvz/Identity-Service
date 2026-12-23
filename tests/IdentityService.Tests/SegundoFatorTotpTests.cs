@@ -48,10 +48,35 @@ public class SegundoFatorTotpTests
     }
 
     [Theory]
+    [InlineData("005 924")]
+    [InlineData("  005924 ")]
+    [InlineData("0 0 5 9 2 4")]
+    public void Match_ignora_espaco_no_codigo(string code) =>
+        Assert.Equal(1234567890 / 30, Totp.Match(Secret, code, At(1234567890), 0));
+
+    /// <summary>Com o passo menor, o mesmo código ainda valeria para o maior. Passos achados por busca com este segredo.</summary>
+    [Theory]
+    [InlineData(910737, 910738, 910737)] // anterior ou atual, e o seguinte
+    [InlineData(910737, 910738, 910738)]
+    [InlineData(153567, 153569, 153568)] // os dois extremos da tolerância
+    public void Match_devolve_o_maior_passo_quando_dois_tem_o_mesmo_codigo(long lower, long higher, long current)
+    {
+        var code = Totp.Compute(Secret, lower);
+        Assert.Equal(code, Totp.Compute(Secret, higher));
+
+        Assert.Equal(higher, Totp.Match(Secret, code, At(current * 30), 0));
+        Assert.Null(Totp.Match(Secret, code, At(current * 30), higher));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("5924")]
     [InlineData("0005924")]
     [InlineData("00592é")]
+    [InlineData("00592٤")]
+    [InlineData("005\t924")]
+    [InlineData("005\u00a0924")]
+    [InlineData("005-924")]
     public void Match_recusa_codigo_fora_do_formato(string code) =>
         Assert.Null(Totp.Match(Secret, code, At(1234567890), 0));
 

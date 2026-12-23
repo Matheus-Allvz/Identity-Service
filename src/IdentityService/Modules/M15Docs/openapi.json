@@ -46,7 +46,7 @@
         "tags": ["Autenticação"],
         "operationId": "enrollSecondFactor",
         "summary": "Cadastrar o segundo fator no login (EP-55)",
-        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: true`. Gera um segredo TOTP (SHA-1, 6 dígitos, 30 segundos) e o devolve em base32 e como `otpauth_uri`, para o QR code. O segredo fica pendente até `/api/v1/auth/mfa/confirm`; chamar de novo troca o segredo pendente. O token vale 5 minutos. Mesmo limite por IP de `/api/v1/auth/password-reset/confirm`. Token inválido, vencido, gasto ou de conta que já tem segundo fator: `401 ERR-AUTH-012`.",
+        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: true`. Gera um segredo TOTP (SHA-1, 6 dígitos, 30 segundos) e o devolve em base32 e como `otpauth_uri`, para o QR code. O segredo fica pendente até `/api/v1/auth/mfa/confirm`; chamar de novo com o mesmo token devolve o mesmo segredo. O token vale 5 minutos. Token inválido, vencido, gasto ou de conta que já tem segundo fator: `401 ERR-AUTH-012`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -55,7 +55,9 @@
         "responses": {
           "200": { "description": "Segredo a cadastrar no aplicativo autenticador", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["secret_base32", "otpauth_uri"], "properties": { "secret_base32": { "type": "string" }, "otpauth_uri": { "type": "string" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" }
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
     },
@@ -73,7 +75,9 @@
         "responses": {
           "200": { "description": "Autenticado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LoginResponse" }, { "type": "object", "required": ["recovery_codes"], "properties": { "recovery_codes": { "type": "array", "minItems": 10, "maxItems": 10, "items": { "type": "string" } } } }] } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" }
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
     },
@@ -82,7 +86,7 @@
         "tags": ["Autenticação"],
         "operationId": "verifySecondFactor",
         "summary": "Entrar com o segundo fator (EP-56)",
-        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: false`. `code` é o código de 6 dígitos do aplicativo ou um código de recuperação (`XXXX-XXXX-XXXX-XXXX`), e cada um vale uma vez. O `mfa_token` vale 5 minutos e aceita 5 códigos; cada 5 códigos errados da conta somam uma falha de login. Conta suspensa, excluída, bloqueada ou com a senha trocada depois do login não recebe a sessão. Mesmo limite por IP de `/api/v1/auth/password-reset/confirm`. Auditoria `LOGIN_SUCCESS` com `{second_factor}`; código errado grava `LOGIN_FAILED` com `{origin: mfa}`.",
+        "description": "Anônimo: a credencial é o `mfa_token` do login que respondeu `enroll: false`. `code` é o código de 6 dígitos do aplicativo (espaços são ignorados) ou um código de recuperação (`XXXX-XXXX-XXXX-XXXX`), e cada um vale uma vez. O `mfa_token` vale 5 minutos e aceita 5 códigos; cada 5 códigos errados da conta somam uma falha de login. Conta suspensa, excluída, bloqueada ou com a senha trocada depois do login não recebe a sessão. Auditoria `LOGIN_SUCCESS` com `{second_factor}`; código errado grava `LOGIN_FAILED` com `{origin: mfa}`.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -91,7 +95,9 @@
         "responses": {
           "200": { "description": "Autenticado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" }
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
     },

@@ -24,11 +24,12 @@ public static class Totp
 
     /// <summary>
     /// O passo aceito, sempre maior que <paramref name="lastStep"/>, ou nada. Se dois passos da tolerância têm o mesmo
-    /// código, devolve o maior: com o menor, o código ainda valeria de novo.
+    /// código, devolve o maior: com o menor, o código ainda valeria de novo. O espaço comum é ignorado: os aplicativos
+    /// mostram <c>123 456</c>.
     /// </summary>
     public static long? Match(ReadOnlySpan<byte> secret, string code, DateTimeOffset now, long lastStep)
     {
-        var given = Encoding.UTF8.GetBytes(code);
+        var given = Encoding.UTF8.GetBytes(code.Replace(" ", ""));
         var current = now.ToUnixTimeSeconds() / StepSeconds;
         long? accepted = null;
         for (var step = current - 1; step <= current + 1; step++)
