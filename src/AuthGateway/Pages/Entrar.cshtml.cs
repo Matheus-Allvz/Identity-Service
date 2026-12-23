@@ -119,7 +119,7 @@ public class EntrarModel(
     private RedirectResult Follow(GatewaySession session) =>
         StringValues.IsNullOrEmpty(Voltar)
             ? Redirect("/")
-            : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects)?.AbsoluteUri ?? "/?aviso=endereco");
+            : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects, settings.CookieDomain)?.AbsoluteUri ?? "/?aviso=endereco");
 
     /// <summary>Uma resposta só para senha errada e conta inexistente, travada, bloqueada ou suspensa (AC-002.4).</summary>
     private PageResult RejectCredentials() =>

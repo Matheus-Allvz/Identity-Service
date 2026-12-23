@@ -28,7 +28,7 @@ public class Program
         // Os registros informativos do ASP.NET citam o endereço inteiro do pedido, com o voltar.
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         // Folga para e-mail, senha e o token do formulário, e menos que o limite do Identity mesmo depois de virar JSON.
-        builder.WebHost.ConfigureKestrel(o => (o.AddServerHeader, o.Limits.MaxRequestBodySize) = (false, 8 * 1024));
+        builder.WebHost.ConfigureKestrel(o => (o.AddServerHeader, o.Limits.MaxRequestBodySize, o.Limits.MaxRequestLineSize) = (false, 8 * 1024, VerifyEndpoint.MaxRequestLine));
 
         var redis = await ConnectionMultiplexer.ConnectAsync(settings.Redis);
         builder.Services.AddSingleton(settings);
@@ -78,7 +78,22 @@ public class Program
             });
             return next(context);
         });
-        app.UseExceptionHandler(new ExceptionHandlerOptions { ExceptionHandlingPath = "/aviso", StatusCodeSelector = StatusFor });
+        app.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            ExceptionHandlingPath = "/aviso",
+            StatusCodeSelector = StatusFor,
+            // Redis fora se repete a cada acesso: uma linha, sem a pilha, com o motivo que ele der (sem memória, só leitura).
+            SuppressDiagnosticsCallback = c =>
+            {
+                var redisDown = StatusFor(c.Exception) == StatusCodes.Status503ServiceUnavailable;
+                if (redisDown)
+                {
+                    app.Logger.LogError("Redis fora: {Reason}.", c.Exception is RedisServerException refused ? refused.Message : c.Exception.GetType().Name);
+                }
+
+                return redisDown;
+            }
+        });
         app.UseStatusCodePagesWithReExecute("/aviso");
         app.UseMiddleware<RequestGuard>();
         app.UseStaticFiles(new StaticFileOptions

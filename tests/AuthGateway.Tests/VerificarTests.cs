@@ -147,6 +147,39 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
     }
 
     [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(2000, false)]
+    public async Task Endereco_longo_demais_para_o_login_vai_sem_voltar(int excesso, bool inteiro)
+    {
+        // A linha do envio do formulário, que é a mais longa, tem de caber nos 8 KB do gateway.
+        var fixo = $"POST /entrar?voltar={Uri.EscapeDataString(Planner + "/")} HTTP/1.1\r\n".Length;
+        var uri = "/" + new string('a', 8192 - fixo + excesso);
+        var navegador = Abrir();
+        var barrado = await VerificarAsync(navegador, uri: uri);
+        Assert.Equal((302, Publico + "/entrar" + (inteiro ? "?voltar=" + Uri.EscapeDataString(Planner + uri) : "")), (barrado.Status, barrado.Destino));
+
+        var url = barrado.Destino![Publico.Length..];
+        var login = await navegador.PostAsync(url, Navegador.Campos(await navegador.GetAsync(url), Email, Senha));
+        Assert.Equal((302, inteiro ? Planner + uri : "/"), (login.Status, login.Destino));
+    }
+
+    [Fact]
+    public async Task Projeto_fora_do_dominio_do_cookie_nao_entra_em_circulo()
+    {
+        // O cookie nunca chega lá: o /verificar mandaria ao login, e o login de volta ao projeto, sem fim.
+        const string fora = "https://projeto.fora.test";
+        await CriarProjetoAsync("fora", "Projeto de fora", fora);
+        await CriarProjetoAsync("parecido", "Parecido", "https://malexemplo.test");
+        var navegador = await EntrarAsync();
+        var barrado = await VerificarAsync(Abrir(), "projeto=fora", host: "projeto.fora.test");
+        MandaEntrar(barrado, fora + "/");
+        Assert.Equal("/?aviso=endereco", (await navegador.GetAsync(barrado.Destino![Publico.Length..])).Destino);
+        Assert.Equal("/?aviso=endereco", (await navegador.GetAsync("/entrar?voltar=" + Uri.EscapeDataString("https://malexemplo.test/"))).Destino);
+        Assert.Contains($"href=\"{fora}/\"", (await navegador.GetAsync("/")).Html);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("*/*")]
     [InlineData("application/json")]
@@ -533,6 +566,55 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         MandaEntrar(await VerificarAsync(aba));
     }
 
+    [Theory]
+    [InlineData(Projetos, 1)]
+    [InlineData(Refresh, 20)]
+    public async Task Sair_com_o_identity_fora_durante_a_conferencia_nao_libera(string momento, int minutos)
+    {
+        var navegador = await EntrarAsync();
+        var token = Navegador.LerToken(await navegador.GetAsync("/"));
+        var aba = Abrir();
+        aba.Cookies[Navegador.Sessao] = navegador.Cookies[Navegador.Sessao];
+        Relogio.Advance(TimeSpan.FromMinutes(minutos));
+
+        // A saída acontece com a chamada da conferência no ar, e só depois ela falha.
+        var saiu = 0;
+        Ponte.Fora = rota =>
+        {
+            if (rota.EndsWith(momento) && Interlocked.Exchange(ref saiu, 1) == 0)
+                Assert.Equal(302, navegador.PostAsync("/sair", new() { [Navegador.Token] = token }).GetAwaiter().GetResult().Status);
+            return true;
+        };
+        MandaEntrar(await VerificarAsync(aba));
+        Assert.Equal(1, saiu);
+        Assert.Empty(SessoesNoRedis());
+    }
+
+    [Theory]
+    [InlineData(Projetos, 1)]
+    [InlineData(Refresh, 20)]
+    public async Task Redis_que_recusa_a_gravacao_no_meio_nao_prende_a_sessao(string momento, int minutos)
+    {
+        var navegador = await EntrarAsync();
+        Relogio.Advance(TimeSpan.FromMinutes(minutos));
+        var redis = Redis.GetServers()[0];
+        try
+        {
+            // Sem a réplica exigida, o Redis recusa toda gravação.
+            Ponte.Depois = rota => rota.EndsWith(momento) ? redis.ConfigSetAsync("min-replicas-to-write", 1) : Task.CompletedTask;
+            Assert.Equal(503, (await VerificarAsync(navegador)).Status);
+            Assert.StartsWith("Error: Redis fora: NOREPLICAS", Assert.Single(Logs.Linhas, l => l.Contains("Redis fora")));
+        }
+        finally
+        {
+            Ponte.Depois = _ => Task.CompletedTask;
+            await redis.ConfigSetAsync("min-replicas-to-write", 0);
+        }
+
+        Assert.Equal(200, (await VerificarAsync(navegador)).Status);
+        Assert.Equal(1, await SessoesNoIdentityAsync());
+    }
+
     [Fact]
     public async Task Validade_da_conferencia_conta_do_inicio_da_chamada()
     {
@@ -769,6 +851,57 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
             SemIdentidade(resposta);
             Assert.DoesNotContain("Redis", resposta.Html, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    [Fact]
+    public async Task Redis_fora_falha_em_cerca_de_1s_com_uma_linha_no_log_e_uma_oscilacao_nao_derruba()
+    {
+        // Porta fixa: a sorteada muda quando o contêiner volta.
+        using var livre = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        livre.Start();
+        var porta = ((IPEndPoint)livre.LocalEndpoint).Port;
+        livre.Stop();
+        await using var redis = new RedisBuilder("redis:7.4.6").WithPortBinding(porta, 6379).Build();
+        await redis.StartAsync();
+        await using var gateway = SubirGateway(redis.GetConnectionString()); // os prazos são os do gateway
+        var navegador = Abrir(gateway: gateway);
+        await navegador.EntrarAsync(Email, Senha);
+
+        // Conexão derrubada, e Redis parado por menos que o prazo.
+        for (var i = 0; i < 5; i++)
+        {
+            await redis.ExecAsync(["redis-cli", "CLIENT", "KILL", "TYPE", "normal"]);
+            Assert.Equal(200, (await VerificarAsync(navegador)).Status);
+        }
+
+        await redis.PauseAsync();
+        var durante = VerificarAsync(navegador);
+        await Task.Delay(300);
+        await redis.UnpauseAsync();
+        Assert.Equal(200, (await durante).Status);
+
+        // Sem resposta (parado) e sem conexão (desligado).
+        foreach (var derrubar in new Func<Task>[] { () => redis.PauseAsync(), async () => { await redis.UnpauseAsync(); await redis.StopAsync(); } })
+        {
+            await derrubar();
+            for (var i = 0; i < 3; i++)
+            {
+                Logs.Linhas.Clear();
+                var relogio = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Equal(503, (await VerificarAsync(navegador)).Status);
+                Assert.InRange(relogio.ElapsedMilliseconds, 0, 2000);
+                var linha = Assert.Single(Logs.Linhas, l => !l.StartsWith("Trace") && !l.StartsWith("Debug") && !l.StartsWith("escopo"));
+                Assert.StartsWith("Error: Redis fora", linha);
+                Assert.DoesNotContain("\n", linha);
+                Assert.DoesNotContain("gw:sess", linha);
+            }
+        }
+
+        // De volta, atende logo, com a mesma sessão.
+        await redis.StartAsync();
+        var volta = System.Diagnostics.Stopwatch.StartNew();
+        while ((await VerificarAsync(navegador)).Status != 200)
+            Assert.InRange(volta.ElapsedMilliseconds, 0, 2000);
     }
 
     [Fact]

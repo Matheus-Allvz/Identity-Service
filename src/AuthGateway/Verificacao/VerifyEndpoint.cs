@@ -12,6 +12,9 @@ public static class VerifyEndpoint
     public const string Path = "/verificar";
     private const int MaxSlugLength = 40;
 
+    /// <summary>O limite do gateway para a primeira linha de um pedido, com método, endereço e fim de linha.</summary>
+    public const int MaxRequestLine = 8 * 1024;
+
     public static bool Matches(PathString path) => path.StartsWithSegments(Path);
 
     public static async Task<IResult> HandleAsync(HttpContext context, SessionVerifier verifier, GatewaySettings settings, ILogger<Program> logger)
@@ -31,7 +34,7 @@ public static class VerifyEndpoint
         {
             // Só a navegação é levada ao login: redirecionar um envio descartaria os dados em silêncio.
             return OpenedUrl(context.Request) is { } url
-                ? Results.Redirect($"{settings.PublicOrigin}/entrar?voltar={Uri.EscapeDataString(url)}")
+                ? Results.Redirect(settings.PublicOrigin + LoginPath(url))
                 : Results.StatusCode(StatusCodes.Status401Unauthorized);
         }
 
@@ -69,6 +72,13 @@ public static class VerifyEndpoint
             : null;
 
         string? Single(string name) => request.Headers[name] is [{ Length: > 0 } value] ? value : null;
+    }
+
+    /// <summary>A tela de login com o endereço de volta, ou sem ele se o envio do formulário, a linha mais longa, não coubesse.</summary>
+    private static string LoginPath(string url)
+    {
+        var path = "/entrar?voltar=" + Uri.EscapeDataString(url);
+        return $"POST {path} HTTP/1.1\r\n".Length <= MaxRequestLine ? path : "/entrar";
     }
 
     /// <summary>ASCII imprimível passa igual; o resto e o próprio <c>%</c> vão em percent-encoding de UTF-8 (ADR-27 §2.8).</summary>
