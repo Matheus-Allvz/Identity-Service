@@ -18,6 +18,8 @@ public class EntrarModel(
     /// <summary>O aviso pedido no endereço, se for um destes: o texto nunca vem de fora.</summary>
     public string? Aviso => Request.Query["aviso"].ToString() switch
     {
+        "email-novo" => "E-mail trocado. Entre com o e-mail novo e a mesma senha.",
+        "sessao-terminada" => "Sua sessão terminou. Entre de novo para continuar.",
         "senha-nova" => "Senha nova salva. Entre com ela.",
         "entrada-vencida" => "O tempo para digitar o código acabou, ou o login foi interrompido. Entre de novo com e-mail e senha.",
         "aparelho-incerto" => "O aplicativo pode já estar cadastrado. Entre com e-mail e senha e use o código dele. "

@@ -42,8 +42,7 @@ public abstract class SecondStepPageModel(IAntiforgery antiforgery, GatewaySetti
     /// </summary>
     protected async Task<IActionResult> SendAsync(PendingLogin login, string? typed, string field)
     {
-        // Os aplicativos mostram "123 456"; os códigos de recuperação têm hífen.
-        var code = string.Concat((typed ?? "").Where(c => !char.IsWhiteSpace(c) && !char.IsPunctuation(c)));
+        var code = CleanCode(typed);
         if (code.Length == 0)
         {
             return Reject(StatusCodes.Status422UnprocessableEntity, "Digite o código.", field);
@@ -95,7 +94,7 @@ public abstract class SecondStepPageModel(IAntiforgery antiforgery, GatewaySetti
 
         return limited
             ? Reject(StatusCodes.Status429TooManyRequests, login.Challenge.Enroll ? LimitReached : LimitReached + " Se continuar, use um código de recuperação.")
-            : Reject(StatusCodes.Status401Unauthorized, "Código incorreto, vencido ou já usado. Confira e tente de novo.", field);
+            : Reject(StatusCodes.Status401Unauthorized, WrongCode, field);
     }
 
     private async Task<IActionResult> FinishAsync(PendingLogin login, string code, MfaAnswer accepted)

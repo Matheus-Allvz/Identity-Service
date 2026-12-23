@@ -1,7 +1,5 @@
-using System.Net.Mail;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
-using StackExchange.Redis;
 
 namespace AuthGateway.Pages;
 
@@ -9,8 +7,8 @@ namespace AuthGateway.Pages;
 /// As três telas que gravam uma senha nova com outra prova no lugar da sessão: a senha temporária ou um código do e-mail. Todas
 /// terminam no login, sem entrar sozinhas.
 /// </summary>
-public abstract class PasswordPageModel(
-    IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser, ILogger logger) : AccessPageModel(antiforgery, settings)
+public abstract class PasswordPageModel(IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser)
+    : AccessPageModel(antiforgery, settings)
 {
     public const string Regra = "De 12 a 128 caracteres, com letra maiúscula, minúscula, número e símbolo.";
 
@@ -53,14 +51,15 @@ public abstract class PasswordPageModel(
                 : Reject(StatusCodes.Status401Unauthorized, Refusal);
         }
 
-        await CloseSessionAsync();
+        // A sessão deste navegador pode ser de outra conta, e levaria ao portal em vez do login.
+        await browser.CloseAfterChangeAsync(HttpContext);
         return Redirect(To("/entrar", "senha-nova"));
     }
 
     /// <summary>O Identity usa um código só para e-mail, senha fraca e senha repetida: aqui se escolhe o campo a apontar.</summary>
     private IActionResult RejectFormat(string proof, string password)
     {
-        if (!MailAddress.TryCreate(Email!.Trim(), out var address) || address.Address != Email.Trim())
+        if (!IsEmail(Email!))
         {
             return Reject(StatusCodes.Status422UnprocessableEntity, "Confira o e-mail.", "Email");
         }
@@ -73,21 +72,4 @@ public abstract class PasswordPageModel(
 
     private static bool FollowsRule(string password) => password.Length is >= 12 and <= 128
         && password.Any(char.IsUpper) && password.Any(char.IsLower) && password.Any(char.IsDigit) && password.Any(c => !char.IsLetterOrDigit(c));
-
-    /// <summary>
-    /// A sessão deste navegador, que pode ser de outra conta, levaria ao portal em vez do login. A senha já mudou: Redis fora não
-    /// vira erro, e a sessão da conta cai na próxima conferência.
-    /// </summary>
-    private async Task CloseSessionAsync()
-    {
-        try
-        {
-            await browser.CloseAsync(HttpContext);
-        }
-        catch (Exception ex) when (ex is RedisException or RedisTimeoutException)
-        {
-            logger.LogError("Redis fora ao encerrar a sessão depois da senha nova: {Reason}.", ex.GetType().Name);
-            SessionCookie.Delete(Response, Settings);
-        }
-    }
 }

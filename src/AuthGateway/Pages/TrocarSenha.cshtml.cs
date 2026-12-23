@@ -3,8 +3,8 @@ using Microsoft.AspNetCore.Antiforgery;
 namespace AuthGateway.Pages;
 
 /// <summary>EP-16: troca a senha temporária. O Identity recusa quem não tem uma, e a tela aponta o caminho por e-mail.</summary>
-public class TrocarSenhaModel(IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser, IIdentityClient identity, ILogger<TrocarSenhaModel> logger)
-    : PasswordPageModel(antiforgery, settings, browser, logger)
+public class TrocarSenhaModel(IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser, IIdentityClient identity)
+    : PasswordPageModel(antiforgery, settings, browser)
 {
     protected override string ProofField => "Atual";
     protected override string Refusal =>

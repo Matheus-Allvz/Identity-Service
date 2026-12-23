@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Mail;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -22,7 +23,12 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     public static readonly string[] Paths =
         ["/entrar", "/entrar/codigo", "/entrar/configurar", "/trocar-senha", "/esqueci", "/redefinir", "/convite"];
 
+    /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login.</summary>
+    public static readonly string[] AccountPaths =
+        ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo"];
+
     protected const string Unavailable = "O login está fora do ar. O problema não é o que você digitou. Tente de novo em alguns minutos.";
+    protected const string WrongCode = "Código incorreto, vencido ou já usado. Confira e tente de novo.";
 
     public string? Erro { get; private set; }
 
@@ -70,12 +76,21 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     }
 
     /// <summary>
-    /// O destino pedido, se for um só e de um projeto da pessoa; senão, o portal, com aviso se havia um pedido.
+    /// O destino pedido, se for um só e de um projeto da pessoa ou uma tela da conta; senão, o portal, com aviso se havia um
+    /// pedido.
     /// </summary>
     protected RedirectResult Follow(GatewaySession session) =>
         StringValues.IsNullOrEmpty(Voltar)
             ? Redirect("/")
+            : Voltar.Count == 1 && AccountPaths.FirstOrDefault(p => p == Voltar[0]) is { } account
+            ? Redirect(account)
             : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects, settings.CookieDomain)?.AbsoluteUri ?? "/?aviso=endereco");
+
+    protected static bool IsEmail(string typed) => MailAddress.TryCreate(typed.Trim(), out var address) && address.Address == typed.Trim();
+
+    /// <summary>Só letras e números: os aplicativos mostram "123 456", e os códigos de recuperação têm hífen.</summary>
+    protected static string CleanCode(string? typed) =>
+        string.Concat((typed ?? "").Where(c => !char.IsWhiteSpace(c) && !char.IsPunctuation(c)));
 
     protected PageResult Reject(int status, string error, string? field = null)
     {

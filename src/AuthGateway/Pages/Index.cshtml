@@ -3,15 +3,7 @@
 @{
     ViewData["Title"] = "Seus projetos";
 }
-<header class="barra">
-    <p>Portal</p>
-    <div>
-        <span>@Model.Sessao.Name</span>
-        <form method="post" action="/sair" asp-antiforgery="true">
-            <button type="submit">Sair</button>
-        </form>
-    </div>
-</header>
+<partial name="_Barra" model="Model.Sessao.Name" />
 <main class="quadro">
     <h1>Seus projetos</h1>
     @if (Model.EnderecoRecusado)

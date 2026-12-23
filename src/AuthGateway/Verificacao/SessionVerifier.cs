@@ -8,8 +8,8 @@ namespace AuthGateway.Verificacao;
 public readonly record struct VerifiedSession(GatewaySession? Session, bool Unavailable = false);
 
 /// <summary>
-/// Confere a sessão com o Identity a cada 60 s (ADR-27 §2.7). Serve ao <c>/verificar</c>, ao portal e à tela de login. Redis
-/// fora lança, e o <c>Program</c> responde <c>503</c>.
+/// Confere a sessão com o Identity a cada 60 s (ADR-27 §2.7). Serve ao <c>/verificar</c>, ao portal e à tela de login; as telas
+/// da conta conferem sempre. Redis fora lança, e o <c>Program</c> responde <c>503</c>.
 /// </summary>
 public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time)
 {
@@ -20,14 +20,18 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
     // ponytail: conferência única em memória, porque há uma instância só; com mais de uma, trocar por trava no Redis.
     private readonly ConcurrentDictionary<string, Lazy<Task<VerifiedSession>>> _running = new(StringComparer.Ordinal);
 
-    public async Task<VerifiedSession> VerifyAsync(HttpContext context)
+    /// <param name="always">
+    /// Pergunta ao Identity mesmo dentro dos 60 s: a sessão volta com o estado de agora e um token que serve para agir. Se ele
+    /// não respondeu, volta com <see cref="GatewaySession.FailedAt"/>.
+    /// </param>
+    public async Task<VerifiedSession> VerifyAsync(HttpContext context, bool always = false)
     {
         if (SessionCookie.Read(context.Request) is not { } cookie || await sessions.GetAsync(cookie, context.RequestAborted) is not { } session)
         {
             return default;
         }
 
-        if (WithoutAsking(session) is { } known)
+        if (!always && WithoutAsking(session) is { } known)
         {
             return known;
         }
@@ -35,12 +39,20 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
         // Tirados do pedido agora: a conferência pode durar mais que ele.
         var identity = context.RequestServices.GetRequiredService<IIdentityClient>();
         var clientIp = context.Connection.RemoteIpAddress!;
-        var running = _running.GetOrAdd(cookie, key => new(() => AskAsync(key, identity, clientIp)));
-        // Fechar a página cancela só esta espera; as outras requisições seguem contando com o resultado.
-        return await running.Value.WaitAsync(context.RequestAborted);
+        Lazy<Task<VerifiedSession>> mine = new(() => AskAsync(cookie, identity, clientIp, always)), running;
+        VerifiedSession result;
+        do
+        {
+            running = _running.GetOrAdd(cookie, mine);
+            // Fechar a página cancela só esta espera; as outras requisições seguem contando com o resultado.
+            result = await running.Value.WaitAsync(context.RequestAborted);
+        }
+        while (always && running != mine); // a que já corria pode ter lido antes da última mudança
+
+        return result;
     }
 
-    private async Task<VerifiedSession> AskAsync(string cookie, IIdentityClient identity, IPAddress clientIp)
+    private async Task<VerifiedSession> AskAsync(string cookie, IIdentityClient identity, IPAddress clientIp, bool always)
     {
         try
         {
@@ -50,7 +62,7 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
                 return default;
             }
 
-            if (WithoutAsking(session) is { } known)
+            if (!always && WithoutAsking(session) is { } known)
             {
                 return known;
             }
@@ -80,7 +92,8 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
 
             session = session with
             {
-                Email = account.Email, Name = account.Name, IsAdmin = account.IsAdmin, Projects = account.Projects, CheckedAt = start, FailedAt = null
+                Email = account.Email, Name = account.Name, IsAdmin = account.IsAdmin, Projects = account.Projects, CheckedAt = start, FailedAt = null,
+                MfaEnabled = account.MfaEnabled
             };
             // Falso: a pessoa saiu durante a conferência.
             return await sessions.SaveAsync(cookie, session, CancellationToken.None) ? new(session) : default;

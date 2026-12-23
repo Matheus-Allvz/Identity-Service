@@ -1,0 +1,8 @@
+@model IReadOnlyList<string>
+<p><strong>Eles não aparecem de novo.</strong> Copie-os agora para um gerenciador de senhas, ou imprima, e não os deixe só no celular.</p>
+<ol class="codigos">
+    @foreach (var codigo in Model)
+    {
+        <li><code>@codigo</code></li>
+    }
+</ol>

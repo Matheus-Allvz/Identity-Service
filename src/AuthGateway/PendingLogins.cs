@@ -8,7 +8,7 @@ namespace AuthGateway;
 public sealed record FirstAnswer(string Code, OpenedSession? Opened, IReadOnlyList<string>? RecoveryCodes);
 
 /// <summary>Um login com a senha certa à espera do segundo fator.</summary>
-public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresAt)
+public sealed class PendingLogin(MfaChallenge challenge) : ShortLived
 {
     private const int Waiting = 0, Delivered = 1, Discarded = 2;
     private int _state;
@@ -30,14 +30,12 @@ public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresA
     /// <summary>Cancelado quando o login sai da memória: a pessoa desistiu, saiu, começou outro ou o prazo acabou.</summary>
     public CancellationToken Gone => _gone.Token;
 
-    internal DateTimeOffset ExpiresAt { get; set; } = expiresAt;
-
     internal void Finish(FirstAnswer answer, Func<Task> discard) => (_discard, Answer) = (discard, answer);
 
     /// <summary>A sessão vai para o navegador. Falso: já foi encerrada.</summary>
     public bool Deliver() => Interlocked.CompareExchange(ref _state, Delivered, Waiting) != Discarded;
 
-    internal void Discard()
+    internal override void Discard()
     {
         _gone.Cancel();
         if (_discard != null && Interlocked.CompareExchange(ref _state, Discarded, Waiting) == Waiting)
@@ -51,15 +49,8 @@ public sealed class PendingLogin(MfaChallenge challenge, DateTimeOffset expiresA
 /// Os logins entre a senha e o código (ADR-27 §2.7): só na memória, sob um cookie próprio de 5 minutos, que não vale como
 /// sessão. Reiniciar o gateway os perde, e a pessoa volta ao login.
 /// </summary>
-// ponytail: em memória, porque há uma instância só; com mais de uma, precisaria de afinidade ou de guardá-los cifrados.
-public sealed class PendingLogins : IDisposable
+public sealed class PendingLogins(TimeProvider time) : ShortMemory<string, PendingLogin>(time)
 {
-    public const int Capacity = 1000;
-    public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
-
-    /// <summary>Por quanto tempo o envio repetido recebe a mesma resposta.</summary>
-    public static readonly TimeSpan RepeatWindow = TimeSpan.FromSeconds(60);
-
     // __Host-: só este endereço grava o cookie; outro subdomínio não consegue plantar um.
     private const string Name = "__Host-ma_entrada";
 
@@ -68,58 +59,29 @@ public sealed class PendingLogins : IDisposable
         Path = "/", Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = MaxAge
     };
 
-    private readonly Dictionary<string, PendingLogin> _logins = new(StringComparer.Ordinal);
-    private readonly TimeProvider _time;
-    private readonly ITimer _timer;
-
-    public PendingLogins(TimeProvider time)
-    {
-        _time = time;
-        // Segredo e códigos não ficam na memória à espera do próximo acesso.
-        _timer = time.CreateTimer(_ => Sweep(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
-    }
-
     /// <param name="since">A hora em que o login foi enviado: o prazo do gateway acaba antes do prazo do Identity.</param>
     public void Start(HttpResponse response, MfaChallenge challenge, DateTimeOffset since)
     {
         var cookie = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        Sweep();
-        lock (_logins)
-        {
-            // Só entra aqui quem acertou uma senha. Cheio, sai o que vence antes: recusar barraria todo mundo.
-            if (_logins.Count >= Capacity)
-            {
-                Remove(_logins.MinBy(l => l.Value.ExpiresAt).Key);
-            }
-
-            _logins[cookie] = new PendingLogin(challenge, since + MaxAge);
-        }
-
+        Put(cookie, new PendingLogin(challenge) { ExpiresAt = since + MaxAge });
         response.Cookies.Append(Name, cookie, Options);
     }
 
-    public PendingLogin? Find(HttpRequest request)
-    {
-        Sweep();
-        lock (_logins)
-        {
-            return SessionCookie.Read(request, Name) is { } cookie ? _logins.GetValueOrDefault(cookie) : null;
-        }
-    }
+    public PendingLogin? Find(HttpRequest request) => Get(SessionCookie.Read(request, Name) ?? "");
 
     /// <summary>Guarda a resposta de um login concluído para o envio repetido. Falso: o login já não estava aqui.</summary>
     /// <param name="discard">Encerra a sessão, se ninguém a receber até o login pendente sumir.</param>
     public bool Keep(PendingLogin login, FirstAnswer answer, Func<Task> discard)
     {
-        lock (_logins)
+        lock (Items)
         {
-            if (!_logins.ContainsValue(login))
+            if (!Items.ContainsValue(login))
             {
                 return false;
             }
 
             login.Finish(answer, discard);
-            login.ExpiresAt = _time.GetUtcNow() + RepeatWindow;
+            login.ExpiresAt = Time.GetUtcNow() + RepeatWindow;
             return true;
         }
     }
@@ -130,46 +92,9 @@ public sealed class PendingLogins : IDisposable
     /// </summary>
     public void Drop(HttpContext context)
     {
-        if (SessionCookie.Read(context.Request, Name) is not { } cookie)
+        if (SessionCookie.Read(context.Request, Name) is { } cookie && Remove(cookie))
         {
-            return;
+            context.Response.Cookies.Delete(Name, Options);
         }
-
-        lock (_logins)
-        {
-            if (!Remove(cookie))
-            {
-                return;
-            }
-        }
-
-        context.Response.Cookies.Delete(Name, Options);
-    }
-
-    public void Dispose() => _timer.Dispose();
-
-    private void Sweep()
-    {
-        lock (_logins)
-        {
-            foreach (var (cookie, login) in _logins)
-            {
-                if (login.ExpiresAt <= _time.GetUtcNow())
-                {
-                    Remove(cookie); // o Dictionary permite tirar itens durante a leitura
-                }
-            }
-        }
-    }
-
-    private bool Remove(string cookie)
-    {
-        if (!_logins.Remove(cookie, out var login))
-        {
-            return false;
-        }
-
-        login.Discard();
-        return true;
     }
 }

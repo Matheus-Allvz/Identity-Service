@@ -1,0 +1,26 @@
+@page "/conta/codigos"
+@model ContaCodigosModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro != null ? "Erro nos códigos de recuperação" : Model.CodigosDeRecuperacao != null ? "Guarde os códigos de recuperação" : "Novos códigos de recuperação";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.CodigosDeRecuperacao != null)
+{
+    <h1>Guarde estes códigos</h1>
+    <p>Os antigos não valem mais. Se você perder o celular, cada código abaixo serve para entrar uma vez.</p>
+    <partial name="_Codigos" model="Model.CodigosDeRecuperacao" />
+    <p><a class="botao" href="/conta">Já guardei, voltar para Minha conta</a></p>
+}
+else
+{
+    <h1>Novos códigos de recuperação</h1>
+    <p>Você recebe 10 códigos novos, e todos os antigos param de valer, também os que ainda não usou.</p>
+    <partial name="_ErroGeral" />
+    <form method="post">
+        <partial name="_Campo" model='Model.Campo("Senha", "Senha atual", "current-password", "password", foco: true)' />
+        <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo", "one-time-code", dica: "Os 6 números que ele mostra agora, ou um código de recuperação.")' />
+        <button type="submit">Gerar novos códigos</button>
+    </form>
+    <partial name="_VoltarConta" />
+}

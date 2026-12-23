@@ -651,6 +651,19 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.Equal(10, Recuperacao(await navegador.PreencherAsync(url, tela, ("Codigo", codigo))).Length);
     }
 
+    [Fact]
+    public async Task Verify_sem_resposta_nao_fala_em_aplicativo_cadastrado()
+    {
+        await CriarComSegundoFatorAsync();
+        var navegador = Abrir(SegundoFator.NovoIp());
+        var url = await SenhaCertaAsync(navegador, Admin);
+        var tela = await navegador.GetAsync(url);
+        Ponte.Fora = _ => true;
+        Assert.Equal(503, (await navegador.PreencherAsync(url, tela, ("Codigo", "123456"))).Status);
+        Ponte.Fora = _ => false;
+        Assert.Equal(401, (await navegador.PreencherAsync(url, tela, ("Codigo", "123456"))).Status);
+    }
+
     /// <summary>
     /// O login vence entre a procura e a entrega. O instante é curto demais para acertar de fora: o encerramento é chamado
     /// direto, com o login ainda na tabela.

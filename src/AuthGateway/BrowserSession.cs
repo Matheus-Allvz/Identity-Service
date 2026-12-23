@@ -8,8 +8,8 @@ public sealed record OpenedSession(GatewaySession Session, string Cookie);
 
 /// <summary>Abre e encerra a sessão do navegador, no gateway e no Identity juntos.</summary>
 public sealed class BrowserSession(
-    IIdentityClient identity, IGatewaySessions sessions, PendingLogins pendings, GatewaySettings settings, TimeProvider time,
-    ILogger<BrowserSession> logger)
+    IIdentityClient identity, IGatewaySessions sessions, PendingLogins pendings, AccountChanges changes, GatewaySettings settings,
+    TimeProvider time, ILogger<BrowserSession> logger)
 {
     /// <summary>
     /// O fim de todo login. Com os tokens já há uma sessão aberta no Identity: ou ela vira uma do gateway, no lugar da que o
@@ -28,7 +28,8 @@ public sealed class BrowserSession(
         }
 
         var session = new GatewaySession(account.UserId, account.Email, account.Name, account.IsAdmin,
-            tokens.AccessToken, tokens.AccessExpiresAt, tokens.RefreshToken, account.Projects, CheckedAt: now, CreatedAt: now);
+            tokens.AccessToken, tokens.AccessExpiresAt, tokens.RefreshToken, account.Projects, CheckedAt: now, CreatedAt: now,
+            MfaEnabled: account.MfaEnabled);
         GatewaySession? previous = null;
         try
         {
@@ -37,6 +38,7 @@ public sealed class BrowserSession(
             {
                 previous = await sessions.GetAsync(oldCookie, CancellationToken.None);
                 await sessions.DeleteAsync(oldCookie, CancellationToken.None);
+                changes.Drop(oldCookie);
             }
 
             return new(IdentityStatus.Ok, new OpenedSession(session, await sessions.CreateAsync(session, CancellationToken.None)));
@@ -56,8 +58,8 @@ public sealed class BrowserSession(
     }
 
     /// <summary>
-    /// Encerra a sessão deste navegador, se houver, e esquece o login pendente, com os códigos dele. Redis fora lança, e o cookie
-    /// da sessão fica: sem ele, ninguém mais a encerraria.
+    /// Encerra a sessão deste navegador, se houver, e esquece o que só estava na memória: o login pendente e as mudanças na
+    /// conta, com os códigos deles. Redis fora lança, e o cookie da sessão fica: sem ele, ninguém mais a encerraria.
     /// </summary>
     public async Task CloseAsync(HttpContext context)
     {
@@ -67,12 +69,32 @@ public sealed class BrowserSession(
             return;
         }
 
+        changes.Drop(cookie);
         var session = await sessions.GetAsync(cookie, CancellationToken.None);
+        if (session == null)
+        {
+            return; // já tinha terminado; o cookie do navegador pode ser de uma nova, aberta em outra aba durante este pedido
+        }
+
         await sessions.DeleteAsync(cookie, CancellationToken.None);
         SessionCookie.Delete(context.Response, settings);
-        if (session != null)
+        await EndAsync(session, context.Connection.RemoteIpAddress!);
+    }
+
+    /// <summary>
+    /// A sessão deste navegador depois de uma mudança que já valeu no Identity. Redis fora não vira erro: a sessão da conta cai
+    /// na próxima conferência.
+    /// </summary>
+    public async Task CloseAfterChangeAsync(HttpContext context)
+    {
+        try
         {
-            await EndAsync(session, context.Connection.RemoteIpAddress!);
+            await CloseAsync(context);
+        }
+        catch (Exception ex) when (ex is RedisException or RedisTimeoutException)
+        {
+            logger.LogError("Redis fora ao encerrar a sessão depois de uma mudança na conta: {Reason}.", ex.GetType().Name);
+            SessionCookie.Delete(context.Response, settings);
         }
     }
 

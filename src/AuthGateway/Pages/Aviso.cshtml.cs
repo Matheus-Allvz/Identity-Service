@@ -10,7 +10,7 @@ namespace AuthGateway.Pages;
 [IgnoreAntiforgeryToken]
 public class AvisoModel(GatewaySettings settings) : PageModel
 {
-    /// <summary>De volta à tela de acesso que falhou, com o endereço pedido; senão, o portal.</summary>
+    /// <summary>De volta à tela de acesso ou da conta que falhou, com o endereço pedido; senão, o portal.</summary>
     public string Volta { get; private set; } = "/";
 
     public bool TentarDeNovo { get; private set; }
@@ -29,7 +29,7 @@ public class AvisoModel(GatewaySettings settings) : PageModel
         }
 
         var failed = HttpContext.Features.Get<IStatusCodeReExecuteFeature>();
-        if (AccessPageModel.Paths.FirstOrDefault(p => p.Equals(failed?.OriginalPath, StringComparison.OrdinalIgnoreCase)) is { } access)
+        if (AccessPageModel.Paths.Concat(AccessPageModel.AccountPaths).FirstOrDefault(p => p.Equals(failed?.OriginalPath, StringComparison.OrdinalIgnoreCase)) is { } access)
         {
             (Volta, TentarDeNovo) = (access + failed!.OriginalQueryString, true);
         }

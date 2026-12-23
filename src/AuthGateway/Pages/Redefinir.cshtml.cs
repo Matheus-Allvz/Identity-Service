@@ -3,8 +3,8 @@ using Microsoft.AspNetCore.Antiforgery;
 namespace AuthGateway.Pages;
 
 /// <summary>EP-25: senha nova com o código pedido em <c>/esqueci</c>.</summary>
-public class RedefinirModel(IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser, IIdentityClient identity, ILogger<RedefinirModel> logger)
-    : PasswordPageModel(antiforgery, settings, browser, logger)
+public class RedefinirModel(IAntiforgery antiforgery, GatewaySettings settings, BrowserSession browser, IIdentityClient identity)
+    : PasswordPageModel(antiforgery, settings, browser)
 {
     protected override string Refusal =>
         "E-mail ou código incorretos, ou o código venceu ou já foi usado. Confira o e-mail mais recente ou peça outro código.";

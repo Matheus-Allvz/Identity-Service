@@ -11,9 +11,6 @@ public class ConfigurarModel(IAntiforgery antiforgery, GatewaySettings settings,
     /// <summary>Nulo: o Identity não respondeu, e a tela só tem o erro.</summary>
     public MfaEnrollment? Cadastro { get; private set; }
 
-    /// <summary>A chave em grupos de quatro, para digitar.</summary>
-    public string Chave => string.Join(' ', Cadastro!.Secret.Chunk(4).Select(c => new string(c)));
-
     public async Task<IActionResult> OnGetAsync() =>
         Locate(enroll: true, out var login)
         // Concluído: os códigos de recuperação não aparecem de novo.

@@ -8,7 +8,7 @@ public enum IdentityStatus
 {
     Ok,
 
-    /// <summary>O Identity respondeu que não (<c>401</c>, <c>403</c> ou pedido inválido): credencial, conta ou sessão que não vale.</summary>
+    /// <summary>O Identity respondeu que não (<c>401</c>, <c>403</c>, pedido inválido ou regra da conta): o <c>code</c> diz o motivo.</summary>
     Refused,
 
     /// <summary>Não houve resposta que sirva: erro de rede, prazo estourado, 5xx ou resposta fora do contrato.</summary>
@@ -34,7 +34,12 @@ public sealed record MfaEnrollment(string Secret, string Uri);
 /// <param name="RecoveryCodes">Só quando o código confirmou um cadastro; o Identity os mostra uma vez.</param>
 public sealed record MfaAnswer(SessionTokens Tokens, IReadOnlyList<string>? RecoveryCodes);
 
-public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmin, IReadOnlyList<ProjectView> Projects);
+public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmin, IReadOnlyList<ProjectView> Projects, bool MfaEnabled);
+
+/// <summary>Uma sessão aberta no Identity.</summary>
+/// <param name="LastUsedAt">A última renovação do token de acesso, que dura 15 minutos.</param>
+/// <param name="OriginIp">De onde a pessoa entrou.</param>
+public sealed record OpenSession(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt, string? OriginIp, bool Current);
 
 /// <summary>As rotas do Identity que o gateway usa. O IP do cliente é obrigatório: é por ele que o Identity conta as tentativas.</summary>
 public interface IIdentityClient
@@ -65,13 +70,46 @@ public interface IIdentityClient
     Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct);
 
     Task<IdentityStatus> LogoutAsync(string accessToken, IPAddress clientIp, CancellationToken ct);
+
+    // As da própria conta: quem age e sobre quem saem da sessão, nunca do que a pessoa enviou. As que mudam algo não têm
+    // cancelamento: a mudança pode já ter valido, e a resposta traz o que não se repete.
+
+    /// <summary>EP-40.</summary>
+    Task<IdentityResult<IReadOnlyList<OpenSession>>> GetSessionsAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-41.</summary>
+    Task<IdentityResult<string>> RevokeSessionAsync(GatewaySession session, Guid sessionId, IPAddress clientIp);
+
+    /// <summary>EP-55: o segredo do aparelho novo. <paramref name="code"/>: do segundo fator atual, se a conta tem um.</summary>
+    Task<IdentityResult<MfaEnrollment>> EnrollDeviceAsync(GatewaySession session, string password, string? code, IPAddress clientIp);
+
+    /// <summary>EP-55: o aparelho novo passa a valer. Devolve os códigos de recuperação.</summary>
+    Task<IdentityResult<IReadOnlyList<string>>> ConfirmDeviceAsync(GatewaySession session, string code, IPAddress clientIp);
+
+    /// <summary>EP-58.</summary>
+    Task<IdentityResult<IReadOnlyList<string>>> RenewRecoveryCodesAsync(GatewaySession session, string password, string code, IPAddress clientIp);
+
+    /// <summary>EP-58.</summary>
+    Task<IdentityResult<string>> DisableMfaAsync(GatewaySession session, string password, string code, IPAddress clientIp);
+
+    /// <summary>EP-34: o código vai para o endereço novo.</summary>
+    Task<IdentityResult<string>> RequestEmailChangeAsync(GatewaySession session, string email, string password, IPAddress clientIp);
+
+    /// <summary>EP-35: troca o e-mail e encerra todas as sessões da conta.</summary>
+    Task<IdentityResult<string>> ConfirmEmailChangeAsync(GatewaySession session, string code, IPAddress clientIp);
 }
 
 public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
 {
     public const string InvalidFormat = "ERR-VAL-003";
     public const string LimitReached = "ERR-REQ-005";
+    public const string InvalidRequest = "ERR-VAL-001";
+    public const string WrongPassword = "ERR-AUTH-001";
     public const string PasswordChangeRequired = "ERR-AUTH-011";
+    public const string WrongCode = "ERR-AUTH-012";
+    public const string AlreadyInUse = "ERR-CTX-005";
+    public const string UnknownSession = "ERR-CTX-008";
+    public const string ProtectedAccount = "ERR-CTX-009";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -84,9 +122,11 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     private sealed record MfaBody(bool MfaRequired = false, string? MfaToken = null, bool Enroll = false);
     private sealed record EnrollmentBody(string SecretBase32, string OtpauthUri);
     private sealed record RecoveryBody(List<string>? RecoveryCodes = null);
-    private sealed record UserBody(Guid Id, string Email, string Name, string PlatformRole);
+    private sealed record UserBody(Guid Id, string Email, string Name, string PlatformRole, bool MfaEnabled = false);
     private sealed record ProjectsBody(UserBody User, List<ProjectBody> Projects);
     private sealed record ProjectBody(string Slug, string Name, string Icon, string Role, string? Url = null);
+    private sealed record SessionsBody(List<SessionBody> Items);
+    private sealed record SessionBody(Guid SessionId, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt, bool Current, string? OriginIp = null);
     private sealed record ProblemBody(string? Code = null);
 
     public Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct)
@@ -99,11 +139,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     }
 
     public Task<IdentityResult<MfaEnrollment>> EnrollAsync(MfaChallenge challenge, IPAddress clientIp, CancellationToken ct) =>
-        SendAsync(HttpMethod.Post, "/api/v1/auth/mfa/enroll", new { mfa_token = challenge.Token }, null, clientIp, 5, json =>
-        {
-            var (secret, uri) = Read<EnrollmentBody>(json);
-            return new MfaEnrollment(secret, uri);
-        }, ct);
+        SendAsync(HttpMethod.Post, "/api/v1/auth/mfa/enroll", new { mfa_token = challenge.Token }, null, clientIp, 5, ReadEnrollment, ct);
 
     public Task<IdentityResult<MfaAnswer>> SendCodeAsync(MfaChallenge challenge, string code, IPAddress clientIp, CancellationToken ct)
     {
@@ -146,7 +182,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
                 }
             }
 
-            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", valid);
+            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", valid, user.MfaEnabled);
         }, ct);
 
     public Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct)
@@ -158,6 +194,46 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
     public async Task<IdentityStatus> LogoutAsync(string accessToken, IPAddress clientIp, CancellationToken ct) =>
         (await SendAsync(HttpMethod.Post, "/api/v1/auth/logout", null, accessToken, clientIp, 5, _ => "", ct)).Status;
+
+    public Task<IdentityResult<IReadOnlyList<OpenSession>>> GetSessionsAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<OpenSession>>(HttpMethod.Get, Own(session, "sessions"), null, session.AccessToken, clientIp, 5,
+            json => [.. Read<SessionsBody>(json).Items.Select(s => new OpenSession(s.SessionId, s.CreatedAt, s.LastUsedAt, s.OriginIp, s.Current))], ct);
+
+    public Task<IdentityResult<string>> RevokeSessionAsync(GatewaySession session, Guid sessionId, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, Own(session, $"sessions/{sessionId:D}"), null, session, clientIp, _ => "");
+
+    public Task<IdentityResult<MfaEnrollment>> EnrollDeviceAsync(GatewaySession session, string password, string? code, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, OwnMfa + "/enroll", code == null ? new { password } : new { password, code }, session, clientIp, ReadEnrollment);
+
+    public Task<IdentityResult<IReadOnlyList<string>>> ConfirmDeviceAsync(GatewaySession session, string code, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, OwnMfa + "/confirm", new { code }, session, clientIp, ReadRecoveryCodes);
+
+    public Task<IdentityResult<IReadOnlyList<string>>> RenewRecoveryCodesAsync(GatewaySession session, string password, string code, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, OwnMfa + "/recovery-codes", new { password, code }, session, clientIp, ReadRecoveryCodes);
+
+    public Task<IdentityResult<string>> DisableMfaAsync(GatewaySession session, string password, string code, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, OwnMfa, new { password, code }, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> RequestEmailChangeAsync(GatewaySession session, string email, string password, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, Own(session, "email-change"), new { new_email = email, current_password = password }, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> ConfirmEmailChangeAsync(GatewaySession session, string code, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, Own(session, "email-change/confirm"), new { code }, session, clientIp, _ => "");
+
+    private const string OwnMfa = "/api/v1/auth/me/mfa";
+
+    private static string Own(GatewaySession session, string path) => $"/api/v1/users/{session.UserId:D}/{path}";
+
+    private Task<IdentityResult<T>> ActAsync<T>(HttpMethod method, string path, object? body, GatewaySession session, IPAddress clientIp, Func<string, T> read)
+        where T : class => SendAsync(method, path, body, session.AccessToken, clientIp, 10, read, CancellationToken.None);
+
+    private static MfaEnrollment ReadEnrollment(string json)
+    {
+        var (secret, uri) = Read<EnrollmentBody>(json);
+        return new MfaEnrollment(secret, uri);
+    }
+
+    private static IReadOnlyList<string> ReadRecoveryCodes(string json) => Read<RecoveryBody>(json).RecoveryCodes ?? throw new JsonException();
 
     /// <summary>A validade conta do início da chamada: a demora da rede nunca a estica.</summary>
     private static SessionTokens ReadTokens(string json, DateTimeOffset start)
@@ -214,7 +290,8 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
             var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
             code = ReadCode(json);
             if (refused || response.StatusCode < HttpStatusCode.InternalServerError && code != null
-                && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)))
+                && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)
+                    || code is AlreadyInUse or UnknownSession or ProtectedAccount))
             {
                 return new(IdentityStatus.Refused, Code: code);
             }

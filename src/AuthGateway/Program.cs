@@ -37,6 +37,7 @@ public class Program
         builder.Services.AddSingleton<IGatewaySessions, GatewaySessions>();
         builder.Services.AddSingleton<SessionVerifier>();
         builder.Services.AddSingleton<PendingLogins>();
+        builder.Services.AddSingleton<AccountChanges>();
         builder.Services.AddScoped<BrowserSession>();
         builder.Services.AddHttpClient<IIdentityClient, IdentityClient>(c =>
                 (c.BaseAddress, c.Timeout, c.MaxResponseContentBufferSize) = (settings.IdentityUrl, Timeout.InfiniteTimeSpan, 1024 * 1024))
