@@ -83,6 +83,52 @@ public class SslModeESchemaTests
         Assert.DoesNotContain("u:p@", ex.Message);
     }
 
+    [Theory]
+    [InlineData("?sslrootcert=/ca.pem")]
+    [InlineData("?sslmode=require&options=-csearch_path%3Doutro")]
+    [InlineData("?ssl%20mode=require")]
+    [InlineData("?require")]
+    public void DatabaseUrl_ParametroDesconhecido_FalhaSemMostrarASenha(string query)
+    {
+        var ex = Assert.Throws<FormatException>(() => ResolveUrl(query));
+        Assert.Contains("DATABASE_URL", ex.Message);
+        Assert.Contains("sslmode", ex.Message);
+        Assert.DoesNotContain("u:p@", ex.Message);
+        Assert.DoesNotContain(query, ex.Message);
+    }
+
+    [Fact]
+    public void DatabaseUrl_ApplicationName_ChegaAConexao() => Assert.Equal("portal", new NpgsqlConnectionStringBuilder(
+        EnvironmentConfigResolver.ResolvePostgresConnectionString(Config(("DATABASE_URL", "postgres://u:p@db.example.test/db?application_name=portal")))!).ApplicationName);
+
+    // ---- nome de DB_SCHEMA ----
+
+    [Theory]
+    [InlineData("Usuarios")] // o banco procuraria "usuarios"
+    [InlineData("meu-schema")]
+    [InlineData("1schema")]
+    [InlineData("a b")]
+    [InlineData("a,b")]
+    [InlineData("usuários")]
+    [InlineData("\"usuarios\"")]
+    [InlineData("usuarios\npublic")]
+    [InlineData("a234567890123456789012345678901234567890123456789012345678901234")] // 64: o banco corta em 63
+    public void DbSchema_QueOBancoNaoUsariaIgual_Falha(string schema)
+    {
+        foreach (var origem in new[] { ("DB_HOST", "db.example.test"), ("DATABASE_URL", "postgres://u:p@db.example.test/db") })
+        {
+            var ex = Assert.Throws<FormatException>(() => EnvironmentConfigResolver.ResolvePostgresConnectionString(Config(origem, ("DB_SCHEMA", schema))));
+            Assert.Contains("DB_SCHEMA", ex.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData("usuarios")]
+    [InlineData("_identidade_2")]
+    [InlineData(" usuarios ")] // aparado, como as outras variáveis
+    [InlineData("a23456789012345678901234567890123456789012345678901234567890123")]
+    public void DbSchema_Simples_Vale(string schema) => Assert.Equal($"{schema.Trim()},public", Resolve(("DB_SCHEMA", schema)).SearchPath);
+
     // ---- Schema inexistente ----
 
     [Fact(Timeout = 120000)]
