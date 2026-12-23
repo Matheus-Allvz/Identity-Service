@@ -105,7 +105,7 @@ public class M02RevogarSessoesTests
     private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? Guid.NewGuid(), PlatformRole: role)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? _fixture.OpenSession(userId), PlatformRole: role)).AccessToken;
     }
 
     private static async Task<HttpResponseMessage> Delete(HttpClient client, string bearer, Guid target, Guid? session = null)
@@ -225,7 +225,7 @@ public class M02RevogarSessoesTests
         await using var factory = Criar();
         var client = factory.CreateClient();
 
-        var all = await Delete(client, Token(titular), titular);
+        var all = await Delete(client, Token(titular, familyId: b), titular);
         Assert.Equal(HttpStatusCode.OK, all.StatusCode);
         Assert.Equal(2, JsonDocument.Parse(await all.Content.ReadAsStringAsync()).RootElement.GetProperty("sessions_revoked").GetInt32());
         Assert.Equal(("REVOKED", "REVOKED"), (await StatusOfAsync(a), await StatusOfAsync(b)));

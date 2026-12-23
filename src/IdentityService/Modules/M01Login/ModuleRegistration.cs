@@ -65,6 +65,7 @@ public static class ModuleRegistration
         app.MapPasswordReset();
 
         var admin = app.MapAdministration();
+        admin.MapGet(CreateUserEndpoint.Path, ListUsersEndpoint.HandleAsync);
         admin.MapPost(CreateUserEndpoint.Path, CreateUserEndpoint.HandleAsync);
         admin.MapPost(ResendInviteEndpoint.Path, ResendInviteEndpoint.HandleAsync);
         admin.MapPost(ReissueTemporaryPasswordEndpoint.Path, ReissueTemporaryPasswordEndpoint.HandleAsync);

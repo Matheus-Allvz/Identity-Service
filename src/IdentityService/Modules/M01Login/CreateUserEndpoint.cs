@@ -39,11 +39,10 @@ public static class CreateUserEndpoint
         var root = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys);
 
         var rawEmail = StrictJson.ReadString(root, "email");
-        var name = StrictJson.ReadString(root, "name").Trim();
+        var name = StrictJson.ReadName(root);
         var rawRole = StrictJson.ReadString(root, "platform_role");
 
-        if (name.Length is < 2 or > 160 ||
-            rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN)))
+        if (rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN)))
         {
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }

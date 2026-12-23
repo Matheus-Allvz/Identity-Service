@@ -19,7 +19,7 @@ namespace IdentityService.Tests;
 
 /// <summary>
 /// Teste de arquitetura da autorização (ADR-27 §2.2): toda rota registrada no serviço, de leitura ou de escrita, está
-/// no grupo de administração, ou o handler chama <c>WriteGuard.RequireSelf</c>, ou está na lista fechada das anônimas e
+/// no grupo de administração, ou o handler chama <c>WriteGuard.RequireSelfAsync</c>, ou está na lista fechada das anônimas e
 /// das que agem só sobre a própria sessão. Rota nova fora disso quebra este teste.
 /// </summary>
 [Trait("Fase", "GestaoUsuarios")]
@@ -36,7 +36,7 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
     ];
 
     // Exigem token e agem só sobre ele ou sobre a sessão dele: não há alvo a autorizar.
-    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "POST /api/v1/auth/logout"];
+    private static readonly string[] OwnSessionRoutes = ["GET /api/v1/auth/me", "GET /api/v1/auth/me/projects", "POST /api/v1/auth/logout"];
 
     private static readonly string[] OwnerRoutes =
     [
@@ -46,7 +46,7 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
         "POST /api/v1/users/{user_id}/email-change", "POST /api/v1/users/{user_id}/email-change/confirm",
     ];
 
-    private static readonly Regex CallsRequireSelf = new(@"WriteGuard\.RequireSelf\(", RegexOptions.Compiled);
+    private static readonly Regex CallsRequireSelf = new(@"await WriteGuard\.RequireSelfAsync\(httpContext, ", RegexOptions.Compiled);
 
     private readonly TestSigningKey _signingKey = new("key-2026-01");
 
@@ -133,7 +133,8 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
     }
 
     [Theory]
-    [InlineData("var isSelf = WriteGuard.RequireSelf(authContext, userId, allowPlatformAdmin: true);", true)]
+    [InlineData("var isSelf = await WriteGuard.RequireSelfAsync(httpContext, userId, allowPlatformAdmin: true);", true)]
+    [InlineData("_ = WriteGuard.RequireSelfAsync(httpContext, userId, allowPlatformAdmin: true);", false)]
     [InlineData("var isSelf = authContext.UserId == userId;", false)]
     public void Detector_reconhece_o_guarda(string code, bool expected) =>
         Assert.Equal(expected, CallsRequireSelf.IsMatch(code));

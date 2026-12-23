@@ -44,7 +44,6 @@ public class M01RegraStatusContaTests
     public void P2_conta_falha_de_senha(UserStatus status, bool expected)
     {
         Assert.Equal(expected, AccountStatusRule.CountsPasswordFailure(status));
-        Assert.Equal(expected, Eval(AccountStatusRule.CountsPasswordFailureFilter(), status));
     }
 
     // Pergunta 3: renova / troca contexto / impersonation / CheckUserAsync?
@@ -68,7 +67,6 @@ public class M01RegraStatusContaTests
     public void P4_recebe_codigo(UserStatus status, bool expected)
     {
         Assert.Equal(expected, AccountStatusRule.CanReceiveCode(status));
-        Assert.Equal(expected, Eval(AccountStatusRule.CanReceiveCodeFilter(), status));
     }
 
     // Pergunta 5: pode ser reativado por PATCH de status, reemissão, reset, destravamento?

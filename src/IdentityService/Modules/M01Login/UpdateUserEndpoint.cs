@@ -1,11 +1,11 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 
 namespace IdentityService.Modules.M01Login;
 
@@ -15,9 +15,6 @@ namespace IdentityService.Modules.M01Login;
 /// </summary>
 public static class UpdateUserEndpoint
 {
-    public const int MinNameLength = 2;
-    public const int MaxNameLength = 160;
-
     public static async Task<IResult> HandleAsync(
         string user_id,
         HttpContext httpContext,
@@ -35,13 +32,11 @@ public static class UpdateUserEndpoint
         var name = await ReadNameAsync(httpContext.Request, cancellationToken);
 
         // C14: nem titular nem PLATFORM_ADMIN → 403 (AC-007.11).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var user = await dbContext.UserAccounts
-            .FromSql($"SELECT * FROM user_account WHERE id = {targetUserId} FOR UPDATE")
-            .SingleOrDefaultAsync(cancellationToken);
+        var user = await dbContext.LockUserAccountAsync(targetUserId, cancellationToken);
         // Conta inexistente ou excluída → 404 (C1, linha 6).
         if (user is null || !AccountStatusRule.AppearsInListing(user.Status))
         {
@@ -78,7 +73,7 @@ public static class UpdateUserEndpoint
         });
     }
 
-    /// <summary>Corpo estrito <c>{"name": string}</c>, com trim, 2 a 160 caracteres; outra chave (inclusive <c>email</c>) → 400.</summary>
+    /// <summary>Corpo estrito <c>{"name": string}</c>, na regra de <see cref="StrictJson.ReadName"/>; outra chave (inclusive <c>email</c>) → 400.</summary>
     private static async Task<string> ReadNameAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(request.Body, leaveOpen: true);
@@ -86,18 +81,14 @@ public static class UpdateUserEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
+            using var doc = StrictJson.Parse(jsonText);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
             {
                 var props = root.EnumerateObject().ToList();
-                if (props.Count == 1 && props[0].Name == "name" && props[0].Value.ValueKind == JsonValueKind.String)
+                if (props.Count == 1 && props[0].Name == "name")
                 {
-                    var name = props[0].Value.GetString()!.Trim();
-                    if (name.Length is >= MinNameLength and <= MaxNameLength && !name.Contains('\0'))
-                    {
-                        return name;
-                    }
+                    return StrictJson.ReadName(root);
                 }
             }
         }

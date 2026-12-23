@@ -1,21 +1,15 @@
-using IdentityService.Modules.M00Transversal.Errors;
-
 namespace IdentityService.Modules.M00Transversal.Auth;
 
 /// <summary>
-/// Filtro das rotas de administração (ADR-27 §2.2): sem token, <c>401 ERR-AUTH-002</c>; sem o papel
-/// <c>PLATFORM_ADMIN</c> no token, <c>403 ERR-CTX-007</c>. Tudo antes de o handler ler caminho ou corpo. Também entra
-/// como metadado da rota, para os testes acharem o grupo.
+/// Filtro das rotas de administração (ADR-27 §2.2): aplica <see cref="WriteGuard.RequirePlatformAdminAsync"/> antes de o
+/// handler ler caminho ou corpo. Também entra como metadado da rota, para os testes acharem o grupo.
 /// </summary>
 public sealed class RequirePlatformAdmin : IEndpointFilter
 {
-    public ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        var auth = context.HttpContext.RequestServices.GetRequiredService<IAuthContext>();
-        if (!auth.IsAuthenticated)
-            throw new ApiErrorException("ERR-AUTH-002", "Token de acesso ausente, inválido, expirado ou revogado");
-        WriteGuard.RequirePlatformAdmin(auth);
-        return next(context);
+        await WriteGuard.RequirePlatformAdminAsync(context.HttpContext);
+        return await next(context);
     }
 }
 

@@ -92,7 +92,7 @@ public class M02ListarSessoesTests
     private string Token(Guid userId, PlatformRole role = PlatformRole.NONE, Guid? familyId = null)
     {
         var issuer = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build());
-        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? Guid.NewGuid(), PlatformRole: role)).AccessToken;
+        return issuer.Issue(new AccessTokenClaims(Sub: userId, FamilyId: familyId ?? _fixture.OpenSession(userId), PlatformRole: role)).AccessToken;
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> Listar(HttpClient client, string? bearer, Guid target)

@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -18,6 +19,7 @@ using IdentityService.Acceptance.Infrastructure;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Redis;
 using IdentityService.Modules.M02Refresh.Interface;
+using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 
 namespace IdentityService.Acceptance;
@@ -720,9 +722,12 @@ public sealed class F01AceitacaoTests : IAsyncLifetime
             "CONSUMED", agora.AddDays(7), agora.AddMinutes(-20), consumedAt: agora.AddMinutes(-15));
 
         // Executa revogação diretamente ou via DI
-        var sessionStore = ServiceReflectionHelper.ObterServicoPorNome(_fixture.Factory.Services, "ISessionStore");
+        await using var scope = _fixture.Factory.Services.CreateAsyncScope();
+        var sessionStore = ServiceReflectionHelper.ObterServicoPorNome(scope.ServiceProvider, "ISessionStore");
         if (sessionStore != null)
         {
+            // A revogação trava a conta e exige a transação de quem chama.
+            await using var tx = await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().Database.BeginTransactionAsync();
             var res1 = Convert.ToInt32(await ServiceReflectionHelper.InvocarMetodoAsync(sessionStore, "RevokeFamilyAsync", familyId, CancellationToken.None));
             Assert.Equal(3, res1);
 

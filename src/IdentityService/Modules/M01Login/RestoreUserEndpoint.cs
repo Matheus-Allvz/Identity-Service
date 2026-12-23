@@ -42,6 +42,7 @@ public static class RestoreUserEndpoint
         await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
 
         var result = await lifecycleWriter.RestoreAsync(targetUserId, cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store";
         switch (result.Outcome)
         {
             case AccountRestoreOutcome.NotFound:

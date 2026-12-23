@@ -31,6 +31,8 @@ public class M00GestaoUsuariosCatalogosTests
         AuditEventType.EMAIL_CHANGE_REQUESTED, AuditEventType.USER_UNLOCKED, AuditEventType.SESSION_REVOKED,
         AuditEventType.SESSIONS_LISTED, AuditEventType.INVITE_SENT, AuditEventType.INVITE_ACCEPTED,
         AuditEventType.ANONYMIZATION_REQUESTED, AuditEventType.USER_ANONYMIZED, AuditEventType.DATA_EXPORTED,
+        AuditEventType.PROJECT_CREATED, AuditEventType.PROJECT_UPDATED, AuditEventType.PROJECT_STATUS_CHANGED,
+        AuditEventType.PROJECT_ACCESS_GRANTED, AuditEventType.PROJECT_ACCESS_ROLE_CHANGED, AuditEventType.PROJECT_ACCESS_REMOVED,
     ];
 
     // ---------- ERR-CTX-009 ----------

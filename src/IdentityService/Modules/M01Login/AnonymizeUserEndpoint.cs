@@ -1,11 +1,13 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
+using IdentityService.Modules.M05Acessos;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -59,6 +61,7 @@ public static partial class AnonymizeUserEndpoint
 
         var alreadyAnonymized = await dbContext.UserAccounts.AsNoTracking()
             .AnyAsync(u => u.Id == targetUserId && u.AnonymizedAt != null, cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store";
         if (alreadyAnonymized)
             return Results.NoContent();
 
@@ -83,6 +86,8 @@ public static partial class AnonymizeUserEndpoint
         await dbContext.RefreshTokens.Where(r => r.UserId == targetUserId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.OriginIp, (string?)null), cancellationToken);
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
+
+        await ProjectAccessEndpoints.RemoveAllAsync(dbContext, auditLog, targetUserId, actorUserId, cancellationToken);
 
         // Passo 5: função de banco (IP 0.0.0.0 só nas linhas da pessoa, chaves pessoais fora, nenhuma linha apagada).
         await dbContext.Database.ExecuteSqlAsync($"SELECT anonymize_user_audit({targetUserId})", cancellationToken);
@@ -114,7 +119,7 @@ public static partial class AnonymizeUserEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(text);
+            using var doc = StrictJson.Parse(text);
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
                 var props = doc.RootElement.EnumerateObject().ToList();

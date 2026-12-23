@@ -73,7 +73,7 @@ public class M11EsquemaTests
                     return Convert.ToString(await cmd.ExecuteScalarAsync())!;
                 }
 
-                Assert.Equal("__EFMigrationsHistory,auth_audit_log,refresh_token,user_account", await ScalarAsync(
+                Assert.Equal("__EFMigrationsHistory,auth_audit_log,project,project_access,refresh_token,user_account", await ScalarAsync(
                     "SELECT string_agg(tablename, ',' ORDER BY tablename COLLATE \"C\") FROM pg_tables WHERE schemaname = 'public'"));
                 Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_policies"));
                 Assert.Equal("0", await ScalarAsync("SELECT count(*) FROM pg_class WHERE relrowsecurity OR relforcerowsecurity"));
@@ -89,11 +89,13 @@ public class M11EsquemaTests
                 Assert.Equal("fk_auth_audit_log_actor_user_id,fk_auth_audit_log_user_id", await ScalarAsync(
                     "SELECT string_agg(conname, ',' ORDER BY conname) FROM pg_constraint WHERE contype = 'f' AND conrelid = 'auth_audit_log'::regclass"));
 
-                // Papel da aplicação: existe, sem DELETE em tabela nenhuma e sem UPDATE na auditoria
+                // Papel da aplicação: existe, DELETE só em project_access (e nela só o papel muda) e sem UPDATE na auditoria
                 Assert.Equal("1", await ScalarAsync("SELECT count(*) FROM pg_roles WHERE rolname = 'identity_app'"));
                 Assert.Equal(
-                    "auth_audit_log:INSERT,auth_audit_log:SELECT,refresh_token:INSERT,refresh_token:SELECT,refresh_token:UPDATE,user_account:INSERT,user_account:SELECT,user_account:UPDATE",
+                    "auth_audit_log:INSERT,auth_audit_log:SELECT,project:INSERT,project:SELECT,project:UPDATE,project_access:DELETE,project_access:INSERT,project_access:SELECT,refresh_token:INSERT,refresh_token:SELECT,refresh_token:UPDATE,user_account:INSERT,user_account:SELECT,user_account:UPDATE",
                     await ScalarAsync("SELECT string_agg(table_name || ':' || privilege_type, ',' ORDER BY table_name, privilege_type) FROM information_schema.role_table_grants WHERE grantee = 'identity_app'"));
+                Assert.Equal("role", await ScalarAsync(
+                    "SELECT string_agg(column_name, ',') FROM information_schema.column_privileges WHERE grantee = 'identity_app' AND table_name = 'project_access' AND privilege_type = 'UPDATE'"));
             }
 
             // 4. E arranque conclui com 200 em GET /.well-known/jwks.json

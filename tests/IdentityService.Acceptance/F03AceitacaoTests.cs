@@ -528,7 +528,7 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             long nowSec = iat ?? _clock.GetUtcNow().ToUnixTimeSeconds();
             long expSec = exp ?? (nowSec + 900);
 
-            var effectiveFid = fid ?? Guid.CreateVersion7();
+            var effectiveFid = fid ?? OpenSession(sub);
 
             var payloadObj = new JsonObject
             {
@@ -567,6 +567,23 @@ public sealed class F03AceitacaoTests : IClassFixture<F03AceitacaoTests.F03Fixtu
             cmd.Parameters.AddWithValue("locked", (object?)lockedUntil ?? DBNull.Value);
             cmd.Parameters.AddWithValue("now", _clock.GetUtcNow());
             await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>Sessão ativa que o login teria gravado: a administração a confere no banco.</summary>
+        private Guid OpenSession(Guid userId)
+        {
+            var family = Guid.CreateVersion7();
+            using var conn = new NpgsqlConnection(_connectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at) VALUES (gen_random_uuid(), @f, @u, @h, 'ACTIVE', @e, @n);";
+            cmd.Parameters.AddWithValue("f", family);
+            cmd.Parameters.AddWithValue("u", userId);
+            cmd.Parameters.AddWithValue("h", family.ToString("N") + family.ToString("N"));
+            cmd.Parameters.AddWithValue("e", _clock.GetUtcNow().AddDays(7));
+            cmd.Parameters.AddWithValue("n", _clock.GetUtcNow());
+            cmd.ExecuteNonQuery();
+            return family;
         }
 
         public async Task InsertRefreshTokenAsync(

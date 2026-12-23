@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -42,6 +43,13 @@ public static class UserStatusEndpoint
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
 
+        if (targetStatus == UserStatus.SUSPENDED)
+        {
+            // AC-005.5: duas suspensões simultâneas entram em fila, e a segunda já vê a primeira.
+            await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
+            await PlatformAdminProtection.EnsurePlatformKeepsAdminAsync(dbContext, targetUserId, remainsActiveAdmin: false, cancellationToken);
+        }
+
         var previousStatus = await userAccountStatusWriter.SetAdministrativeStatusAsync(
             targetUserId,
             targetStatus,
@@ -74,6 +82,7 @@ public static class UserStatusEndpoint
         await dbContext.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
+        httpContext.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new
         {
             user_id = targetUserId.ToString("D"),
@@ -99,7 +108,7 @@ public static class UserStatusEndpoint
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = StrictJson.Parse(jsonText);
         }
         catch (JsonException)
         {

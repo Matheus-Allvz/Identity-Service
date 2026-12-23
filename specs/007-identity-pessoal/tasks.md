@@ -145,7 +145,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: `slug` repetido dá `409 ERR-CTX-005`; `slug` ou `url` inválidos dão `400 ERR-VAL-001`; `id` desconhecido dá `404 ERR-CTX-008`.
 - Tests: `M04ProjetosTests.cs` — `AC_005_1_...`, `AC_005_6_projeto_audita_ator_e_alvo`; `[Theory]` com `http://`, `javascript:`, `https://u:p@x`, vazio.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-008 — Acessos e lista da pessoa (EP-53, EP-51)
 - What: entidade `ProjectAccess` e as rotas de liberar, listar e remover. `GET /api/v1/auth/me/projects` devolve conta e projetos ativos; administrador recebe todos, com papel `ADMIN`. O EP-51 confere **no banco** se a família da sessão e a conta seguem ativas.
@@ -158,7 +158,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: remover acesso, suspender projeto, suspender conta ou revogar a sessão muda a resposta seguinte do EP-51, com o mesmo access token ainda válido.
 - Tests: `M05AcessosTests.cs` — `AC_003_1_...`, `AC_005_3_...`, `[Theory] AC_004_1_ep51_reflete_corte` com os quatro casos.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-009 — Lista de contas (EP-54, parte 2) e último administrador
 - What: `GET /api/v1/users` paginada e com busca. Suspender passa a usar `PlatformAdminProtection`.
@@ -170,8 +170,10 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: suspender o último administrador dá `409 ERR-CTX-009`, inclusive com duas suspensões simultâneas de dois administradores.
 - Tests: `M01ContasPessoalTests.cs` — `AC_005_4_...`, `AC_005_5_ultimo_admin_nao_e_suspenso`, `AC_005_5_suspensoes_simultaneas_deixam_um_admin`, `AC_005_6_...`.
 - Requisito: `LockUserAccountAsync` exige transação aberta (`ProtectionRules.RequireTransaction`); os testes que revogam fora de transação são adaptados.
+- Requisito, em commit próprio: corpo JSON com texto Unicode inválido (`"\ud800"`), em valor ou nome de chave, responde 400 em todas as rotas, inclusive as anônimas; hoje dá 500.
+- Requisito: `UpdateUserEndpoint.cs:43` usa `FOR UPDATE` e causa deadlock e 500 quando dois administradores renomeiam um ao outro; usar `LockUserAccountAsync`.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -188,6 +190,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-009
 - Done when: as regras da ADR-27 §2.6 valem, com `last_totp_step` atualizado por condição no banco.
 - Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
+- Requisito: senha certa sem o segundo fator não grava `LOGIN_SUCCESS`; o evento sai só quando a sessão nasce, senão o `last_login_at` da lista de contas mostra um acesso que não houve.
 - Gate: padrão.
 - Status: todo
 
@@ -230,6 +233,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-012
 - Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
 - Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
+- Requisito: `CheckedAt` é a hora de início da chamada ao EP-51. Testar recusa com 401 e com 403.
 - Gate: padrão.
 - Status: todo
 
@@ -240,7 +244,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-011, T-012
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
-- Requisito, antes desta tarefa: a exportação de dados traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
+- Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
+- Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
 - Gate: padrão.
 - Status: todo
 
@@ -254,6 +259,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
 - Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
 - Status: todo
 
@@ -263,6 +269,8 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-011, T-015
 - Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
+- Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
+- Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Gate: padrão.
 - Status: todo
 
@@ -416,3 +424,11 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | Revisão da F1 | `PasswordResetPedidoTests.cs` usa `EmailMask`; `M10EstadoUsuarioTests.cs` perde a chamada a `AddM10EstadoUsuario`; `ArquiteturaStatusContaTests.cs` ganha `AcceptInviteEndpoint.cs` na lista fechada | Uma máscara de e-mail só, registro vazio e aceite que destrava a conta |
 | Revisão da F1 | `REQ_015_ForaDoPublic_FuncaoUsaOSchemaDoServico` não concede mais o `USAGE`; `CA_01_4_Borda_...` virou `[Theory]` com 4 e 5 falhas anteriores; `AC_005_2_senha_temporaria_RedisForaNaLimpezaDoConvite_...` espera `503 ERR-SYS-002` exatos | Acréscimo ou aperto, nada saiu |
 | Revisão da F1 | `M09LogoutTests.cs`, `PessoalRotasRemovidasTests.cs`, `F03AceitacaoTests.cs` e `TokenHelper.cs`: `aud` passa de `b2b-platform` a `identity` | Público padrão novo |
+| T-007 | Nenhum removido. `PessoalAdministracaoTests.cs`: a lista fechada ganha as 3 rotas de projeto, `{id}` é preenchido como `{user_id}` e `GET /api/v1/projects` espera `200` do administrador. `M11EsquemaTests.cs`, `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs` passam a listar a tabela `project`, as permissões dela e os 3 tipos `PROJECT_*` | Acréscimo, nada saiu |
+| T-008 | Nenhum removido. `PessoalAdministracaoTests.cs` e `ArquiteturaEscritaTests.cs`: as listas fechadas ganham as 3 rotas do EP-53 e o EP-51. `M11EsquemaTests.cs`: a tabela `project_access` e as permissões dela; `identity_app` passa a ter `DELETE` só nessa tabela e `UPDATE` só na coluna `role`. `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`: os 3 tipos `PROJECT_ACCESS_*`. `TestcontainersFixture.cs` limpa também `project_access` | Acréscimo, nada saiu |
+| T-008, rodada 1 | Nenhum removido. Mudam de sentido: `M01ExcluirUsuarioTests.cs`: `AC_005_13_SoPlatformAdmin_SenaoRecebe403` pede com uma conta comum, não com um token `NONE` da conta do administrador, que agora passa; `AC_005_17_...` e `M01AnonimizarUsuarioTests.cs`: `AC_015_6_...`: o ator nasce ativo e é suspenso entre o filtro e o handler, não antes do pedido; `M00GestaoUsuariosGuardiaoTests.cs`: `RT_1_Matriz_SoPlatformAdmin` confere o papel recebido, sem o caso de contexto vazio, e o filtro roda com banco. Só montagem: `CA_10_4_...` de `M10EstadoUsuarioTests.cs` cria a conta do ator, e os testes que emitem token direto gravam a sessão dele (`OpenSession`), inclusive em `F03AceitacaoTests.cs` | A administração confere conta, sessão e papel no banco |
+| T-009 | `M00GestaoUsuariosGuardiaoTests.cs`: `RT_1_Matriz_SoPlatformAdmin` | A regra que recebia o papel pronto saiu; `T004_FiltroDeAdministracao_SemToken401_SemPapel403` cobre os dois casos com o papel do banco |
+| T-009 | Mudam de sentido: em `M00GestaoUsuariosGuardiaoTests.cs`, `RT_1_Matriz_Titular` põe o papel no banco e o contrário dele no token, e `RT_3_...` deixa de pôr papel no token; em `ArquiteturaEscritaTests.cs`, o detector exige `await WriteGuard.RequireSelfAsync(httpContext, ...)` | As rotas do titular conferem conta, sessão e papel no banco |
+| T-009 | Só montagem. Revogam ou mudam status dentro de transação: `M02RefreshTests.cs`, `M02RefreshEscopoTests.cs`, `M10EstadoUsuarioTests.cs` (`T009_RevogadorContaFamiliasEmVezDeLinhas`), `M01LoginTests.cs` (`CA_01_7_Borda_...`) e `F01AceitacaoTests.cs` (`CA_04_7_...`). Gravam a sessão do token (`OpenSession`): `M00ExportarDadosTests.cs`, `M01EditarNomeTests.cs`, `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M02ListarSessoesTests.cs` e `M02RevogarSessoesTests.cs`, onde `AC_012_6_AC_012_7_...` pede com uma das duas sessões contadas. As listas fechadas de rotas ganham `GET /api/v1/users` | A trava da conta exige transação; token sem sessão no banco dá 401 |
+| Revisão da F2 | `M01RegraStatusContaTests.cs`: só as asserções de `CountsPasswordFailureFilter` em `P2_conta_falha_de_senha` e de `CanReceiveCodeFilter` em `P4_recebe_codigo`; os dois testes seguem com a versão em memória | Os dois filtros só tinham chamador em teste e saíram |
+| Revisão da F2 | Nenhum removido. `M01ExcluirUsuarioTests.cs` (`AC_005_17_...`) e `M01AnonimizarUsuarioTests.cs` (`AC_015_6_...`) ganham um administrador com convite pendente, que não conta | Acréscimo, nada saiu |

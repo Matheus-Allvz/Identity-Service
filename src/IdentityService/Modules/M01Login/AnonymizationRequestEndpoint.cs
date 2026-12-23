@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -35,7 +36,7 @@ public static class AnonymizationRequestEndpoint
         // A nota é só validada e descartada: não vai à auditoria nem ao log (texto livre pode ter dado pessoal).
         await ValidateBodyAsync(httpContext.Request, cancellationToken);
 
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: false);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
@@ -73,7 +74,7 @@ public static class AnonymizationRequestEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
+            using var doc = StrictJson.Parse(jsonText);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
             {

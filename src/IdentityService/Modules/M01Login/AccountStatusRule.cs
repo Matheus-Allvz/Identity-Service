@@ -68,9 +68,6 @@ public static class AccountStatusRule
     /// <summary>Linha 2: uma senha errada conta no contador de falhas (e pode levar a <c>LOCKED</c>)?</summary>
     public static bool CountsPasswordFailure(UserStatus status) => In(status, CountsFailureStatuses);
 
-    /// <summary>Linha 2, versão para gravação condicional do contador.</summary>
-    public static Expression<Func<UserAccount, bool>> CountsPasswordFailureFilter() => Filter(CountsFailureStatuses);
-
     /// <summary>Linha 3: pode renovar a sessão e passar no <c>CheckUserAsync</c>?</summary>
     public static bool CanUseSession(UserStatus status) => In(status, SessionStatuses);
 
@@ -79,9 +76,6 @@ public static class AccountStatusRule
 
     /// <summary>Linha 4: recebe código de reset ou convite? Se não, a resposta continua neutra.</summary>
     public static bool CanReceiveCode(UserStatus status) => In(status, CodeStatuses);
-
-    /// <summary>Linha 4, versão para consulta.</summary>
-    public static Expression<Func<UserAccount, bool>> CanReceiveCodeFilter() => Filter(CodeStatuses);
 
     /// <summary>
     /// Linha 5: o caminho pode rodar sobre a conta (e, se for o caso, devolvê-la a <c>ACTIVE</c>)? <c>DELETED</c> nunca;

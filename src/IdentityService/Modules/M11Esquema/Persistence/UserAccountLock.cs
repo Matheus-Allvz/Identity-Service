@@ -1,3 +1,4 @@
+using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,10 +12,13 @@ public static class UserAccountLock
 {
     /// <summary>
     /// Trava a linha da conta até o fim da transação de quem chama e devolve a conta como está no banco, rastreada.
-    /// Chamar dentro de uma transação. Quem já leu a conta antes leu sem rastrear: o EF devolveria os valores antigos.
+    /// Exige transação aberta. Quem já leu a conta antes leu sem rastrear: o EF devolveria os valores antigos.
     /// </summary>
-    public static Task<UserAccount?> LockUserAccountAsync(this IdentityDbContext db, Guid userId, CancellationToken cancellationToken) =>
-        db.UserAccounts
+    public static Task<UserAccount?> LockUserAccountAsync(this IdentityDbContext db, Guid userId, CancellationToken cancellationToken)
+    {
+        ProtectionRules.RequireTransaction(db);
+        return db.UserAccounts
             .FromSql($"SELECT * FROM user_account WHERE id = {userId} FOR NO KEY UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
+    }
 }

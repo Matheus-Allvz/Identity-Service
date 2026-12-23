@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, redefinição de senha por e-mail e auditoria. Projetos e acessos, segundo fator, gateway com as telas, painel e implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, redefinição de senha por e-mail, projetos, acessos e auditoria. Segundo fator, gateway com as telas, painel e implantação ainda vão ser feitos.
 
 A configuração está em [`.env.example`](.env.example). Com o serviço no ar, o contrato da API fica em `/swagger` e `/openapi.json`.
 

@@ -1,5 +1,7 @@
+using System.Data.Common;
 using IdentityService.Modules.M11Esquema.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
@@ -46,8 +48,27 @@ public class TestcontainersFixture : IAsyncLifetime
         await using var conn = new NpgsqlConnection(GetConnectionString());
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "TRUNCATE user_account, refresh_token, auth_audit_log;";
+        cmd.CommandText = "TRUNCATE user_account, refresh_token, auth_audit_log, project, project_access;";
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Família para um token emitido direto pelo teste, com a sessão ativa que o login teria gravado: a administração a
+    /// confere no banco. Conta inexistente fica sem sessão. A validade serve a qualquer relógio de teste.
+    /// </summary>
+    public Guid OpenSession(Guid userId, string? connectionString = null)
+    {
+        var family = Guid.NewGuid();
+        using var conn = new NpgsqlConnection(connectionString ?? GetConnectionString());
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "INSERT INTO refresh_token (id, family_id, user_id, token_hash, status, expires_at, created_at) " +
+            "SELECT gen_random_uuid(), @f, id, @h, 'ACTIVE', '2100-01-01Z', '2026-01-01Z' FROM user_account WHERE id = @u", conn);
+        cmd.Parameters.AddWithValue("f", family);
+        cmd.Parameters.AddWithValue("u", userId);
+        cmd.Parameters.AddWithValue("h", family.ToString("N") + family.ToString("N"));
+        cmd.ExecuteNonQuery();
+        return family;
     }
 
     public IdentityDbContext CreateDbContext() =>
@@ -55,6 +76,17 @@ public class TestcontainersFixture : IAsyncLifetime
             .UseNpgsql(GetConnectionString())
             .UseSnakeCaseNamingConvention()
             .Options);
+}
+
+/// <summary>Roda a ação do teste antes de cada leitura do EF, para forçar a ordem de uma corrida.</summary>
+public sealed class BeforeRead(Func<string, Task> action) : DbCommandInterceptor
+{
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        await action(command.CommandText);
+        return result;
+    }
 }
 
 [CollectionDefinition("SharedContainers")]

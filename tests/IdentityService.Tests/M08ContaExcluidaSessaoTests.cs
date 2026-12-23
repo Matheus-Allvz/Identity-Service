@@ -245,7 +245,7 @@ public class M08ContaExcluidaSessaoTests
         var alvo = await SeedAsync("ACTIVE", failedAttempts: 3);
         await ExcluirNoBancoAsync(alvo.Id);
 
-        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(Sub: comum.Id, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE)).AccessToken;
+        var token = new TokenIssuer(_signingKey, TimeProvider.System, new ConfigurationBuilder().Build()).Issue(new AccessTokenClaims(Sub: comum.Id, FamilyId: _fixture.OpenSession(comum.Id), PlatformRole: PlatformRole.NONE)).AccessToken;
 
         await using var factory = Criar();
         var client = factory.CreateClient();

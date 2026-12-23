@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M10EstadoUsuario;
 
 /// <summary>
-/// Proteção do último PLATFORM_ADMIN ativo (TDD §4.6.3, AC-005.17; EP-30 e EP-47). Uso: abrir a transação,
+/// Proteção do último PLATFORM_ADMIN ativo (TDD §4.6.3, AC-005.17; EP-30, EP-47 e suspensão). Uso: abrir a transação,
 /// <see cref="LockPlatformAsync"/>, <see cref="EnsurePlatformKeepsAdminAsync"/>, e só depois gravar.
 /// </summary>
 public static class PlatformAdminProtection
@@ -20,14 +20,17 @@ public static class PlatformAdminProtection
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [PlatformLockKey], cancellationToken);
     }
 
-    /// <summary>PLATFORM_ADMIN ativos: <c>platform_role = PLATFORM_ADMIN</c> e status <c>ACTIVE</c> ou <c>LOCKED</c>.</summary>
+    /// <summary>
+    /// PLATFORM_ADMIN ativos: <c>platform_role = PLATFORM_ADMIN</c>, status <c>ACTIVE</c> ou <c>LOCKED</c> e senha já definida
+    /// (com convite ou troca pendente a conta não entra, então não segura a plataforma).
+    /// </summary>
     public static Task<int> CountActivePlatformAdminsAsync(IdentityDbContext db, CancellationToken cancellationToken) =>
         db.UserAccounts.AsNoTracking().CountAsync(u => u.PlatformRole == PlatformRole.PLATFORM_ADMIN
-            && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
+            && !u.MustChangePassword && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
 
     /// <summary>
     /// Recusa (<c>409 ERR-CTX-009</c>) a mudança que tiraria o último PLATFORM_ADMIN ativo: <paramref name="userId"/> conta
-    /// hoje e deixa de contar (<paramref name="remainsActiveAdmin"/> falso: exclusão, anonimização). Chamar depois de
+    /// hoje e deixa de contar (<paramref name="remainsActiveAdmin"/> falso: exclusão, anonimização, suspensão). Chamar depois de
     /// <see cref="LockPlatformAsync"/>.
     /// </summary>
     public static async Task EnsurePlatformKeepsAdminAsync(IdentityDbContext db, Guid userId, bool remainsActiveAdmin,
@@ -38,7 +41,7 @@ public static class PlatformAdminProtection
             return;
         var counts = await db.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == userId
             && u.PlatformRole == PlatformRole.PLATFORM_ADMIN
-            && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
+            && !u.MustChangePassword && (u.Status == UserStatus.ACTIVE || u.Status == UserStatus.LOCKED), cancellationToken);
         if (!counts)
             return;
         var before = await CountActivePlatformAdminsAsync(db, cancellationToken);

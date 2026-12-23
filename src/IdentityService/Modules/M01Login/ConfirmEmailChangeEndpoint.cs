@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -46,7 +47,7 @@ public static class ConfirmEmailChangeEndpoint
         var codeInput = await ReadCodeAsync(httpContext.Request, cancellationToken);
 
         // C14: só o titular (o código prova a posse do novo endereço).
-        WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: false);
+        await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: false);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)
@@ -160,7 +161,7 @@ public static class ConfirmEmailChangeEndpoint
 
         try
         {
-            using var doc = JsonDocument.Parse(jsonText);
+            using var doc = StrictJson.Parse(jsonText);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
             {

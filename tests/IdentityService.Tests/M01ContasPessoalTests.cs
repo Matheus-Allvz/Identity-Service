@@ -22,6 +22,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -141,9 +142,9 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     private string Token(AccessTokenClaims claims) =>
         new TokenIssuer(_signingKey, _timeProvider, new ConfigurationBuilder().Build()).Issue(claims).AccessToken;
 
-    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.PLATFORM_ADMIN));
+    private string PlatformAdminToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.PlatformAdminId, FamilyId: fixture.OpenSession(seed.PlatformAdminId), PlatformRole: PlatformRole.PLATFORM_ADMIN));
 
-    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: Guid.NewGuid(), PlatformRole: PlatformRole.NONE));
+    private string RegularToken(Seed seed) => Token(new AccessTokenClaims(Sub: seed.RegularUserId, FamilyId: fixture.OpenSession(seed.RegularUserId), PlatformRole: PlatformRole.NONE));
 
     private static HttpClient ClientWith(WebApplication app, string? token)
     {
@@ -1170,5 +1171,459 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.True((await LoadUserAsync(deletedId)).MustChangePassword);
         await using var db = fixture.CreateDbContext();
         Assert.False(await db.AuthAuditLogs.AnyAsync(a => a.EventType == AuditEventType.INVITE_ACCEPTED));
+    }
+
+    // ---- Lista (T-009) ----
+
+    private WebApplicationFactory<Program> CreateFactory(Func<string, Task>? beforeRead = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
+            builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+            builder.ConfigureTestServices(s =>
+            {
+                s.AddSingleton<ISigningKey>(_signingKey);
+                if (beforeRead is not null)
+                    s.ConfigureDbContext<IdentityDbContext>(o => o.AddInterceptors(new BeforeRead(beforeRead)));
+            });
+        });
+
+    private HttpClient ClientFor(WebApplicationFactory<Program> factory, Guid userId, PlatformRole role = PlatformRole.PLATFORM_ADMIN)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<ITokenIssuer>()
+            .Issue(new AccessTokenClaims(userId, fixture.OpenSession(userId), role)).AccessToken);
+        return client;
+    }
+
+    private async Task<Guid> InsertUserAsync(string name, string email, string status = "ACTIVE", string role = "NONE", Guid? id = null)
+    {
+        var userId = id ?? Guid.NewGuid();
+        var deleted = status == "DELETED";
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "INSERT INTO user_account (id, email, password_hash, name, status, platform_role, locked_until, deleted_at, status_before_delete, created_at, updated_at) " +
+            $"VALUES (@id, @email, '{FakeHash}', @name, '{status}', '{role}', {(status == "LOCKED" ? "now() + interval '15 minutes'" : "NULL")}, " +
+            $"{(deleted ? "now()" : "NULL")}, {(deleted ? "'ACTIVE'" : "NULL")}, now(), now())", conn);
+        cmd.Parameters.AddWithValue("id", userId);
+        cmd.Parameters.AddWithValue("email", email);
+        cmd.Parameters.AddWithValue("name", name);
+        await cmd.ExecuteNonQueryAsync();
+        return userId;
+    }
+
+    private async Task<string> ScalarAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return Convert.ToString(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private Task GiveAccessAsync(Guid userId, string slug, string name, int order, string role, string status = "ACTIVE") => ExecSqlAsync(
+        "INSERT INTO project (id, slug, name, url, icon, status, sort_order, created_at, updated_at) " +
+        $"VALUES (gen_random_uuid(), '{slug}', '{name}', 'https://{slug}.example.test', '', '{status}', {order}, now(), now()) ON CONFLICT (slug) DO NOTHING; " +
+        "INSERT INTO project_access (user_id, project_id, role, created_at, created_by) " +
+        $"SELECT '{userId}', id, '{role}', now(), '{userId}' FROM project WHERE slug = '{slug}'");
+
+    private static async Task<JsonElement> ListAsync(HttpClient client, string query = "")
+    {
+        var response = await client.GetAsync(UsersPath + query);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{query}: {response.StatusCode}");
+        return await ReadAsync(response);
+    }
+
+    private static string[] Emails(JsonElement page) =>
+        page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("email").GetString()!.Split('@')[0]).ToArray();
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_lista_traz_os_campos_do_contrato_e_todos_os_acessos()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Zilda", "zilda@example.test", role: "PLATFORM_ADMIN");
+        var ana = await InsertUserAsync("Ana", "ana@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() WHERE id = '{ana}'; " +
+            "INSERT INTO auth_audit_log (id, event_type, user_id, ip_address, correlation_id, created_at) " +
+            "SELECT gen_random_uuid(), t, u::uuid, '0.0.0.0', gen_random_uuid(), c::timestamptz FROM (VALUES " +
+            $"('LOGIN_SUCCESS', '{ana}', '2026-01-02T03:04:05Z'), ('LOGIN_SUCCESS', '{ana}', '2026-01-01T00:00:00Z'), " +
+            $"('LOGIN_FAILED', '{ana}', '2026-01-03T00:00:00Z')) v(t, u, c)");
+        // Fora de ordem: a lista sai por sort_order e nome, com o projeto suspenso junto.
+        await GiveAccessAsync(ana, "zeta", "Zeta", 1, "USER");
+        await GiveAccessAsync(ana, "suspenso", "Suspenso", 2, "USER", "SUSPENDED");
+        await GiveAccessAsync(ana, "abc", "Beta", 1, "ADMIN");
+        await GiveAccessAsync(ana, "primeiro", "Último nome", 0, "USER");
+        await using var factory = CreateFactory();
+
+        var response = await ClientFor(factory, admin).GetAsync(UsersPath);
+
+        Assert.Equal((HttpStatusCode.OK, true), (response.StatusCode, response.Headers.CacheControl?.NoStore));
+        Assert.Equal(
+            $$"""{"items":[{"id":"{{ana}}","email":"ana@example.test","name":"Ana","platform_role":"NONE","status":"ACTIVE","pending_password_change":true,"last_login_at":"2026-01-02T03:04:05Z","projects":[""" +
+            """{"slug":"primeiro","role":"USER"},{"slug":"abc","role":"ADMIN"},{"slug":"zeta","role":"USER"},{"slug":"suspenso","role":"USER"}]},""" +
+            $$"""{"id":"{{admin}}","email":"zilda@example.test","name":"Zilda","platform_role":"PLATFORM_ADMIN","status":"ACTIVE","pending_password_change":false,"last_login_at":null,"projects":[]}],"page":1,"page_size":20,"total_items":2,"total_pages":1}""",
+            await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_lista_pagina_em_ordem_estavel_com_desempate_por_id()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Zilda", "zilda@example.test", role: "PLATFORM_ADMIN");
+        // Mesmo nome, gravadas fora da ordem do id.
+        foreach (var n in new[] { 4, 1, 3, 2 })
+            await InsertUserAsync("Ana", $"ana{n}@example.test", id: Guid.Parse($"01900000-0000-7000-8000-00000000000{n}"));
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        string[] expected = ["ana1", "ana2", "ana3", "ana4", "zilda"];
+        Assert.Equal(expected, Emails(await ListAsync(client)));
+        var pages = new List<string>();
+        foreach (var number in new[] { 1, 2, 3 })
+        {
+            var page = await ListAsync(client, $"?page={number}&page_size=2");
+            Assert.Equal((number, 2, 5, 3), (page.GetProperty("page").GetInt32(), page.GetProperty("page_size").GetInt32(),
+                page.GetProperty("total_items").GetInt32(), page.GetProperty("total_pages").GetInt32()));
+            pages.AddRange(Emails(page));
+        }
+
+        Assert.Equal(expected, pages);
+        Assert.Empty(Emails(await ListAsync(client, "?page=4&page_size=2")));
+        Assert.Empty(Emails(await ListAsync(client, "?page=2147483647&page_size=100")));
+        foreach (var query in new[] { "?page=0", "?page=x", "?page_size=101", "?page_size=" })
+        {
+            var refused = await client.GetAsync(UsersPath + query);
+            Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        }
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_busca_por_nome_e_email_trata_curingas_como_texto()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Zilda", "zilda@example.test", role: "PLATFORM_ADMIN");
+        await InsertUserAsync("Meta 100% cumprida", "porcento@example.test");
+        await InsertUserAsync(@"Barra \ invertida", "barra@example.test");
+        await InsertUserAsync("Bruno", "com_sublinhado@example.test");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        foreach (var (term, expected) in new[]
+        {
+            ("BRUNO", "com_sublinhado"), ("PORCENTO@", "porcento"), (" zilda ", "zilda"), ("nada", ""),
+            ("%", "porcento"), ("_", "com_sublinhado"), (@"\", "barra"), ("0% c", "porcento")
+        })
+        {
+            var page = await ListAsync(client, $"?q={Uri.EscapeDataString(term)}");
+            Assert.True(expected == string.Join(',', Emails(page)), $"'{term}': {string.Join(',', Emails(page))}");
+            Assert.Equal(expected.Length == 0 ? 0 : 1, page.GetProperty("total_items").GetInt32());
+        }
+
+        foreach (var query in new[] { "?q=", "?q=%20", "?q=a%00b", "?q=a&q=b", "?q=" + new string('a', 321) })
+        {
+            var refused = await client.GetAsync(UsersPath + query);
+            Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        }
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_4_lista_so_para_administrador_e_sem_conta_excluida_ou_anonimizada()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        await InsertUserAsync("Carla", "carla@example.test", "LOCKED");
+        await InsertUserAsync("Davi", "davi@example.test", "SUSPENDED");
+        await InsertUserAsync("Excluída", "excluida@example.test", "DELETED");
+        var anonymized = await InsertUserAsync("Usuário anonimizado", "anon@example.test", "DELETED");
+        await ExecSqlAsync($"UPDATE user_account SET anonymized_at = now() WHERE id = '{anonymized}'");
+        await using var factory = CreateFactory();
+
+        var page = await ListAsync(ClientFor(factory, admin));
+        Assert.Equal(["admin", "bruno", "carla", "davi"], Emails(page));
+        Assert.Equal(4, page.GetProperty("total_items").GetInt32());
+        Assert.Equal(["ACTIVE", "ACTIVE", "LOCKED", "SUSPENDED"],
+            page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("status").GetString()!));
+
+        var refused = await ClientFor(factory, common, PlatformRole.NONE).GetAsync(UsersPath);
+        Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        var anonymous = await factory.CreateClient().GetAsync(UsersPath);
+        Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-002"), (anonymous.StatusCode, await ErrorCodeAsync(anonymous)));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_lista_nao_le_o_hash_da_senha_nem_consulta_por_conta()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await GiveAccessAsync(admin, "planner", "Planner", 0, "USER");
+        var reads = new List<string>();
+        await using var factory = CreateFactory(sql => { reads.Add(sql); return Task.CompletedTask; });
+        var client = ClientFor(factory, admin);
+
+        reads.Clear();
+        await ListAsync(client);
+        var withOne = reads.Count;
+        for (var i = 0; i < 5; i++)
+            await GiveAccessAsync(await InsertUserAsync($"Conta {i}", $"conta{i}@example.test"), "planner", "Planner", 0, "USER");
+
+        reads.Clear();
+        var page = await ListAsync(client);
+
+        Assert.All(page.GetProperty("items").EnumerateArray(), i => Assert.Equal(1, i.GetProperty("projects").GetArrayLength()));
+        Assert.Equal(withOne, reads.Count);
+        Assert.Contains(reads, sql => sql.Contains("project_access"));
+        Assert.DoesNotContain(reads, sql => sql.Contains("password_hash"));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_mudancas_de_estado_da_conta_respondem_no_store()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var ana = await InsertUserAsync("Ana", "ana@example.test");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        Task<HttpResponseMessage> Post(string action) => client.PostAsync($"{UsersPath}/{ana}/{action}", EmptyObject());
+        Task<HttpResponseMessage> Delete() => client.DeleteAsync($"{UsersPath}/{ana}");
+
+        // As repetidas saem por outro caminho do handler.
+        var steps = new (string Name, HttpStatusCode Expected, Func<Task<HttpResponseMessage>> Send)[]
+        {
+            ("suspender", HttpStatusCode.OK, () => SetStatusAsync(client, ana, "SUSPENDED")),
+            ("reativar", HttpStatusCode.OK, () => SetStatusAsync(client, ana, "ACTIVE")),
+            ("destravar", HttpStatusCode.OK, () => Post("unlock")),
+            ("excluir", HttpStatusCode.NoContent, Delete),
+            ("excluir de novo", HttpStatusCode.NoContent, Delete),
+            ("restaurar", HttpStatusCode.OK, () => Post("restore")),
+            ("restaurar de novo", HttpStatusCode.OK, () => Post("restore")),
+            ("anonimizar", HttpStatusCode.NoContent, () => Post("anonymize")),
+            ("anonimizar de novo", HttpStatusCode.NoContent, () => Post("anonymize"))
+        };
+        var results = new List<string>();
+        foreach (var (name, _, send) in steps)
+        {
+            var response = await send();
+            results.Add($"{name} {(int)response.StatusCode} {response.Headers.CacheControl}");
+        }
+
+        Assert.Equal(steps.Select(s => $"{s.Name} {(int)s.Expected} no-store"), results);
+    }
+
+    // ---- Nome da conta: mesma regra do nome do projeto ----
+
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("\U0001F600", false)] // um caractere só, em duas unidades UTF-16
+    [InlineData("Ana\nMaria", false)]
+    [InlineData("Ana\r\nMaria", false)]
+    [InlineData("Ana\u0007Maria", false)]
+    [InlineData("Ana\u0085Maria", false)]
+    [InlineData("\u202EairaM anA", false)]
+    [InlineData("Ana\u2066Maria", false)]
+    [InlineData("Ana\u200BMaria", false)]
+    [InlineData("José D'Ávila-Conceição", true)]
+    [InlineData("Zoë O’Brien", true)]
+    [InlineData("Ana \U0001F600", true)]
+    [InlineData("\U0001F469\u200D\U0001F469\u200D\U0001F467 Família", true)]
+    public async Task AC_005_2_nome_da_conta_segue_a_regra_do_projeto_na_criacao_e_na_edicao(string name, bool accepted)
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        var created = await CreateAsync(client, Body(name: name));
+        var renamed = await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name }));
+
+        if (accepted)
+        {
+            Assert.Equal((HttpStatusCode.Created, HttpStatusCode.OK), (created.StatusCode, renamed.StatusCode));
+            Assert.Equal($"{name}|{name}", await ScalarAsync("SELECT string_agg(name, '|') FROM user_account"));
+            return;
+        }
+
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (created.StatusCode, renamed.StatusCode));
+        Assert.Equal(("ERR-VAL-001", "ERR-VAL-001"), (await ErrorCodeAsync(created), await ErrorCodeAsync(renamed)));
+        Assert.Equal("Admin", await ScalarAsync("SELECT string_agg(name, '|') FROM user_account"));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_nome_da_conta_conta_caracteres_e_nao_unidades_UTF16()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        var longest = string.Concat(Enumerable.Repeat("\U0001F600", 160));
+
+        Assert.Equal(HttpStatusCode.Created, (await CreateAsync(client, Body(name: longest))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name = longest }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(client, Body("outra@example.test", longest + "a"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsync($"{UsersPath}/{admin}", Json(new { name = longest + "a" }))).StatusCode);
+    }
+
+    // ---- Último administrador (T-009) ----
+
+    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status) =>
+        client.PatchAsync($"{UsersPath}/{userId}/status", Json(new { status, reason = "Teste do último administrador" }));
+
+    private const string AccountsAndSessions =
+        "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), " +
+        "(SELECT count(*) FROM auth_audit_log))";
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_5_ultimo_admin_nao_e_suspenso()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var other = await InsertUserAsync("Outro", "outro@example.test", "SUSPENDED", "PLATFORM_ADMIN"); // não conta
+        var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        var before = await ScalarAsync(AccountsAndSessions);
+
+        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
+
+        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+
+        // Conta comum e reativação seguem livres; travado conta como ativo, e então dá para suspender.
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "ACTIVE")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE")).StatusCode);
+        await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{admin}'");
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
+    }
+
+    /// <summary>Convidado que ainda não definiu a senha não entra, então não segura a plataforma no lugar de quem entra.</summary>
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_5_convite_pendente_nao_conta_como_admin_ativo()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+        async Task<Guid> InviteAdminAsync(string email)
+        {
+            var created = await CreateAsync(client, Body(email, role: "PLATFORM_ADMIN"));
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            return Guid.Parse((await ReadAsync(created)).GetProperty("id").GetString()!);
+        }
+        var (first, second, third) = (await InviteAdminAsync("a@example.test"), await InviteAdminAsync("b@example.test"), await InviteAdminAsync("c@example.test"));
+        var before = await ScalarAsync(AccountsAndSessions);
+
+        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
+
+        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+
+        // Tirar quem só tem convite pendente segue livre, nas três operações.
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, first, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{UsersPath}/{second}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", EmptyObject())).StatusCode);
+
+        // Com a senha definida, o convidado passa a contar.
+        var fourth = await InviteAdminAsync("d@example.test");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = false, temporary_password_expires_at = NULL WHERE id = '{fourth}'");
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "SUSPENDED")).StatusCode);
+    }
+
+    /// <summary>
+    /// Ordem forçada: o teste segura as duas contas até os dois pedidos pararem em uma trava. Sem a trava da plataforma, os
+    /// dois já teriam contado dois administradores, e a plataforma ficaria sem nenhum.
+    /// </summary>
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_5_suspensoes_simultaneas_deixam_um_admin()
+    {
+        await fixture.CleanDatabaseAsync();
+        var a = await InsertUserAsync("Admin A", "a-admin@example.test", role: "PLATFORM_ADMIN");
+        var b = await InsertUserAsync("Admin B", "b-admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var (clientA, clientB) = (ClientFor(factory, a), ClientFor(factory, b));
+
+        var responses = await RunQueuedAsync($"SELECT id FROM user_account WHERE id IN ('{a}', '{b}') FOR UPDATE",
+            () => SetStatusAsync(clientA, b, "SUSPENDED"), () => SetStatusAsync(clientB, a, "SUSPENDED"));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode));
+        Assert.Equal("ERR-CTX-009", await ErrorCodeAsync(responses[1]));
+        Assert.Equal("a-admin@example.test", await ScalarAsync("SELECT string_agg(email, ',') FROM user_account WHERE status = 'ACTIVE'"));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_6_suspensao_audita_quem_fez_e_sobre_quem_e_a_recusada_nao()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await SetStatusAsync(client, admin, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
+
+        Assert.Equal($"USER_STATUS_CHANGED {admin} {common} SUSPENDED", await ScalarAsync(
+            "SELECT string_agg(event_type || ' ' || actor_user_id || ' ' || user_id || ' ' || (metadata->>'status'), ',') FROM auth_audit_log"));
+    }
+
+    /// <summary>
+    /// Ordem forçada: com a tabela de auditoria segura, os dois param depois de travar a conta alvo e antes de gravar o
+    /// evento, cuja chave estrangeira aponta para a conta de quem pede, travada pelo outro.
+    /// </summary>
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task AC_005_2_dois_administradores_renomeiam_um_ao_outro_sem_deadlock()
+    {
+        await fixture.CleanDatabaseAsync();
+        var a = await InsertUserAsync("Admin A", "a-admin@example.test", role: "PLATFORM_ADMIN");
+        var b = await InsertUserAsync("Admin B", "b-admin@example.test", role: "PLATFORM_ADMIN");
+        await using var factory = CreateFactory();
+        var (clientA, clientB) = (ClientFor(factory, a), ClientFor(factory, b));
+
+        var responses = await RunQueuedAsync("LOCK TABLE auth_audit_log IN SHARE MODE",
+            () => clientA.PatchAsync($"{UsersPath}/{b}", Json(new { name = "Novo B" })),
+            () => clientB.PatchAsync($"{UsersPath}/{a}", Json(new { name = "Novo A" })));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], responses.Select(r => r.StatusCode));
+        Assert.Equal("Novo A,Novo B", await ScalarAsync("SELECT string_agg(name, ',' ORDER BY name) FROM user_account"));
+        Assert.Equal("2", await ScalarAsync("SELECT count(*) FROM auth_audit_log WHERE event_type = 'USER_UPDATED'"));
+    }
+
+    /// <summary>
+    /// Segura a trava, espera cada pedido ficar bloqueado (<c>pg_blocking_pids</c>) antes de mandar o seguinte e só então solta.
+    /// </summary>
+    private async Task<HttpResponseMessage[]> RunQueuedAsync(string holdSql, params Func<Task<HttpResponseMessage>>[] requests)
+    {
+        await using var holder = new NpgsqlConnection(fixture.GetConnectionString());
+        await holder.OpenAsync();
+        await using var tx = await holder.BeginTransactionAsync();
+        await using (var cmd = new NpgsqlCommand(holdSql, holder, tx))
+            await cmd.ExecuteNonQueryAsync();
+
+        var pending = new List<Task<HttpResponseMessage>>();
+        foreach (var request in requests)
+        {
+            pending.Add(Task.Run(request));
+            for (var i = 0; await ScalarAsync("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0") != $"{pending.Count}"; i++)
+            {
+                Assert.True(i < 500 && !pending.Any(p => p.IsCompleted), $"o pedido {pending.Count} não esperou a trava");
+                await Task.Delay(20);
+            }
+        }
+
+        await tx.CommitAsync();
+        return await Task.WhenAll(pending);
     }
 }

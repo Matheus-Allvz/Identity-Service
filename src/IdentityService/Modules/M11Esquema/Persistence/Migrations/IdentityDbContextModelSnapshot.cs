@@ -79,11 +79,118 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
                     b.ToTable("auth_audit_log", null, t =>
                         {
-                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED')");
+                            t.HasCheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
 
                             t.HasCheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
 
                             t.HasCheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
+                        });
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.Project", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("icon");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("slug");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("url");
+
+                    b.HasKey("Id")
+                        .HasName("pk_project");
+
+                    b.HasIndex("Slug")
+                        .IsUnique()
+                        .HasDatabaseName("uq_project_slug");
+
+                    b.ToTable("project", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_project_name", "name = btrim(name) AND char_length(name) >= 2");
+
+                            t.HasCheckConstraint("ck_project_slug", "slug ~ '^[a-z0-9][a-z0-9-]{1,39}$'");
+
+                            t.HasCheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
+
+                            t.HasCheckConstraint("ck_project_url", "url ~ '^[Hh][Tt][Tt][Pp][Ss]://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?([/?][^#[:space:]]*)?$'");
+                        });
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.ProjectAccess", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("role");
+
+                    b.HasKey("UserId", "ProjectId")
+                        .HasName("pk_project_access");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_project_access_created_by");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_project_access_project_id");
+
+                    b.ToTable("project_access", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_project_access_role", "role IN ('USER','ADMIN')");
                         });
                 });
 
@@ -313,6 +420,30 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                     b.Navigation("ActorUser");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.ProjectAccess", b =>
+                {
+                    b.HasOne("IdentityService.Modules.M11Esquema.Persistence.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_access_created_by");
+
+                    b.HasOne("IdentityService.Modules.M11Esquema.Persistence.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_access_project_id");
+
+                    b.HasOne("IdentityService.Modules.M11Esquema.Persistence.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_access_user_id");
                 });
 
             modelBuilder.Entity("IdentityService.Modules.M11Esquema.Persistence.Entities.RefreshToken", b =>

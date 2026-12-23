@@ -42,7 +42,7 @@ public static class UserAuditEventsEndpoint
         var total = await events.LongCountAsync(cancellationToken);
         var rows = await events
             .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
-            .Skip((int)page.Offset).Take(page.PageSize)
+            .Skip((int)Math.Min(page.Offset, int.MaxValue)).Take(page.PageSize)
             .ToListAsync(cancellationToken);
 
         var items = rows.Select(a => (object)new Dictionary<string, object?>

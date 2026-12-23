@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -181,7 +182,7 @@ public static class RefreshEndpoint
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = StrictJson.Parse(jsonText);
         }
         catch (JsonException)
         {

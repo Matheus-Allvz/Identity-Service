@@ -94,7 +94,10 @@ public class AuditLog : IAuditLog
         AuditEventType.INVITE_ACCEPTED => ("lifecycle", "invite_accept"),
         AuditEventType.USER_UPDATED or AuditEventType.EMAIL_CHANGE_REQUESTED or AuditEventType.SESSION_REVOKED
             or AuditEventType.INVITE_SENT or AuditEventType.USER_STATUS_CHANGED
-            or AuditEventType.TEMP_PASSWORD_REISSUED or AuditEventType.PASSWORD_CHANGED => ("other", eventType.ToString()),
+            or AuditEventType.TEMP_PASSWORD_REISSUED or AuditEventType.PASSWORD_CHANGED
+            or AuditEventType.PROJECT_CREATED or AuditEventType.PROJECT_UPDATED
+            or AuditEventType.PROJECT_STATUS_CHANGED or AuditEventType.PROJECT_ACCESS_GRANTED
+            or AuditEventType.PROJECT_ACCESS_ROLE_CHANGED or AuditEventType.PROJECT_ACCESS_REMOVED => ("other", eventType.ToString()),
         _ => (null, "")
     };
 }

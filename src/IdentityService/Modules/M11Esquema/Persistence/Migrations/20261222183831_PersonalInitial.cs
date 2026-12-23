@@ -12,6 +12,29 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "project",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uuid", nullable: false),
+                    slug = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    name = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
+                    url = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: false),
+                    icon = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    status = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
+                    sort_order = table.Column<int>(type: "integer", nullable: false),
+                    created_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false),
+                    updated_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_project", x => x.id);
+                    table.CheckConstraint("ck_project_name", "name = btrim(name) AND char_length(name) >= 2");
+                    table.CheckConstraint("ck_project_slug", "slug ~ '^[a-z0-9][a-z0-9-]{1,39}$'");
+                    table.CheckConstraint("ck_project_status", "status IN ('ACTIVE','SUSPENDED')");
+                    table.CheckConstraint("ck_project_url", "url ~ '^[Hh][Tt][Tt][Pp][Ss]://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?([/?][^#[:space:]]*)?$'");
+                });
+
+            migrationBuilder.CreateTable(
                 name: "user_account",
                 columns: table => new
                 {
@@ -72,7 +95,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_auth_audit_log", x => x.id);
-                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED')");
+                    table.CheckConstraint("ck_auth_audit_log_event_type", "event_type IN ('LOGIN_SUCCESS','LOGIN_FAILED','USER_LOCKED','TOKEN_REFRESHED','TOKEN_REUSE_DETECTED','LOGOUT','USER_STATUS_CHANGED','USER_CREATED','PASSWORD_CHANGED','TEMP_PASSWORD_REISSUED','USER_DELETED','USER_RESTORED','USER_UPDATED','EMAIL_CHANGE_REQUESTED','USER_UNLOCKED','SESSION_REVOKED','SESSIONS_LISTED','INVITE_SENT','INVITE_ACCEPTED','ANONYMIZATION_REQUESTED','USER_ANONYMIZED','DATA_EXPORTED','PROJECT_CREATED','PROJECT_UPDATED','PROJECT_STATUS_CHANGED','PROJECT_ACCESS_GRANTED','PROJECT_ACCESS_ROLE_CHANGED','PROJECT_ACCESS_REMOVED')");
                     table.CheckConstraint("ck_auth_audit_log_ip_address", "char_length(ip_address) BETWEEN 2 AND 45");
                     table.CheckConstraint("ck_auth_audit_log_metadata", "jsonb_typeof(metadata) = 'object'");
                     table.ForeignKey(
@@ -83,6 +106,40 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
                         name: "fk_auth_audit_log_user_id",
+                        column: x => x.user_id,
+                        principalTable: "user_account",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "project_access",
+                columns: table => new
+                {
+                    user_id = table.Column<Guid>(type: "uuid", nullable: false),
+                    project_id = table.Column<Guid>(type: "uuid", nullable: false),
+                    role = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
+                    created_at = table.Column<DateTimeOffset>(type: "timestamptz", nullable: false),
+                    created_by = table.Column<Guid>(type: "uuid", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_project_access", x => new { x.user_id, x.project_id });
+                    table.CheckConstraint("ck_project_access_role", "role IN ('USER','ADMIN')");
+                    table.ForeignKey(
+                        name: "fk_project_access_created_by",
+                        column: x => x.created_by,
+                        principalTable: "user_account",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "fk_project_access_project_id",
+                        column: x => x.project_id,
+                        principalTable: "project",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "fk_project_access_user_id",
                         column: x => x.user_id,
                         principalTable: "user_account",
                         principalColumn: "id",
@@ -138,6 +195,22 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
                 columns: new[] { "user_id", "created_at" });
 
             migrationBuilder.CreateIndex(
+                name: "uq_project_slug",
+                table: "project",
+                column: "slug",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_project_access_created_by",
+                table: "project_access",
+                column: "created_by");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_project_access_project_id",
+                table: "project_access",
+                column: "project_id");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_refresh_token_replaced_by_id",
                 table: "refresh_token",
                 column: "replaced_by_id");
@@ -173,7 +246,7 @@ namespace IdentityService.Modules.M11Esquema.Persistence.Migrations
 
             // SQL escrito à mão: o modelo do EF não o conhece. Ao REGENERAR esta migração, leve este bloco e o do Down.
 
-            // Papel da aplicação: sem DDL, sem DELETE, e só insere e lê a auditoria. O USAGE é do schema em que a migração roda:
+            // Papel da aplicação: sem DDL, DELETE só em project_access, e só insere e lê a auditoria. O USAGE é do schema em que a migração roda:
             // num schema próprio (DB_SCHEMA), sem ele o serviço sobe e nenhuma consulta funciona.
             migrationBuilder.Sql(@"
 DO $$ BEGIN
@@ -185,7 +258,8 @@ GRANT identity_app TO CURRENT_USER;
 DO $$ BEGIN
   EXECUTE format('GRANT USAGE ON SCHEMA %I TO identity_app', current_schema());
 END $$;
-GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token TO identity_app;
+GRANT SELECT, INSERT, UPDATE ON user_account, refresh_token, project TO identity_app;
+GRANT SELECT, INSERT, DELETE, UPDATE (role) ON project_access TO identity_app;
 GRANT SELECT, INSERT ON auth_audit_log TO identity_app;
 ");
 
@@ -232,7 +306,13 @@ GRANT EXECUTE ON FUNCTION anonymize_user_audit(uuid) TO identity_app;
                 name: "auth_audit_log");
 
             migrationBuilder.DropTable(
+                name: "project_access");
+
+            migrationBuilder.DropTable(
                 name: "refresh_token");
+
+            migrationBuilder.DropTable(
+                name: "project");
 
             migrationBuilder.DropTable(
                 name: "user_account");

@@ -31,7 +31,7 @@ public static class ListSessionsEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        var isSelf = WriteGuard.RequireSelf(authContext, targetUserId, allowPlatformAdmin: true);
+        var isSelf = await WriteGuard.RequireSelfAsync(httpContext, targetUserId, allowPlatformAdmin: true);
 
         var status = await dbContext.UserAccounts.AsNoTracking()
             .Where(u => u.Id == targetUserId)

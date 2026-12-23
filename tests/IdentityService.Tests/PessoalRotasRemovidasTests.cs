@@ -203,7 +203,7 @@ public class PessoalRotasRemovidasTests(TestcontainersFixture fixture)
         };
         if (comFid)
         {
-            payload["fid"] = Guid.NewGuid().ToString("D");
+            payload["fid"] = fixture.OpenSession(sub).ToString("D");
         }
 
         if (comAct)

@@ -20,8 +20,8 @@ public static class ProtectionRules
 
     internal static void RequireTransaction(IdentityDbContext db)
     {
-        // Fora de transação a trava de transação sairia na hora e a contagem não protegeria nada.
+        // Fora de transação a trava sairia na hora e não protegeria nada.
         if (db.Database.CurrentTransaction is null)
-            throw new InvalidOperationException("A proteção de \"último\" exige uma transação aberta.");
+            throw new InvalidOperationException("A trava exige uma transação aberta.");
     }
 }

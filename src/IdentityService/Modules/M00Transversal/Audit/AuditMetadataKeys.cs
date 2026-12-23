@@ -30,6 +30,12 @@ public static class AuditMetadataKeys
             [AuditEventType.ANONYMIZATION_REQUESTED] = Set(),
             [AuditEventType.USER_ANONYMIZED] = Set("request_found", "previously_deleted", "ticket_id"),
             [AuditEventType.DATA_EXPORTED] = Set("requested_by"),
+            [AuditEventType.PROJECT_CREATED] = Set("slug"),
+            [AuditEventType.PROJECT_UPDATED] = Set("fields"),
+            [AuditEventType.PROJECT_STATUS_CHANGED] = Set("status"),
+            [AuditEventType.PROJECT_ACCESS_GRANTED] = Set("role"),
+            [AuditEventType.PROJECT_ACCESS_ROLE_CHANGED] = Set("role"),
+            [AuditEventType.PROJECT_ACCESS_REMOVED] = Set("role"),
         };
 
     /// <summary>Chaves permitidas dos tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>

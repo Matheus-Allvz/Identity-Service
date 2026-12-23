@@ -1,9 +1,11 @@
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M02Refresh.Interface;
+using IdentityService.Modules.M05Acessos;
 using IdentityService.Modules.M10EstadoUsuario;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
@@ -56,6 +58,7 @@ public static class DeleteUserEndpoint
         await PlatformAdminProtection.EnsurePlatformKeepsAdminAsync(dbContext, targetUserId, remainsActiveAdmin: false, cancellationToken);
 
         var result = await lifecycleWriter.DeleteAsync(targetUserId, actorUserId, cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store";
         switch (result.Outcome)
         {
             case AccountDeleteOutcome.NotFound:
@@ -64,6 +67,8 @@ public static class DeleteUserEndpoint
                 // AC-005.18: idempotente, sem auditoria.
                 return Results.NoContent();
         }
+
+        await ProjectAccessEndpoints.RemoveAllAsync(dbContext, auditLog, targetUserId, actorUserId, cancellationToken);
 
         // Antes do commit e antes da denylist: se o Redis falhar, nada fica gravado (503 ERR-SYS-002).
         await pendingCodes.DeleteAllAsync(targetUserId, cancellationToken);
@@ -105,7 +110,7 @@ public static class DeleteUserEndpoint
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonText);
+            doc = StrictJson.Parse(jsonText);
         }
         catch (JsonException)
         {

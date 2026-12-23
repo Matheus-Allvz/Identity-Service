@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -83,6 +84,7 @@ public class M15DocsTests
         // NEW-08 e EP-54: as rotas de conta têm de estar no código e no documento, explicitamente.
         string[] newRoutes =
         [
+            "GET /api/v1/users",
             "POST /api/v1/users",
             "POST /api/v1/users/{user_id}/invite",
             "POST /api/v1/users/{user_id}/temporary-password",
@@ -93,6 +95,19 @@ public class M15DocsTests
             Assert.Contains(route, mapped);
             Assert.Contains(route, documented);
         }
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task Descricao_geral_lista_todos_os_tipos_de_auditoria_e_os_erros_de_toda_rota_com_token()
+    {
+        await using var factory = CreateFactory();
+        using var doc = JsonDocument.Parse(await factory.CreateClient().GetStringAsync("/openapi.json"));
+        var description = doc.RootElement.GetProperty("info").GetProperty("description").GetString()!;
+
+        var types = Enum.GetNames<AuditEventType>();
+        Assert.EndsWith($"**Tipos de auditoria ({types.Length}):** {string.Join(", ", types.Select(t => $"`{t}`"))}.", description);
+        Assert.Contains("Toda rota com token também pode responder `403 ERR-AUTH-004`", description);
+        Assert.Contains("`503 ERR-SYS-002`", description);
     }
 
     [Fact(Timeout = 60000)]
