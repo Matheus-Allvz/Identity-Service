@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using IdentityService.Modules.M01Login.SegundoFator;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -17,6 +19,56 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
 {
     private const string Destino = Planner + "/semana?a=1&b=2";
     private static readonly string Volta = "?voltar=" + Uri.EscapeDataString(Destino);
+
+    /// <summary>
+    /// Todas as páginas, inclusive as que vierem depois. Sem isto, o método que a tela não atende a desenharia sem conferir a
+    /// sessão.
+    /// </summary>
+    [Fact]
+    public async Task Metodo_que_a_tela_nao_atende_recebe_405_antes_de_desenhar()
+    {
+        await CriarAdminAsync();
+        var admin = Abrir(SegundoFator.NovoIp());
+        await CadastrarAsync(admin);
+        var rotas = Gateway.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<PageActionDescriptor>() != null)
+            .Select(e => "/" + Regex.Replace(e.RoutePattern.RawText!.TrimStart('/'), "\\{[^}]+\\}", Guid.NewGuid().ToString()))
+            .Distinct().ToList();
+        Assert.Contains("/conta", rotas);
+        Assert.InRange(rotas.Count, 20, 100);
+        Ponte.Pedidos.Clear();
+        Logs.Linhas.Clear();
+        foreach (var rota in rotas)
+        {
+            foreach (var metodo in new[] { "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "INVENTADO" })
+            {
+                foreach (var navegador in new[] { admin, Abrir() })
+                {
+                    var pedido = new HttpRequestMessage(new HttpMethod(metodo), rota);
+                    pedido.Headers.Add("Origin", Publico);
+                    var tela = await navegador.EnviarAsync(pedido, []);
+                    Assert.Equal((405, rota, metodo), (tela.Status, rota, metodo));
+                    Assert.Equal(rota is "/" or "/Index" ? "GET, HEAD" : "GET, HEAD, POST", string.Join(", ", tela.Resposta.Content.Headers.Allow));
+                    Assert.Contains("Página não encontrada", tela.Texto);
+                    Assert.DoesNotContain("<form", tela.Html);
+                }
+            }
+        }
+
+        // Nem a sessão foi conferida, nem ficou pilha no log.
+        Assert.Empty(Ponte.Pedidos);
+        Assert.DoesNotContain(Logs.Linhas, l => l.StartsWith("Error") || l.Contains("   at "));
+
+        // O portal não tem formulário próprio, mas todo mundo tem um token que ele aceitaria.
+        var envio = await admin.PreencherAsync("/", await admin.GetAsync("/"));
+        Assert.Equal((405, "GET, HEAD"), (envio.Status, string.Join(", ", envio.Resposta.Content.Headers.Allow)));
+        // Os outros endereços seguem como eram.
+        Assert.Equal(404, (await admin.PostAsync("/nao-existe", [])).Status);
+        Assert.Equal("", (await admin.EnviarAsync(new HttpRequestMessage(HttpMethod.Head, "/conta"), [])).Html);
+        Assert.Equal(200, (await admin.EnviarAsync(new HttpRequestMessage(HttpMethod.Head, "/conta"), [])).Status);
+        var saude = new HttpRequestMessage(HttpMethod.Put, "/health");
+        Assert.Equal(405, (await admin.EnviarAsync(saude, [])).Status);
+    }
 
     // ---- cadastro do segundo fator no login ----
 

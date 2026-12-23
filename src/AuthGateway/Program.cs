@@ -106,6 +106,7 @@ public class Program
             OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable"
         });
         app.UseRouting();
+        app.Use(RefuseOtherMethods);
         app.Use(async (context, next) =>
         {
             // Antes do limite, e só para saber qual vale: quem confere a sessão de verdade é a tela.
@@ -138,6 +139,26 @@ public class Program
 
         await app.RunAsync();
         return 0;
+    }
+
+    /// <summary>
+    /// Uma página sem tratador para o método é desenhada assim mesmo, sem conferir a sessão. Aqui, antes de chegar a ela, para
+    /// nenhuma tela nova precisar lembrar. A de erro passa.
+    /// </summary>
+    private static Task RefuseOtherMethods(HttpContext context, RequestDelegate next)
+    {
+        var handlers = RequestGuard.IsShowingError(context) ? null : context.GetEndpoint()?.Metadata.GetMetadata<CompiledPageActionDescriptor>()?.HandlerMethods;
+        var method = HttpMethods.IsHead(context.Request.Method) ? HttpMethods.Get : context.Request.Method;
+        if (handlers == null || handlers.Any(h => HttpMethods.Equals(h.HttpMethod, method)))
+        {
+            return next(context);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+        context.Response.Headers.Allow = handlers.Any(h => HttpMethods.IsPost(h.HttpMethod)) ? "GET, HEAD, POST" : "GET, HEAD";
+        // A tela de erro refaz este pedido, e só atende GET e POST: ao OPTIONS, o ASP.NET responderia 200 no lugar dela.
+        context.Request.Method = HttpMethods.Get;
+        return Task.CompletedTask;
     }
 
     private static async Task<IResult> LogoutAsync(HttpContext context, IAntiforgery antiforgery, BrowserSession browser)

@@ -12,9 +12,7 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings,
 {
     public async Task InvokeAsync(HttpContext context)
     {
-        // A tela de erro refaz o caminho depois de o pedido já ter sido recusado.
-        var showingError = context.Features.Get<IStatusCodeReExecuteFeature>() != null || context.Features.Get<IExceptionHandlerFeature>() != null;
-        if (showingError || context.Request.Path == "/health")
+        if (IsShowingError(context) || context.Request.Path == "/health")
         {
             await next(context);
             return;
@@ -44,6 +42,10 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings,
 
         await next(context);
     }
+
+    /// <summary>A tela de erro refaz o caminho depois de o pedido já ter sido recusado.</summary>
+    public static bool IsShowingError(HttpContext context) =>
+        context.Features.Get<IStatusCodeReExecuteFeature>() != null || context.Features.Get<IExceptionHandlerFeature>() != null;
 
     /// <summary>A origem para o limite de envios, a mesma do Identity (ADR-27 §2.5): o IPv4, ou o /48 do IPv6.</summary>
     public static string Origin(IPAddress clientIp)
