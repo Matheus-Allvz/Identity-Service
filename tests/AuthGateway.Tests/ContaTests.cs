@@ -599,6 +599,7 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         var (navegador, tela) = await AbrirTelaAsync(rota);
         var campos = await CertoAsync(rota);
         var copia = OutraAba(navegador);
+        copia.Cookies.Remove(DoCadastro); // o de um cadastro anterior
         var respostas = await EnviarDuasVezesAsync(navegador, rota, tela, campos);
         Assert.All(respostas, r => Assert.Equal((302, destino), StatusEDestino(r)));
         // Também para o que chega logo depois, com os cookies de antes.
