@@ -336,6 +336,9 @@ F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-017
 - Done when: o Planner abre pelo portal; `X-Auth-Email` forjado não passa; um eco temporário não recebe o cookie; voltar ao gateway antigo e retornar foi feito uma vez; os demais sites respondem como antes.
 - Requisito: a Cloudflare não guarda em cache as respostas dos projetos protegidos, porque um arquivo em cache sairia sem passar pelo login. Conferir com um arquivo estático, sem sessão.
+- Requisito: todo bloco com `(login)` exige o certificado de cliente da Cloudflare (`import cloudflare`); conferir que o acesso direto falha no TLS.
+- Requisito: o `(login)` tira o `X-Real-IP` do cliente e responde `400` a `Connection` que cite `X-Auth-`; conferir os dois no eco, com o `Connection` também em duas linhas.
+- Requisito: a versão mínima do Caddy é a 2.11.9, que descarta nomes de cabeçalho com `_` e `.`; conferir com `caddy version` antes do `reload`.
 - Status: todo
 
 ### T-019 — Grafana, Kuma e Forca
