@@ -1,0 +1,24 @@
+@page "/aviso"
+@model AvisoModel
+@{
+    var (titulo, texto) = Response.StatusCode switch
+    {
+        400 => ("Não deu para concluir", "Esta página pode ter ficado aberta por tempo demais. Volte e tente de novo."),
+        403 => ("Envio recusado", "O pedido não partiu de uma página do portal. Abra o portal e tente de novo."),
+        404 or 405 => ("Página não encontrada", "Confira o endereço ou volte ao portal."),
+        429 => ("Muitas tentativas", "Espere um minuto e tente de novo."),
+        503 => ("Login fora do ar", "O portal não conseguiu responder agora. O problema não é a sua senha. Tente de novo em alguns minutos."),
+        _ => ("Algo deu errado", "Tente de novo. Se continuar, avise quem administra o portal.")
+    };
+    ViewData["Title"] = titulo;
+}
+<main class="porta">
+    <div class="placa">
+        <p>Portal</p>
+    </div>
+    <div class="ficha">
+        <h1>@titulo</h1>
+        <p>@texto</p>
+        <p><a href="@Model.Volta">@(Model.Volta == "/" ? "Ir para o portal" : "Tentar de novo")</a></p>
+    </div>
+</main>

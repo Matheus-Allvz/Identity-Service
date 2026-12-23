@@ -1,0 +1,37 @@
+@page
+@model EntrarModel
+@{
+    ViewData["Title"] = Model.Erro == null ? "Entrar" : "Erro ao entrar";
+}
+<main class="porta">
+    <div class="placa">
+        <p>Portal</p>
+    </div>
+    <div class="ficha">
+        @if (Model.FaltaUmaEtapa)
+        {
+            <h1>Falta uma etapa</h1>
+            <p>Sua senha está certa, mas esta conta ainda precisa do segundo fator ou da troca da senha temporária.</p>
+            <p>Essa etapa ainda não está disponível por aqui. Nenhuma sessão foi aberta.</p>
+            <p><a href="/entrar">Entrar com outra conta</a></p>
+        }
+        else
+        {
+            <h1>Entrar</h1>
+            @if (Model.Erro != null)
+            {
+                <p class="erro" id="erro" role="alert">@Model.Erro</p>
+            }
+            @* Sem action: o envio vai para o endereço atual, e o voltar segue nele. *@
+            <form method="post">
+                <label for="email">E-mail</label>
+                <input id="email" name="Email" type="email" value="@Model.Email" autocomplete="username" maxlength="320" required
+                       autofocus="@(string.IsNullOrEmpty(Model.Email))" aria-describedby="@(Model.Erro == null ? null : "erro")">
+                <label for="senha">Senha</label>
+                <input id="senha" name="Senha" type="password" autocomplete="current-password" maxlength="128" required
+                       autofocus="@(!string.IsNullOrEmpty(Model.Email))" aria-describedby="@(Model.Erro == null ? null : "erro")">
+                <button type="submit">Entrar</button>
+            </form>
+        }
+    </div>
+</main>

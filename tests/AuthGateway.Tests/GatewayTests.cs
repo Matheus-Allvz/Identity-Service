@@ -1,0 +1,263 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal.Auth;
+using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M11Esquema.Persistence.Entities;
+using IdentityService.Modules.M11Esquema.Persistence.Enums;
+using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using StackExchange.Redis;
+using Xunit;
+
+namespace AuthGateway.Tests;
+
+/// <summary>
+/// O gateway atende em HTTP por uma porta local, como atrás do Caddy, e fala com o Identity de verdade, em processo, com
+/// Postgres e Redis em contêiner.
+/// </summary>
+public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifetime
+{
+    protected const string Publico = "https://portal.exemplo.test";
+    protected const string Email = "pessoa@example.test";
+    protected const string Senha = "PasswordSegura123!";
+    protected const string SenhaErrada = "SenhaErrada123!";
+    protected const string Planner = "https://planner.exemplo.test";
+    protected static readonly string Hash = new PasswordHasher().HashPassword(Senha);
+
+    protected TestTimeProvider Relogio { get; } = new();
+    protected Registro Logs { get; } = new();
+    protected PonteDoIdentity Ponte { get; } = new();
+    protected Guid UserId { get; } = Guid.NewGuid();
+    protected TestcontainersFixture Fixture => fixture;
+    protected ConnectionMultiplexer Redis { get; private set; } = null!;
+    protected WebApplicationFactory<Program> Gateway { get; private set; } = null!;
+    private WebApplicationFactory<global::Program> _identity = null!;
+
+    public virtual async Task InitializeAsync()
+    {
+        await fixture.CleanDatabaseAsync();
+        Redis = await ConnectionMultiplexer.ConnectAsync(fixture.GetRedisConnectionString() + ",allowAdmin=true");
+        await Redis.GetServers()[0].FlushDatabaseAsync();
+
+        _identity = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
+            builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+            builder.ConfigureTestServices(s =>
+            {
+                s.AddSingleton<ISigningKey>(new TestSigningKey());
+                s.AddSingleton<TimeProvider>(Relogio);
+            });
+        });
+        Ponte.InnerHandler = _identity.Server.CreateHandler();
+        Gateway = SubirGateway();
+        await CriarContaAsync(UserId, Email);
+    }
+
+    public virtual async Task DisposeAsync()
+    {
+        await Gateway.DisposeAsync();
+        await _identity.DisposeAsync();
+        await Redis.DisposeAsync();
+    }
+
+    protected WebApplicationFactory<Program> SubirGateway(string? redis = null, string trustedProxy = "127.0.0.1/32")
+    {
+        var gateway = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("IDENTITY_URL", "http://identity.interno");
+            builder.UseSetting("REDIS_CONNECTION_STRING", redis ?? fixture.GetRedisConnectionString());
+            builder.UseSetting("PUBLIC_URL", Publico);
+            builder.UseSetting("COOKIE_DOMAIN", "exemplo.test");
+            builder.UseSetting("TRUSTED_PROXY", trustedProxy);
+            // O pior caso para o que não pode ir ao log.
+            builder.UseSetting("Logging:LogLevel:Default", "Trace");
+            builder.UseSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace");
+            builder.ConfigureLogging(l => l.ClearProviders().AddProvider(Logs));
+            builder.ConfigureTestServices(s =>
+            {
+                s.AddSingleton<TimeProvider>(Relogio);
+                s.AddHttpClient(nameof(IIdentityClient)).ConfigurePrimaryHttpMessageHandler(() => Ponte);
+            });
+        });
+        gateway.UseKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        gateway.StartServer();
+        return gateway;
+    }
+
+    protected Navegador Abrir(string ip = "198.51.100.20", WebApplicationFactory<Program>? gateway = null) =>
+        new(Cliente(gateway ?? Gateway), ip);
+
+    protected static HttpClient Cliente(WebApplicationFactory<Program> gateway) =>
+        new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
+        {
+            BaseAddress = new Uri(gateway.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single())
+        };
+
+    protected async Task CriarContaAsync(Guid id, string email, Action<UserAccount>? ajuste = null)
+    {
+        var now = Relogio.GetUtcNow();
+        var conta = new UserAccount { Id = id, Email = email, PasswordHash = Hash, Name = "Pessoa Teste", CreatedAt = now, UpdatedAt = now };
+        ajuste?.Invoke(conta);
+        await using var db = fixture.CreateDbContext();
+        db.UserAccounts.Add(conta);
+        await db.SaveChangesAsync();
+    }
+
+    protected async Task CriarProjetoAsync(string slug, string nome, string url, string icone = "", bool liberado = true, bool ativo = true)
+    {
+        var now = Relogio.GetUtcNow();
+        var projeto = new Project
+        {
+            Id = Guid.NewGuid(), Slug = slug, Name = nome, Url = url, Icon = icone, CreatedAt = now, UpdatedAt = now,
+            Status = ativo ? ProjectStatus.ACTIVE : ProjectStatus.SUSPENDED
+        };
+        await using var db = fixture.CreateDbContext();
+        db.Projects.Add(projeto);
+        if (liberado)
+            db.ProjectAccesses.Add(new ProjectAccess { UserId = UserId, ProjectId = projeto.Id, Role = ProjectRole.USER, CreatedAt = now, CreatedBy = UserId });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Sessões abertas no Identity.</summary>
+    protected async Task<long> SessoesNoIdentityAsync()
+    {
+        await using var conn = new NpgsqlConnection(fixture.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("SELECT count(DISTINCT family_id) FROM refresh_token WHERE status = 'ACTIVE'", conn);
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    protected string[] SessoesNoRedis() =>
+        Redis.GetServers()[0].Keys(pattern: "gw:sess:*").Select(k => k.ToString()).ToArray();
+}
+
+/// <summary>Uma resposta já lida.</summary>
+public sealed record Pagina(int Status, string? Destino, string Html, HttpResponseMessage Resposta)
+{
+    public string Cabecalho(string nome) =>
+        Resposta.Headers.TryGetValues(nome, out var valores) ? string.Join(", ", valores) : "";
+}
+
+/// <summary>
+/// O navegador atrás do Caddy: guarda os cookies, manda o <c>Origin</c> nos envios e chega ao gateway com o <c>X-Real-IP</c>.
+/// </summary>
+public sealed partial class Navegador(HttpClient http, string ip)
+{
+    public const string Sessao = "__Secure-ma_sessao";
+    public const string Token = "__RequestVerificationToken";
+
+    public Dictionary<string, string> Cookies { get; private init; } = [];
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"")]
+    private static partial Regex TokenRegex();
+
+    /// <summary>O mesmo navegador diante de um gateway que reiniciou, ou visto de outro IP.</summary>
+    public Navegador Trocar(HttpClient? outro = null, string? outroIp = null) => new(outro ?? http, outroIp ?? ip) { Cookies = Cookies };
+
+    public Task<Pagina> GetAsync(string url, params (string Nome, string Valor)[] cabecalhos) =>
+        EnviarAsync(new HttpRequestMessage(HttpMethod.Get, url), cabecalhos);
+
+    public Task<Pagina> PostAsync(string url, Dictionary<string, string> campos, string? origin = "https://portal.exemplo.test",
+        params (string Nome, string Valor)[] cabecalhos)
+    {
+        var pedido = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(campos) };
+        if (origin != null)
+            pedido.Headers.Add("Origin", origin);
+        return EnviarAsync(pedido, cabecalhos);
+    }
+
+    /// <summary>Abre a tela de login e envia o formulário dela.</summary>
+    public async Task<Pagina> EntrarAsync(string email, string senha, string? voltar = null, params (string Nome, string Valor)[] cabecalhos)
+    {
+        var url = voltar == null ? "/entrar" : $"/entrar?voltar={Uri.EscapeDataString(voltar)}";
+        var tela = await GetAsync(url, cabecalhos);
+        Assert.Equal(200, tela.Status);
+        return await PostAsync(url, Campos(tela, email, senha), cabecalhos: cabecalhos);
+    }
+
+    public static Dictionary<string, string> Campos(Pagina tela, string email, string senha) =>
+        new() { ["Email"] = email, ["Senha"] = senha, [Token] = LerToken(tela) };
+
+    public static string LerToken(Pagina tela)
+    {
+        var token = TokenRegex().Match(tela.Html);
+        Assert.True(token.Success, "a tela não tem formulário");
+        return token.Groups[1].Value;
+    }
+
+    public async Task<Pagina> SairAsync() =>
+        await PostAsync("/sair", new() { [Token] = LerToken(await GetAsync("/")) });
+
+    public async Task<Pagina> EnviarAsync(HttpRequestMessage pedido, params (string Nome, string Valor)[] cabecalhos)
+    {
+        if (ip != "")
+            pedido.Headers.TryAddWithoutValidation("X-Real-IP", ip);
+        foreach (var (nome, valor) in cabecalhos)
+            pedido.Headers.TryAddWithoutValidation(nome, valor);
+        if (Cookies.Count > 0)
+            pedido.Headers.Add("Cookie", string.Join("; ", Cookies.Select(c => $"{c.Key}={c.Value}")));
+
+        var resposta = await http.SendAsync(pedido);
+        if (resposta.Headers.TryGetValues("Set-Cookie", out var novos))
+        {
+            foreach (var novo in novos)
+            {
+                var par = novo.Split(';')[0].Split('=', 2);
+                if (novo.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase))
+                    Cookies.Remove(par[0]);
+                else
+                    Cookies[par[0]] = par[1];
+            }
+        }
+
+        return new Pagina((int)resposta.StatusCode, resposta.Headers.Location?.OriginalString, await resposta.Content.ReadAsStringAsync(), resposta);
+    }
+}
+
+/// <summary>O caminho entre o gateway e o Identity: anota os pedidos e, se o teste mandar, responde ou falha no lugar dele.</summary>
+public sealed class PonteDoIdentity : DelegatingHandler
+{
+    public ConcurrentQueue<(string Rota, string[] ForwardedFor)> Pedidos { get; } = new();
+
+    /// <summary>Rota que não responde: cai na hora ou, com <see cref="Lenta"/>, só quando o gateway desiste.</summary>
+    public Func<string, bool> Fora { get; set; } = _ => false;
+    public bool Lenta { get; set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var rota = request.RequestUri!.AbsolutePath;
+        Pedidos.Enqueue((rota, request.Headers.TryGetValues("X-Forwarded-For", out var ips) ? ips.ToArray() : []));
+        if (!Fora(rota))
+            return await base.SendAsync(request, cancellationToken);
+        if (Lenta)
+            await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+        throw new HttpRequestException("Connection refused");
+    }
+}
+
+/// <summary>Tudo o que o gateway registra, em qualquer nível.</summary>
+public sealed class Registro : ILoggerProvider, ILogger
+{
+    public ConcurrentQueue<string> Linhas { get; } = new();
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+    {
+        Linhas.Enqueue($"escopo: {state}");
+        return null;
+    }
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Linhas.Enqueue($"{logLevel}: {formatter(state, exception)} {exception}");
+}

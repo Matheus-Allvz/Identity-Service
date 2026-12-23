@@ -1,0 +1,168 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+namespace AuthGateway;
+
+public enum IdentityStatus
+{
+    Ok,
+
+    /// <summary>O Identity respondeu que não: credencial, conta ou sessão que não vale.</summary>
+    Refused,
+
+    /// <summary>Não houve resposta que sirva: erro de rede, prazo estourado, 5xx ou resposta fora do contrato.</summary>
+    Unavailable
+}
+
+/// <param name="Value">Preenchido se e só se <c>Ok</c>.</param>
+/// <param name="Code">O <c>code</c> do erro, quando recusado.</param>
+public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null) where T : class;
+
+public sealed record SessionTokens(string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken);
+
+/// <param name="Tokens">Nulo: a senha está certa, mas falta o segundo fator.</param>
+public sealed record LoginAnswer(SessionTokens? Tokens);
+
+public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmin, IReadOnlyList<ProjectView> Projects);
+
+/// <summary>As rotas do Identity que o gateway usa. O IP do cliente é obrigatório: é por ele que o Identity conta as tentativas.</summary>
+public interface IIdentityClient
+{
+    Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-51: a conta e os projetos que ela abre agora.</summary>
+    Task<IdentityResult<Account>> GetProjectsAsync(string accessToken, IPAddress clientIp, CancellationToken ct);
+
+    Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct);
+
+    Task<IdentityStatus> LogoutAsync(string accessToken, IPAddress clientIp, CancellationToken ct);
+}
+
+public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true
+    };
+
+    private sealed record TokenBody(string AccessToken, int ExpiresIn, string RefreshToken);
+    private sealed record MfaBody(bool MfaRequired = false);
+    private sealed record UserBody(Guid Id, string Email, string Name, string PlatformRole);
+    private sealed record ProjectsBody(UserBody User, List<ProjectView> Projects);
+    private sealed record ProblemBody(string? Code = null);
+
+    public Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct)
+    {
+        var start = time.GetUtcNow();
+        return SendAsync(HttpMethod.Post, "/api/v1/auth/login", new { email, password }, null, clientIp, 10,
+            json => new LoginAnswer(Read<MfaBody>(json).MfaRequired ? null : ReadTokens(json, start)), ct);
+    }
+
+    public Task<IdentityResult<Account>> GetProjectsAsync(string accessToken, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, "/api/v1/auth/me/projects", null, accessToken, clientIp, 2, json =>
+        {
+            var (user, projects) = Read<ProjectsBody>(json);
+            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", projects);
+        }, ct);
+
+    public Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct)
+    {
+        var start = time.GetUtcNow();
+        return SendAsync(HttpMethod.Post, "/api/v1/auth/refresh", new { refresh_token = refreshToken }, null, clientIp, 5,
+            json => ReadTokens(json, start), ct);
+    }
+
+    public async Task<IdentityStatus> LogoutAsync(string accessToken, IPAddress clientIp, CancellationToken ct) =>
+        (await SendAsync(HttpMethod.Post, "/api/v1/auth/logout", null, accessToken, clientIp, 5, _ => "", ct)).Status;
+
+    /// <summary>A validade conta do início da chamada: a demora da rede nunca a estica.</summary>
+    private static SessionTokens ReadTokens(string json, DateTimeOffset start)
+    {
+        var body = Read<TokenBody>(json);
+        return new SessionTokens(body.AccessToken, start.AddSeconds(body.ExpiresIn), body.RefreshToken);
+    }
+
+    private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw new JsonException();
+
+    private async Task<IdentityResult<T>> SendAsync<T>(
+        HttpMethod method, string path, object? body, string? bearer, IPAddress clientIp, int seconds, Func<string, T> read, CancellationToken ct)
+        where T : class
+    {
+        using var request = new HttpRequestMessage(method, path);
+        // Pedido novo: nada do que o cliente mandou chega ao Identity, só este IP.
+        request.Headers.Add("X-Forwarded-For", clientIp.ToString());
+        if (bearer != null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        }
+
+        if (body != null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
+        string reason;
+        try
+        {
+            using var response = await http.SendAsync(request, deadline.Token);
+            var json = await response.Content.ReadAsStringAsync(deadline.Token);
+            if (response.IsSuccessStatusCode)
+            {
+                return new(IdentityStatus.Ok, read(json));
+            }
+
+            // Quem decide é o code: um 404 de endereço errado não é recusa.
+            var code = Read<ProblemBody>(json).Code;
+            if (response.StatusCode < HttpStatusCode.InternalServerError && code != null
+                && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)))
+            {
+                return new(IdentityStatus.Refused, Code: code);
+            }
+
+            reason = $"respondeu {(int)response.StatusCode}";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            // Só o tipo: a mensagem do JsonException pode citar o conteúdo.
+            reason = ex.GetType().Name;
+        }
+
+        logger.LogWarning("Identity indisponível em {Path}: {Reason}.", path, reason);
+        return new(IdentityStatus.Unavailable);
+    }
+}
+
+public static class IdentitySession
+{
+    /// <summary>
+    /// Encerra uma sessão no Identity, renovando antes o token de acesso vencido, que ele recusaria. Nunca lança por causa do
+    /// Identity: se ele não confirmar, registra um aviso, e a sessão de lá vence sozinha em 7 dias.
+    /// </summary>
+    public static async Task EndSessionAsync(
+        this IIdentityClient identity, SessionTokens tokens, Guid? userId, IPAddress clientIp, TimeProvider time, ILogger logger)
+    {
+        // Sem o cancelamento do pedido: fechar a aba não deixa a sessão aberta.
+        var status = IdentityStatus.Ok;
+        if (tokens.AccessExpiresAt - time.GetUtcNow() < TimeSpan.FromMinutes(1))
+        {
+            var renewed = await identity.RefreshAsync(tokens.RefreshToken, clientIp, CancellationToken.None);
+            (status, tokens) = (renewed.Status, renewed.Value ?? tokens);
+        }
+
+        if (status == IdentityStatus.Ok)
+        {
+            status = await identity.LogoutAsync(tokens.AccessToken, clientIp, CancellationToken.None);
+        }
+
+        // Recusado quer dizer que a sessão já não valia.
+        if (status == IdentityStatus.Unavailable)
+        {
+            logger.LogWarning("O Identity não confirmou o fim da sessão da conta {UserId}.", userId?.ToString() ?? "que acabou de entrar");
+        }
+    }
+}

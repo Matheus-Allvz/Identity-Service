@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/AuthGateway/AuthGateway.csproj" />
     <Project Path="src/IdentityService/IdentityService.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/AuthGateway.Tests/AuthGateway.Tests.csproj" />
     <Project Path="tests/IdentityService.Acceptance/IdentityService.Acceptance.csproj" />
     <Project Path="tests/IdentityService.Tests/IdentityService.Tests.csproj" />
   </Folder>
