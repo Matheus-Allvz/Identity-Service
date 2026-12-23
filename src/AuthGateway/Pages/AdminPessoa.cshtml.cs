@@ -1,6 +1,8 @@
 using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AuthGateway.Pages;
 
@@ -9,7 +11,7 @@ namespace AuthGateway.Pages;
 /// tela própria (<see cref="AdminPessoaAcaoModel"/>).
 /// </summary>
 public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier, AccountChanges changes,
-    IIdentityClient identity) : AdminAcessoPageModel(antiforgery, settings, verifier, changes, identity)
+    IIdentityClient identity, TimeProvider time) : AdminAcessoPageModel(antiforgery, settings, verifier, changes, identity)
 {
     private const string NowAdministrator = "Esta conta agora é de administrador. Para reenviar o convite dela, confirme com a sua senha.";
 
@@ -51,6 +53,39 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
     protected override async Task<IActionResult?> EnterAsync() =>
         await base.EnterAsync() ?? await LoadPeopleAsync() ?? await LoadProjectsAsync()
         ?? ((Pessoa = Pessoas.FirstOrDefault(p => p.Id == Id)) == null ? NotFound() : null);
+
+    /// <summary>Os logins que merecem atenção; nulo quando não deu para conferir.</summary>
+    public IReadOnlyList<LoginHighlight>? Destaques { get; private set; }
+
+    /// <summary>Havia registros demais para ler todos: os mais antigos ficaram de fora.</summary>
+    public bool FaltamAntigos { get; private set; }
+
+    public static (string Titulo, string Explicacao) Descrever(LoginProblem problem) => problem switch
+    {
+        LoginProblem.StoppedAtSecondFactor => ("Senha certa, sem o código do segundo fator.",
+            "Alguém digitou a senha e não passou do código. Se não foi a pessoa, alguém sabe a senha dela: peça para ela trocar a senha hoje."),
+        LoginProblem.SuspendedAccount => ("Senha certa, com a conta suspensa.",
+            "Ninguém entrou. Se não foi a pessoa, alguém sabe a senha dela: peça para ela trocar a senha assim que a conta for reativada."),
+        LoginProblem.ExpiredTemporaryPassword => ("Senha temporária vencida.",
+            "Ninguém entrou. Se foi a pessoa, reenvie o convite ou gere outra senha temporária. Se não foi, confira para quem a senha foi mandada."),
+        _ => ("Entrou com a senha temporária e não criou a definitiva.",
+            "Pergunte à pessoa se foi ela. Se foi, falta criar a senha. Se não foi, gere outra senha temporária agora: a anterior deixa de valer.")
+    };
+
+    /// <summary>Só quando a ficha vai ser desenhada: um envio aceito leva a outra página.</summary>
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        if ((await next()).Result is not PageResult || Pessoa == null)
+        {
+            return;
+        }
+
+        var now = time.GetUtcNow();
+        var history = await Identity.GetHistoryAsync(Sessao, Id, LoginHighlights.Types, now - LoginHighlights.Window, ClientIp, HttpContext.RequestAborted);
+        // Sem resposta, a ficha abre assim mesmo e diz que não deu para conferir.
+        Destaques = history.Value == null ? null : LoginHighlights.Find(history.Value.Events, now);
+        FaltamAntigos = history.Value is { Complete: false };
+    }
 
     public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? Page();
 

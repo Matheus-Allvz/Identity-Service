@@ -52,6 +52,37 @@
                 ["Rotulo"] = "Projeto"
             }' />
         </section>
+        <section aria-labelledby="titulo-logins">
+            <h2 id="titulo-logins">Logins que merecem atenção</h2>
+            @if (Model.Destaques == null)
+            {
+                <p>Não deu para conferir agora. Abra a ficha de novo em alguns minutos.</p>
+            }
+            else if (Model.Destaques.Count > 0)
+            {
+                <ul class="sessoes">
+                    @foreach (var destaque in Model.Destaques)
+                    {
+                        var (titulo, explicacao) = AdminPessoaModel.Descrever(destaque.Problem);
+                        <li>
+                            <div>
+                                <p class="nome">@titulo</p>
+                                <p>Em <time datetime="@destaque.At.ToString("O")">@ContaModel.Hora(destaque.At)</time>@(destaque.Ip == null ? "" : $", pelo IP {destaque.Ip}")</p>
+                                <p>@explicacao</p>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+            else if (!Model.FaltamAntigos)
+            {
+                <p>Nenhum nos últimos 30 dias.</p>
+            }
+            @if (Model.FaltamAntigos)
+            {
+                <p class="dica">A conta tem registros demais neste mês, e os mais antigos ficaram de fora desta conferência.</p>
+            }
+        </section>
         <section aria-labelledby="titulo-situacao">
             <h2 id="titulo-situacao">Conta</h2>
             @switch (AdminPessoasModel.Situacao(pessoa))
