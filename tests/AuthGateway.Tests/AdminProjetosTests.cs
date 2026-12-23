@@ -156,9 +156,10 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         var navegador = await EntrarComoAdminAsync();
         Assert.Contains("Planner", (await navegador.GetAsync(Lista)).Texto);
         var tela = await navegador.GetAsync(url);
-        Assert.Equal(302, (await SalvarAsync(navegador, url, tela, Campos(null, "Outro nome"))).Status);
+        // O próprio domínio não conta como repetido.
+        Assert.Equal(302, (await SalvarAsync(navegador, url, tela, Campos(null, "Outro nome", Planner + "/novo"))).Status);
         var salvo = await LerAsync();
-        Assert.Equal(("Outro nome", ProjectStatus.SUSPENDED), (salvo.Name, salvo.Status));
+        Assert.Equal(("Outro nome", Planner + "/novo", ProjectStatus.SUSPENDED), (salvo.Name, salvo.Url, salvo.Status));
     }
 
     [Fact]
@@ -477,8 +478,12 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         var navegador = await EntrarComoAdminAsync();
         var (tela, confirmacao) = (await navegador.GetAsync(url), await navegador.GetAsync(url + "/suspender"));
         await MudarAsync(s => s.SetProperty(p => p.Status, ProjectStatus.SUSPENDED));
+        // E outro campo, mudado entre a conferência e a gravação: só o que a pessoa mudou vai ao Identity.
+        Ponte.Depois = rota => rota == Api ? MudarAsync(s => s.SetProperty(p => p.SortOrder, 9)) : Task.CompletedTask;
         Assert.Equal(302, (await SalvarAsync(navegador, url, tela, Campos(null, "Meu nome"))).Status);
-        Assert.Equal(("Meu nome", ProjectStatus.SUSPENDED), ((await LerAsync()).Name, (await LerAsync()).Status));
+        Ponte.Depois = _ => Task.CompletedTask;
+        var salvo = await LerAsync();
+        Assert.Equal(("Meu nome", 9, ProjectStatus.SUSPENDED), (salvo.Name, salvo.SortOrder, salvo.Status));
         Assert.Equal((302, url + "?aviso=suspenso"), StatusEDestino(await navegador.PreencherAsync(url + "/suspender", confirmacao)));
         Assert.Equal(1, await EventosAsync()); // só a edição
     }
@@ -590,6 +595,18 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
     private static Task<Pagina> SalvarOuReativarAsync(Navegador navegador, string rota, Pagina tela, (string, string)[] campos) =>
         campos is [("Acao", _)] ? navegador.PreencherAsync(rota, tela, campos) : SalvarOuEnviarAsync(navegador, rota, tela, campos);
 
+    /// <summary>O mesmo formulário em outro projeto é outro envio, mesmo com os mesmos campos e o mesmo token.</summary>
+    [Fact]
+    public async Task Mesmo_envio_em_outro_projeto_nao_e_repetido()
+    {
+        var (um, outro) = (await CriarNoBancoAsync(), await CriarNoBancoAsync("kuma", "Kuma", "https://kuma.exemplo.test"));
+        var navegador = await EntrarComoAdminAsync();
+        var tela = await navegador.GetAsync(um + "/suspender");
+        foreach (var url in new[] { um, outro })
+            Assert.Equal((302, url + "?aviso=suspenso"), StatusEDestino(await navegador.PreencherAsync(url + "/suspender", tela)));
+        Assert.Equal(ProjectStatus.SUSPENDED, (await LerAsync("kuma")).Status);
+    }
+
     [Fact]
     public async Task Envio_repetido_de_quem_deixou_de_administrar_recebe_403()
     {
@@ -689,6 +706,8 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         for (var i = 0; i < 18; i++)
             Assert.Equal(400, (await Abrir(ip).PostAsync("/entrar", [])).Status);
         Assert.Equal(429, (await Abrir(ip).PostAsync("/entrar", [])).Status);
+        // A sessão de administrador não dá mais tentativas de login.
+        Assert.Equal(429, (await navegador.PostAsync("/entrar", [])).Status);
         Assert.Equal(302, (await CriarAsync(navegador, Campos())).Status);
     }
 
@@ -743,6 +762,8 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
     [Theory]
     [InlineData("planner", "https://planner.exemplo.test:8443/x", "planner.exemplo.test:8443 {")]
     [InlineData("planner", "https://exemplo.test", "exemplo.test {")]
+    [InlineData("planner", "https://ação.exemplo.test", "xn--ao-siap.exemplo.test {")]
+    [InlineData("planner", "https://a_b.exemplo.test", null)]
     [InlineData("planner\n}\nmal.test {", "https://planner.exemplo.test", null)]
     [InlineData("planner {$HOME}", "https://planner.exemplo.test", null)]
     [InlineData("planner\n", "https://planner.exemplo.test", null)]
