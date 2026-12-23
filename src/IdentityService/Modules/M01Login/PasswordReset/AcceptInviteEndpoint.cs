@@ -14,7 +14,7 @@ namespace IdentityService.Modules.M01Login.PasswordReset;
 /// <summary>
 /// EP-44 (REQ-014): <c>POST /api/v1/auth/invite/accept</c>, anônimo, irmão do EP-25. Corpo estrito
 /// <c>{ "email", "code", "new_password" }</c>, mesma ordem de validação, mesma verificação fictícia e mesmo limitador
-/// por IP. Código errado, vencido, esgotado, conta inexistente, sem convite ou <c>DELETED</c>: sempre o mesmo
+/// por origem. Código errado, vencido, esgotado, conta inexistente, sem convite ou <c>DELETED</c>: sempre o mesmo
 /// <c>401 ERR-AUTH-001</c>. Sucesso: grava a senha só se ainda há troca pendente e a C1 permite o status, limpa
 /// <c>must_change_password</c> e o prazo, destrava a conta, apaga o código e grava <c>INVITE_ACCEPTED</c>; <c>204</c>.
 /// </summary>

@@ -11,7 +11,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// Segundo passo do login (ADR-27 §2.6): EP-55 (<c>enroll</c> e <c>confirm</c>) para quem ainda não tem segundo fator e
 /// EP-56 (<c>verify</c>) para quem tem. Rotas anônimas: a credencial é o <c>mfa_token</c> do login. Token inválido,
 /// vencido, gasto ou de outra finalidade, código errado, conta que não pode mais entrar: sempre o mesmo
-/// <c>401 ERR-AUTH-012</c>. Acima da cota por IP ou do teto de códigos errados da conta, <c>429 ERR-REQ-005</c>.
+/// <c>401 ERR-AUTH-012</c>. Acima da cota por origem ou do teto de códigos errados da conta, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorLogin(
     IdentityDbContext dbContext,

@@ -21,7 +21,7 @@ namespace IdentityService.Modules.M01Login.SegundoFator;
 /// novos códigos e desliga (EP-58). Tudo pede a senha e, se a conta já tem segundo fator, um código dele; o erro conta para
 /// o bloqueio como no login. Conta, sessão e papel são relidos com a conta travada: o que mudou no meio do pedido vale.
 /// Senha errada, <c>401 ERR-AUTH-001</c>; código errado ou cadastro que não serve, <c>401 ERR-AUTH-012</c>; teto de
-/// códigos errados da conta ou da cota por IP, <c>429 ERR-REQ-005</c>.
+/// códigos errados da conta ou da cota por origem, <c>429 ERR-REQ-005</c>.
 /// </summary>
 public sealed class SecondFactorManagement(
     IdentityDbContext dbContext,

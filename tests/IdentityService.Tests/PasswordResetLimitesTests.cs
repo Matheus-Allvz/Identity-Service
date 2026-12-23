@@ -46,7 +46,7 @@ public class PasswordResetLimitesTests
     }
 
     private static string NewEmail() => $"pessoa.{Guid.NewGuid():N}@example.test";
-    private static string NewIp() => $"198.51.100.{Random.Shared.Next(1, 255)}-{Guid.NewGuid():N}"; // faixa de documentação + sufixo único
+    private static string NewIp() => SegundoFator.NovoIp(); // origem nova: a cota vale pelo prefixo /48
 
     [Fact(Timeout = 60000)]
     public async Task AC_003_1_MesmoEmail_TresPorHora_QuartoLimitado()
@@ -203,6 +203,27 @@ public class PasswordResetLimitesTests
 
         // A contagem da redefinição é separada da dos pedidos do mesmo IP.
         Assert.True(await limiter.TryRequestAsync(NewEmail(), ip));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("2001:db8:5:2::1", "2001:db8:5:ffff:ffff:ffff:ffff:ffff", "2001:db8:6:2::1")]
+    [InlineData("::ffff:192.0.2.85", "192.0.2.85", "::ffff:192.0.2.86")]
+    public async Task T012a_LimitesPorIp_ValemParaAOrigemInteira(string first, string second, string other)
+    {
+        var (redis, limiter, _) = await CreateAsync();
+        await using var _r = redis;
+
+        foreach (var (limit, tryAsync) in new (int, Func<string, Task<bool>>)[] { (10, ip => limiter.TryRequestAsync(NewEmail(), ip)), (20, ip => limiter.TryConfirmAsync(ip)) })
+        {
+            for (var i = 0; i < limit; i++)
+            {
+                Assert.True(await tryAsync(i % 2 == 0 ? first : second));
+            }
+
+            Assert.False(await tryAsync(first));
+            Assert.False(await tryAsync(second));
+            Assert.True(await tryAsync(other));
+        }
     }
 
     [Fact(Timeout = 60000)]

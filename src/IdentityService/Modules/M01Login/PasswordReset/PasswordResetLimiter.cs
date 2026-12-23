@@ -17,12 +17,12 @@ public sealed record PasswordResetLimitWindows(TimeSpan Request, TimeSpan Confir
 public interface IPasswordResetLimiter
 {
     /// <summary>
-    /// Conta um pedido (EP-24) por IP, por e-mail e no global, em cascata: o que é recusado num nível não conta nos
+    /// Conta um pedido (EP-24) por origem (a do <see cref="LoginThrottle"/>), por e-mail e no global, em cascata: o que é recusado num nível não conta nos
     /// seguintes. Falso se algum passou do limite.
     /// </summary>
     Task<bool> TryRequestAsync(string normalizedEmail, string? ip);
 
-    /// <summary>Conta uma tentativa de redefinição (EP-25) por IP. Falso se passou do limite.</summary>
+    /// <summary>Conta uma tentativa de redefinição (EP-25) ou de convite (EP-44) por origem. Falso se passou do limite.</summary>
     Task<bool> TryConfirmAsync(string? ip);
 }
 
@@ -45,8 +45,6 @@ public sealed class RedisPasswordResetLimiter : IPasswordResetLimiter
         return 1
         """;
 
-    private const string UnknownIp = "desconhecido";
-
     private readonly IConnectionMultiplexer _redis;
     private readonly PasswordResetSettings _settings;
     private readonly PasswordResetLimitWindows _windows;
@@ -68,11 +66,9 @@ public sealed class RedisPasswordResetLimiter : IPasswordResetLimiter
     public static string EmailKey(string normalizedEmail) =>
         $"pwreset:rl:email:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail)))}";
 
-    public static string IpKey(string? ip) => $"pwreset:rl:ip:{Ip(ip)}";
-    public static string ConfirmIpKey(string? ip) => $"pwreset:rl:confirm:ip:{Ip(ip)}";
+    public static string IpKey(string? ip) => $"pwreset:rl:ip:{LoginThrottle.Origin(ip)}";
+    public static string ConfirmIpKey(string? ip) => $"pwreset:rl:confirm:ip:{LoginThrottle.Origin(ip)}";
     public const string GlobalKey = "pwreset:rl:global";
-
-    private static string Ip(string? ip) => string.IsNullOrWhiteSpace(ip) ? UnknownIp : ip.Trim();
 
     public Task<bool> TryRequestAsync(string normalizedEmail, string? ip) =>
         CountAsync(

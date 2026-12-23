@@ -843,7 +843,7 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
             Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(invite)).StatusCode);
         }
 
-        Assert.Equal("21", (string?)await _redis.GetDatabase().StringGetAsync($"pwreset:rl:confirm:ip:{ip}")); // passou do limite de 20
+        Assert.Equal("21", (string?)await _redis.GetDatabase().StringGetAsync($"pwreset:rl:confirm:ip:{LoginThrottle.Origin(ip)}")); // passou do limite de 20
         var body = new { mfa_token = await SenhaAsync(conta), code = Codigo(aparelho.Secret) };
         Assert.Equal(HttpStatusCode.OK, (await MfaAsync("verify", body, ip)).Status);
     }
