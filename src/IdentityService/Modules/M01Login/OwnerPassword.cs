@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// A senha de quem está com a sessão aberta, pedida de novo para mexer na própria conta: segundo fator e e-mail. É a
+/// A senha de quem está com a sessão aberta, pedida de novo no que essa sessão, roubada, não pode fazer sozinha: mexer no
+/// segundo fator ou no e-mail da própria conta e criar administrador. É a
 /// conferência do login (<see cref="CredentialCheck"/>), com a mesma contagem de falhas, sobre a conta e a sessão do token.
 /// </summary>
 public sealed class OwnerPassword(
