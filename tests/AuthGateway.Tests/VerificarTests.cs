@@ -527,6 +527,7 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         soltar.SetResult();
 
         MandaEntrar(await pedido);
+        Assert.Equal(momento == Refresh ? 0 : 1, Ponte.Chamadas(Projetos)); // sem sessão, não segue para o EP-51
         Assert.Empty(SessoesNoRedis());
         Assert.Equal(0, await SessoesNoIdentityAsync());
         MandaEntrar(await VerificarAsync(aba));
@@ -727,12 +728,21 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
     }
 
     [Fact]
-    public async Task Tokens_renovados_ficam_guardados_mesmo_com_o_EP_51_fora()
+    public async Task Tokens_renovados_ficam_guardados_antes_do_EP_51_mesmo_que_ele_falhe()
     {
         var navegador = await EntrarAsync();
+        string Guardado() => JsonDocument.Parse(Redis.GetDatabase().StringGet(SessoesNoRedis()[0]).ToString()).RootElement.GetProperty("RefreshToken").GetString()!;
+        var (antigo, noEP51) = (Guardado(), "");
         Relogio.Advance(TimeSpan.FromMinutes(20));
-        Ponte.Fora = rota => rota.EndsWith(Projetos);
+        Ponte.Fora = rota =>
+        {
+            if (rota.EndsWith(Projetos))
+                noEP51 = Guardado();
+            return rota.EndsWith(Projetos);
+        };
         Assert.Equal(200, (await VerificarAsync(navegador)).Status);
+        Assert.NotEqual(antigo, noEP51);
+        Assert.Equal(Guardado(), noEP51);
 
         // Passada a tolerância de 30 s, o token antigo derrubaria a sessão.
         Ponte.Fora = _ => false;
