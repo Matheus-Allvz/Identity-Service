@@ -22,7 +22,7 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings,
             return;
         }
 
-        if (!settings.TrustedProxy.Contains(Unmap(context.Connection.RemoteIpAddress ?? IPAddress.None)))
+        if (context.Connection.RemoteIpAddress is not { } peer || !settings.TrustedProxy.Contains(Unmap(peer)))
         {
             Refuse(context, StatusCodes.Status400BadRequest, "a conexão não vem da rede do TRUSTED_PROXY");
             return;
