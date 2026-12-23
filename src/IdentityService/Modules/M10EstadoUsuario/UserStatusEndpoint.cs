@@ -49,7 +49,7 @@ public static class UserStatusEndpoint
 
         var targetStatus = Enum.Parse<UserStatus>(statusStr);
 
-        // As duas mudanças zeram a contagem de senhas erradas, e a própria conta não a zera (ADR-27 §2.5), como no destravamento.
+        // Ninguém suspende nem reativa a si mesmo. Reativar zera a contagem de senhas erradas, que a própria conta não zera (ADR-27 §2.5).
         if (targetUserId == authContext.UserId)
         {
             throw ProtectionRules.Refuse("self_target");

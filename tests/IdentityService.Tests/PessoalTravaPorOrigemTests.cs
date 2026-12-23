@@ -646,6 +646,62 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         Assert.Equal("1:SUSPENDED", await ContaAsync());
     }
 
+    // ---- cortes sem senha não zeram (rodada 5 da T-014a) ----
+
+    // Suspender, encerrar as sessões e editar não pedem senha: se zerassem, bastaria repetir a cada 4 erros.
+    [Theory(Timeout = 60000)]
+    [InlineData("suspender", false)]
+    [InlineData("suspender", true)]
+    [InlineData("encerrar sessoes", false)]
+    [InlineData("encerrar sessoes", true)]
+    [InlineData("editar", false)]
+    [InlineData("editar", true)]
+    public async Task T014a_corte_sem_senha_a_cada_4_erros_nao_livra_a_origem(string how, bool jaSuspensa)
+    {
+        if (jaSuspensa) await SuspenderAsync();
+        for (var i = 1; i <= 8; i++)
+        {
+            await ErrarAsync(Atacante);
+            if (i % 4 == 0) await CortarAsync(how);
+        }
+
+        var suspensa = jaSuspensa || how == "suspender";
+        Assert.Equal($"5:{(suspensa ? "SUSPENDED" : "ACTIVE")}", await ContaAsync());
+        Assert.Equal(Recusado, await EntrarAsync(Atacante)); // nem com a senha certa
+        Assert.Equal(suspensa ? Suspensa : Entrou, await EntrarAsync(Titular));
+
+        await ZerarAsync("reativar", Password);
+        Assert.Equal(Entrou, await EntrarAsync(Atacante));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T014a_suspender_a_conta_travada_mantem_o_teto_ate_o_prazo()
+    {
+        for (var i = 0; i < 10; i++)
+            await ErrarAsync(Ip(i), 5);
+        Assert.Equal("50:LOCKED", await ContaAsync());
+        _time.Advance(TimeSpan.FromMinutes(10));
+
+        await CortarAsync("suspender");
+
+        Assert.Equal("50:SUSPENDED", await ContaAsync());
+        Assert.Equal("", await SqlAsync($"SELECT locked_until FROM user_account WHERE id = '{_userId}'"));
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(Suspensa, await EntrarAsync(Titular));
+    }
+
+    private async Task CortarAsync(string how)
+    {
+        var user = $"/api/v1/users/{_userId:D}";
+        Assert.Equal(Entrou, await ReadAsync(how switch
+        {
+            "suspender" => SendAsync($"PATCH {user}/status", new { status = "SUSPENDED", reason = "motivo do teste" }, Titular, AdminToken()),
+            "editar" => SendAsync($"PATCH {user}", new { name = "Outro Nome" }, Titular, AdminToken()),
+            _ => SendAsync($"DELETE {user}/sessions", null, Titular, AdminToken())
+        }));
+    }
+
     // ---- corridas ----
 
     /// <summary>Solta as conferências juntas: todas leram a conta antes de qualquer uma gravar.</summary>
