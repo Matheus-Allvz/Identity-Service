@@ -232,9 +232,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
 - Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway (ADR-27 §2.7): ele sobrescreve o cabeçalho, nunca acrescenta ao que veio do cliente.
-- Requisito: `CF-Connecting-IP` só vale se quem conectou for o Caddy local, que só o repassa quando a conexão veio da Cloudflare; senão vale o IP da conexão, que para quem chega ao Caddy por fora da Cloudflare é o de quem conectou nele.
-- Requisito: o valor enviado é um IP válido, sem porta. Sem IP válido, o gateway recusa o pedido em vez de omitir o cabeçalho.
-- Requisito: testes pelo gateway provam que o cabeçalho mandado pelo cliente (`X-Forwarded-For` ou `CF-Connecting-IP`) é ignorado, e que um cliente bloqueado não barra outro.
+- Requisito: o gateway lê o IP do cliente só de `X-Real-IP`, e só quando a conexão vem da rede configurada em `TRUSTED_PROXY`. Quem o define é o Caddy, com o `CF-Connecting-IP`; o IP da conexão não serve, porque o `sslh` na frente do Caddy o esconde.
+- Requisito: o valor enviado é um IP válido, sem porta. Sem IP válido, ou com a conexão vinda de outra rede, o gateway responde `400`, exceto em `/health`, em vez de omitir o cabeçalho.
+- Requisito: testes pelo gateway provam que `X-Forwarded-For` e `CF-Connecting-IP` são ignorados, e que um cliente bloqueado não barra outro.
 - Requisito: a cota de 20 pedidos por origem do segundo fator (IPv4, ou prefixo /48 do IPv6) vale para o IP que o gateway repassar; os testes contra o Identity real variam a origem.
 - Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
 - Gate: padrão.
@@ -302,7 +302,13 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
 - Depends on: T-014, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
-- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o valor único de `X-Forwarded-For`: chega o IP real do cliente pela Cloudflare; `X-Forwarded-For` e `CF-Connecting-IP` forjados não chegam, nem pela Cloudflare nem direto no servidor; e um cliente bloqueado não barra outro.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o IP do cliente:
+  - pela Cloudflare, chega ao gateway o IP real em `X-Real-IP`, e ao Identity o mesmo valor, único, em `X-Forwarded-For`;
+  - `X-Real-IP`, `CF-Connecting-IP` e `X-Forwarded-For` mandados pelo cliente não chegam ao gateway;
+  - o acesso direto ao servidor, sem o certificado de cliente da Cloudflare, falha no TLS;
+  - uma conexão aberta para outro host, que não pede certificado de cliente, com o `Host` do portal, é recusada;
+  - um cliente bloqueado não barra outro.
+- Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
