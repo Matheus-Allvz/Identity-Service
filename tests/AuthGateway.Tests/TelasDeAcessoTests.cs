@@ -62,7 +62,9 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         // O portal não tem formulário próprio, mas todo mundo tem um token que ele aceitaria.
         var envio = await admin.PreencherAsync("/", await admin.GetAsync("/"));
         Assert.Equal((405, "GET, HEAD"), (envio.Status, string.Join(", ", envio.Resposta.Content.Headers.Allow)));
-        // Os outros endereços seguem como eram.
+        // Ler segue valendo em toda tela, e os outros endereços seguem como eram.
+        foreach (var rota in rotas.Where(r => r != "/aviso"))
+            Assert.NotEqual((405, rota), ((await Abrir().GetAsync(rota)).Status, rota));
         Assert.Equal(404, (await admin.PostAsync("/nao-existe", [])).Status);
         Assert.Equal("", (await admin.EnviarAsync(new HttpRequestMessage(HttpMethod.Head, "/conta"), [])).Html);
         Assert.Equal(200, (await admin.EnviarAsync(new HttpRequestMessage(HttpMethod.Head, "/conta"), [])).Status);

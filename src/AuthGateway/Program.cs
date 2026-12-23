@@ -148,8 +148,9 @@ public class Program
     private static Task RefuseOtherMethods(HttpContext context, RequestDelegate next)
     {
         var handlers = RequestGuard.IsShowingError(context) ? null : context.GetEndpoint()?.Metadata.GetMetadata<CompiledPageActionDescriptor>()?.HandlerMethods;
-        var method = HttpMethods.IsHead(context.Request.Method) ? HttpMethods.Get : context.Request.Method;
-        if (handlers == null || handlers.Any(h => HttpMethods.Equals(h.HttpMethod, method)))
+        var method = context.Request.Method;
+        // Ler vale em toda página: as que não conferem nada antes não têm tratador de GET.
+        if (handlers == null || HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || handlers.Any(h => HttpMethods.Equals(h.HttpMethod, method)))
         {
             return next(context);
         }
