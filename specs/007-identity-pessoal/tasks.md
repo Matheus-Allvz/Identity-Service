@@ -325,6 +325,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
 - Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, reenviar o convite, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
 - Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
+- Requisito: o painel destaca também a senha certa em conta suspensa: `LOGIN_FAILED` com `metadata.reason` igual a `account_suspended`. Aqui não há o que esperar, porque a conta suspensa nunca completa o login. Os outros `LOGIN_FAILED` não têm `reason`.
 - Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
 - Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
@@ -367,7 +368,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: todo bloco com `(login)` exige o certificado de cliente da Cloudflare (`import cloudflare`); conferir que o acesso direto falha no TLS.
 - Requisito: o `(login)` tira o `X-Real-IP` do cliente e responde `400` a `Connection` que cite `X-Auth-`; conferir os dois no eco, com o `Connection` também em duas linhas.
 - Requisito: a versão mínima do Caddy é a 2.11.9, que descarta nomes de cabeçalho com `_` e `.`; conferir com `caddy version` antes do `reload`.
-- Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. A tabela da ADR-27 §2.8, que hoje diz que o Planner lê o e-mail, muda junto.
+- Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. É o que diz a tabela da ADR-27 §2.8.
 - Status: todo
 
 ### T-019 — Grafana, Kuma e Forca
@@ -375,6 +376,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-002.9, AC-004.3, AC-008.1, AC-008.2 `[manual]`.
 - Depends on: T-018
 - Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
+- Requisito: como na T-018, o Grafana e a Forca reconhecem a pessoa pelo `X-Auth-UserId`, nunca pelo `X-Auth-Email` nem pelo `X-Auth-User`. No Grafana, ele é o usuário do `auth.proxy`; conferir que trocar o e-mail da conta não cria outra e que uma conta nova com o e-mail antigo não entra na de antes.
 - Status: todo
 
 ### T-020 — Aposentar o antigo
@@ -516,3 +518,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 | T-012a, ajuste final | Nenhum removido. `PasswordResetLimitesTests.cs`: `NewIp` dá um IP válido, de origem nova; `SegundoFatorLoginTests.cs`: `Cota_das_outras_rotas_...` lê a chave da origem | Os limites da redefinição e do convite contam por origem, e texto que não é IP cai todo na "desconhecida" |
 | T-012b, correção | `LoginTests.cs`: `Cookie_plantado_com_outra_grafia_...` perde os casos `x__Secure-ma_sessao` e `__SECURE-MA_SESSAO="...`, e fica só `__secure-ma_sessao`. `Cookie_plantado_com_o_nome_exato_...` é novo | Os dois casos passavam também no código antigo e não provavam a correção |
 | T-013 | Nenhum removido. `LoginTests.cs`: `AC_002_6_sair_encerra_...` abre o portal antes de adiantar o relógio e confere a renovação na saída; `GatewaySessionsTests.cs` confere também o retorno de `SaveAsync` | O portal agora renova o token, e a saída com o token vencido deixaria de ser testada |
+| T-014a, rodada 5 | Nenhum removido. `M01AnonimizarUsuarioTests.cs`: `AC_015_6_UltimoPlatformAdminAtivo_Recebe409_ERedisForaDoAr_...` virou `AC_015_6_UltimoPlatformAdminAtivo_NaoEAnonimizado_ERedisForaDoAr_...` e espera `403 ERR-AUTH-004` no lugar de `409 ERR-CTX-009`. `M01ContasPessoalTests.cs` manda `current_password` ao anonimizar administrador. `PessoalCredencialDeAdministradorTests.cs`: a rota de anonimizar passa a pedir a senha, e a lista fechada cobre toda rota de escrita. `PessoalRevogacaoTests.cs`: suspender no meio da trava espera a contagem preservada, não zerada | Anonimizar administrador pede a senha, e o ator suspenso para nela, antes da proteção do último; suspender não zera a contagem |
+| T-014d | `PessoalTravaPorOrigemTests.cs`: `AC_002_8_conta_suspensa_nao_conta_nem_bloqueia_origem` saiu; `T014d_conta_suspensa_conta_a_falha_e_bloqueia_a_origem_sem_mudar_de_estado` prova a regra contrária. `M01RegraStatusContaTests.cs`: `P2_conta_falha_de_senha` virou `P2_trava_no_teto_de_falhas`. `M01TrocaSenhaTests.cs`: a senha errada na conta suspensa passa a somar | A conta suspensa conta senhas erradas |
+| T-014d | `PasswordResetModelosTests.cs`: `T026_ModelosNovos_ComCodigoEValidade_SemLinkESemDadoPessoal` virou `T026_ModelosNovos_ComCodigoEValidade_SemDadoPessoal`; a ausência de link nos outros modelos está em `T014d_SoOConviteTemLink_MesmoComOEnderecoDoPortalConfigurado` | O convite passou a ter link |
+| T-014c, rodada 1 | Nenhum removido. `PessoalTravaPorOrigemTests.cs` (`T014d_teto_da_conta_suspensa_...`) conta os `LOGIN_FAILED` sem `reason`, e `M01TrocaSenhaTests.cs` (`metadata` vazio) espera `reason` só no último, o da senha certa em conta suspensa | A senha certa em conta suspensa passou a ficar na auditoria |
