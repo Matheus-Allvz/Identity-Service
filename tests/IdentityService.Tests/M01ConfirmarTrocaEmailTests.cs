@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
@@ -405,6 +406,60 @@ public class M01ConfirmarTrocaEmailTests
         await Task.Delay(1100); // a denylist corta os tokens emitidos até o segundo do corte
         await Is(await Confirmar(client, Token(titular.Id), titular.Id, code), HttpStatusCode.BadRequest, "ERR-VAL-001", MensagemCodigo);
         Assert.Equal(titular.Email, await EmailAsync(titular.Id));
+        Assert.Empty(await AuditAsync(titular.Id));
+        Assert.Empty(mail.Notices);
+    }
+
+    // Código de redefinição pedido antes da troca foi para o endereço antigo: some com ela, e só ele. Confirmação recusada não o apaga.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_TrocaConfirmada_ApagaOCodigoDeRedefinicaoPendente()
+    {
+        var titular = await SeedAsync();
+        var mail = new FakeMail();
+        await using var factory = Criar(mail);
+        var client = factory.CreateClient();
+        var redis = await RedisAsync();
+        var novo = NovoEmail();
+        var code = await PedirAsync(client, mail, titular.Id, novo);
+        var reset = PasswordResetCode.Generate();
+        await factory.Services.GetRequiredService<IPasswordResetCodeStore>().StoreAsync(
+            titular.Id, new PasswordResetCodes(new PasswordHasher()).Protect(reset, Hash), TimeSpan.FromMinutes(30));
+        RedisKey[] chaves = [RedisPasswordResetCodeStore.CodeKey(titular.Id), RedisPasswordResetCodeStore.AttemptsKey(titular.Id)];
+
+        await Is(await Confirmar(client, Token(titular.Id), titular.Id, "ZZZZ-ZZZZ"), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        Assert.Equal(2, await redis.KeyExistsAsync(chaves));
+
+        await Is(await Confirmar(client, Token(titular.Id), titular.Id, code), HttpStatusCode.OK);
+
+        Assert.Equal(0, await redis.KeyExistsAsync(chaves));
+        Assert.True(await redis.KeyExistsAsync($"email-change:limit:{titular.Id:D}"), "o limite de pedidos por hora continua");
+        await Is(await Send(client, HttpMethod.Post, "/api/v1/auth/password-reset/confirm",
+            new { email = novo, code = PasswordResetCode.Format(reset), new_password = SenhaNova }), HttpStatusCode.Unauthorized, "ERR-AUTH-001");
+    }
+
+    private sealed class PendingCodesFora : IUserPendingCodes
+    {
+        public Task DeletePasswordResetAsync(Guid userId) => throw new RedisTimeoutException("Redis fora", CommandStatus.Unknown);
+        public Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task T014a_RedisCaiAoApagarOCodigoDeRedefinicao_503_EmailIntacto()
+    {
+        var titular = await SeedAsync();
+        await SeedRefreshAsync(titular.Id);
+        var mail = new FakeMail();
+        await using var raiz = Criar(mail);
+        await using var factory = raiz.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IUserPendingCodes, PendingCodesFora>()));
+        var client = factory.CreateClient();
+        var code = await PedirAsync(client, mail, titular.Id, NovoEmail());
+        var access = Token(titular.Id);
+        var sessoes = (await ActiveRefreshAsync(titular.Id)).Count;
+
+        await Is(await Confirmar(client, access, titular.Id, code), HttpStatusCode.ServiceUnavailable, "ERR-SYS-002");
+
+        Assert.Equal(titular.Email, await EmailAsync(titular.Id));
+        Assert.Equal(sessoes, (await ActiveRefreshAsync(titular.Id)).Count);
         Assert.Empty(await AuditAsync(titular.Id));
         Assert.Empty(mail.Notices);
     }

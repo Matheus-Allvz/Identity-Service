@@ -455,6 +455,7 @@ public class M01ExcluirUsuarioTests
 
     private sealed class FailingPendingCodes : IUserPendingCodes
     {
+        public Task DeletePasswordResetAsync(Guid userId) => throw new NotSupportedException();
         public Task DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default) =>
             throw new RedisTimeoutException("Redis command timed out after 15000ms", CommandStatus.Unknown);
     }

@@ -3,6 +3,7 @@ using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
@@ -34,6 +35,7 @@ public static class ConfirmEmailChangeEndpoint
         IUserCodeStore codeStore,
         UserCodes.UserCodes userCodes,
         IAccessRevoker accessRevoker,
+        IUserPendingCodes pendingCodes,
         ITransactionalMail mail,
         IAuditLog auditLog,
         TimeProvider timeProvider,
@@ -138,6 +140,9 @@ public static class ConfirmEmailChangeEndpoint
 
         // C4 em todas as sessões (AC-007.8), depois da gravação do e-mail e antes do commit: Redis fora → 503 e desfaz.
         await accessRevoker.RevokeAsync(RevocationOperation.UserEverywhere, targetUserId, cancellationToken: cancellationToken);
+
+        // O código de redefinição de senha pendente foi para o endereço antigo.
+        await pendingCodes.DeletePasswordResetAsync(targetUserId);
 
         await tx.CommitAsync(cancellationToken);
 
