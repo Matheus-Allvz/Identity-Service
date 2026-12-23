@@ -105,7 +105,7 @@ Tags: `[e2e]` = teste automatizado com serviço, Postgres e Redis reais em cont�
 | Planner | Sim, primeiro | Já lê `X-Auth-Email` e só aceita o dono |
 | Grafana, Uptime Kuma | Sim | As rotas públicas da página de status continuam abertas |
 | Forca | Só `/ops` e `/api/admin` | O jogo continua público |
-| DataClean, Planilhas | Depende da Q-1 | Hoje abrem sem login |
+| DataClean, Planilhas | Não | São públicos: abrem sem login e ficam fora do portal (Q-1) |
 | Migrador | Depois, só telas de pessoas | O exportador mantém o token próprio |
 | Cofre empresarial | Não | Precisa continuar protegido se o login central cair ou for invadido |
 | Dela | Não | Produto com usuários próprios |
@@ -137,5 +137,5 @@ Cadastro aberto, login com Google ou GitHub, OIDC para sistemas de terceiros, pe
 - D-47: no Grafana, a conta é criada no primeiro acesso como leitor, e o dono é promovido a administrador uma vez, à mão.
 - D-48: no Uptime Kuma, o login próprio é desligado depois da migração, porque ele não aceita identidade externa. Quem tiver acesso ao projeto Kuma administra o Kuma.
 
-**Em aberto:**
-- Q-1: DataClean e Planilhas são só para o dono ou têm público? Não bloqueia as fatias F1 a F5.
+**Respondida:**
+- Q-1: DataClean e Planilhas são só para o dono ou têm público? Têm público (resposta da pessoa, 2026-12-23). Continuam abertos, sem login, e não entram no portal.
