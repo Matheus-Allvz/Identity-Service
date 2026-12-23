@@ -152,8 +152,8 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
     [InlineData(2000, false)]
     public async Task Endereco_longo_demais_para_o_login_vai_sem_voltar(int excesso, bool inteiro)
     {
-        // A linha do envio do formulário, que é a mais longa, tem de caber nos 8 KB do gateway.
-        var fixo = $"POST /entrar?voltar={Uri.EscapeDataString(Planner + "/")} HTTP/1.1\r\n".Length;
+        // A linha do envio do formulário, que é a mais longa, tem de caber nos 8 KB do gateway, com folga para as outras telas.
+        var fixo = $"POST /entrar?voltar={Uri.EscapeDataString(Planner + "/")} HTTP/1.1\r\n".Length + 32;
         var uri = "/" + new string('a', 8192 - fixo + excesso);
         var navegador = Abrir();
         var barrado = await VerificarAsync(navegador, uri: uri);
@@ -162,6 +162,11 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         var url = barrado.Destino![Publico.Length..];
         var login = await navegador.PostAsync(url, Navegador.Campos(await navegador.GetAsync(url), Email, Senha));
         Assert.Equal((302, inteiro ? Planner + uri : "/"), (login.Status, login.Destino));
+
+        // A tela mais longa e o aviso mais longo do caminho também cabem.
+        var volta = url["/entrar".Length..];
+        foreach (var rota in new[] { "/entrar/configurar" + volta, "/entrar?aviso=codigos-esgotados" + volta.Replace('?', '&') })
+            Assert.NotEqual(414, (await Abrir().PostAsync(rota, [])).Status);
     }
 
     [Fact]

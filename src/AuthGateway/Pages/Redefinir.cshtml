@@ -1,0 +1,18 @@
+@page "/redefinir"
+@model RedefinirModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Redefinir a senha" : "Erro ao redefinir a senha";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Redefinir a senha</h1>
+<p>Use o código que chegou por e-mail. Todas as sessões abertas da conta são encerradas, e a deste navegador também.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Email", "E-mail", "username", "email", "email", Model.Email, foco: string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Codigo", "Código do e-mail", "one-time-code", valor: Model.Codigo, foco: !string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Nova", "Senha nova", "new-password", "password", dica: PasswordPageModel.Regra)' />
+    <button type="submit">Redefinir a senha</button>
+</form>
+<p class="saida"><a href="@Model.To("/esqueci")">Pedir outro código</a></p>
+<p><a href="@Model.To("/entrar")">Voltar ao login</a></p>

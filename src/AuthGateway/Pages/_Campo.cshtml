@@ -1,0 +1,17 @@
+@model Campo
+@{
+    var geral = ViewContext.ViewData["ErroGeral"] is true ? "erro" : null;
+    var ids = string.Join(' ', new[] { Model.Dica == null ? null : Model.Id + "-dica", Model.Erro == null ? geral : Model.Id + "-erro" }.Where(id => id != null));
+}
+<label for="@Model.Id">@Model.Rotulo</label>
+@if (Model.Dica != null)
+{
+    <p class="dica" id="@(Model.Id)-dica">@Model.Dica</p>
+}
+@if (Model.Erro != null)
+{
+    <p class="erro" id="@(Model.Id)-erro" role="alert">@Model.Erro</p>
+}
+<input id="@Model.Id" name="@Model.Nome" type="@Model.Tipo" value="@Model.Valor" autocomplete="@Model.Autocomplete" inputmode="@Model.Teclado"
+       autocapitalize="none" spellcheck="false" maxlength="@(Model.Tipo == "email" ? 320 : 128)" required
+       autofocus="@Model.Foco" aria-invalid="@(Model.Erro == null ? null : "true")" aria-describedby="@(ids.Length == 0 ? null : ids)">

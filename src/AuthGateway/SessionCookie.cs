@@ -10,9 +10,9 @@ public static class SessionCookie
     /// que o navegador não protege, e ele tomaria o lugar do verdadeiro. Com o nome repetido, vale o último: o navegador manda
     /// antes o de caminho mais longo, e o verdadeiro tem o mais curto, <c>Path=/</c>.
     /// </summary>
-    public static string? Read(HttpRequest request) => request.Headers.Cookie
+    public static string? Read(HttpRequest request, string name = Name) => request.Headers.Cookie
         .SelectMany(header => (header ?? "").Split(';', StringSplitOptions.TrimEntries))
-        .LastOrDefault(cookie => cookie.StartsWith(Name + "=", StringComparison.Ordinal))?[(Name.Length + 1)..];
+        .LastOrDefault(cookie => cookie.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
 
     public static void Write(HttpResponse response, GatewaySettings settings, string value)
     {

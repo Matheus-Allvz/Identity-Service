@@ -1,0 +1,26 @@
+@page "/esqueci"
+@model EsqueciModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Pedido ? "Confira seu e-mail" : Model.Erro == null ? "Esqueci a senha" : "Erro ao pedir o código";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.Pedido)
+{
+    <h1>Confira seu e-mail</h1>
+    <p>Se houver uma conta com esse e-mail, um código está a caminho. Ele vale por pouco tempo, e um pedido novo cancela o anterior.</p>
+    <p>Não chegou? Veja no spam. Quem ainda não aceitou o convite usa o código do próprio convite.</p>
+    <p><a class="botao" href="@Model.To("/redefinir")">Digitar o código</a></p>
+}
+else
+{
+    <h1>Esqueci a senha</h1>
+    <p>Informe o e-mail da sua conta para receber um código e criar outra senha.</p>
+    <partial name="_ErroGeral" />
+    <form method="post">
+        <partial name="_Campo" model='Model.Campo("Email", "E-mail", "username", "email", "email", Model.Email, foco: true)' />
+        <button type="submit">Receber o código</button>
+    </form>
+    <p class="saida"><a href="@Model.To("/redefinir")">Já tenho um código</a></p>
+}
+<p><a href="@Model.To("/entrar")">Voltar ao login</a></p>

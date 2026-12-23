@@ -1,29 +1,28 @@
-using System.Net;
 using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.Extensions.Primitives;
 
 namespace AuthGateway.Pages;
 
-/// <summary>A conferência automática responderia com uma página de erro; aqui o formulário vencido volta para nova tentativa.</summary>
-[IgnoreAntiforgeryToken]
+/// <summary>E-mail e senha. Quem ainda deve um passo segue para a tela dele, sem sessão.</summary>
 public class EntrarModel(
     IAntiforgery antiforgery,
     IIdentityClient identity,
-    IGatewaySessions sessions,
+    PendingLogins pendings,
+    BrowserSession browser,
     SessionVerifier verifier,
     GatewaySettings settings,
-    TimeProvider time,
-    ILogger<EntrarModel> logger) : PageModel
+    TimeProvider time) : AccessPageModel(antiforgery, settings)
 {
-    public string? Erro { get; private set; }
-    public string? Email { get; private set; }
-    public bool FaltaUmaEtapa { get; private set; }
-
-    private StringValues Voltar => Request.Query["voltar"];
-    private IPAddress ClientIp => HttpContext.Connection.RemoteIpAddress!;
+    /// <summary>O aviso pedido no endereço, se for um destes: o texto nunca vem de fora.</summary>
+    public string? Aviso => Request.Query["aviso"].ToString() switch
+    {
+        "senha-nova" => "Senha nova salva. Entre com ela.",
+        "entrada-vencida" => "O tempo para digitar o código acabou, ou o login foi interrompido. Entre de novo com e-mail e senha.",
+        "codigos-esgotados" => "Foram códigos errados demais. Entre de novo com e-mail e senha.",
+        _ => null
+    };
 
     public async Task<IActionResult> OnGetAsync()
     {
@@ -37,98 +36,56 @@ public class EntrarModel(
     }
 
     // As chamadas não são canceladas se a pessoa fechar a página: a resposta do login traz os tokens, e sem eles não dá para
-    // encerrar a sessão que o Identity já abriu. Quem confere se ainda há alguém esperando é o OpenAsync.
+    // encerrar a sessão que o Identity já abriu. Quem confere se ainda há alguém esperando é o BrowserSession.
     public async Task<IActionResult> OnPostAsync()
     {
-        var valid = await antiforgery.IsRequestValidAsync(HttpContext);
-        var form = await Request.ReadFormAsync();
-        Email = form["Email"];
-        string? password = form["Senha"];
-        if (!valid)
+        if (await ReadFormAsync() is not { } form)
         {
-            return Reject(StatusCodes.Status400BadRequest, "Esta página ficou aberta por tempo demais. Digite a senha e tente de novo.");
+            return Page();
         }
 
+        string? password = form["Senha"];
         if (string.IsNullOrWhiteSpace(Email) || string.IsNullOrEmpty(password))
         {
             return RejectCredentials();
         }
 
+        // Começou outro login: o que esperava o código deixa de valer.
+        pendings.Drop(HttpContext);
+        var start = time.GetUtcNow();
         var login = await identity.LoginAsync(Email, password, ClientIp, CancellationToken.None);
         if (login.Status == IdentityStatus.Unavailable)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
-        // Segundo fator, ou senha temporária. O mfa_token nem é lido: as telas dessas etapas são da T-014b.
-        FaltaUmaEtapa = login.Code == "ERR-AUTH-011" || login is { Status: IdentityStatus.Ok, Value.Tokens: null };
-        if (FaltaUmaEtapa)
+        if (login.Code == IdentityClient.PasswordChangeRequired)
         {
-            return Page();
+            return Redirect(To("/trocar-senha"));
         }
 
-        return login.Value?.Tokens is { } tokens ? await OpenAsync(tokens) : RejectCredentials();
+        if (login.Value?.Challenge is { } challenge)
+        {
+            pendings.Start(Response, challenge, start);
+            return Redirect(To(challenge.Enroll ? "/entrar/configurar" : "/entrar/codigo"));
+        }
+
+        if (login.Value?.Tokens is not { } tokens)
+        {
+            return RejectCredentials();
+        }
+
+        var opened = await browser.OpenAsync(HttpContext, tokens, HttpContext.RequestAborted);
+        if (opened.Value is not { } session)
+        {
+            return opened.Status == IdentityStatus.Refused ? RejectCredentials() : StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        SessionCookie.Write(Response, Settings, session.Cookie);
+        return Follow(session.Session);
     }
-
-    /// <summary>Daqui em diante há uma sessão aberta no Identity: ou ela vira a do navegador, ou é encerrada.</summary>
-    private async Task<IActionResult> OpenAsync(SessionTokens tokens)
-    {
-        var now = time.GetUtcNow();
-        var projects = await identity.GetProjectsAsync(tokens.AccessToken, ClientIp, CancellationToken.None);
-        if (projects.Value is not { } account)
-        {
-            await identity.EndSessionAsync(tokens, null, ClientIp, time, logger);
-            return projects.Status == IdentityStatus.Refused ? RejectCredentials() : StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
-
-        var session = new GatewaySession(account.UserId, account.Email, account.Name, account.IsAdmin,
-            tokens.AccessToken, tokens.AccessExpiresAt, tokens.RefreshToken, account.Projects, CheckedAt: now, CreatedAt: now);
-        GatewaySession? previous = null;
-        try
-        {
-            // Página fechada no meio: ninguém receberia o cookie. O catch encerra a sessão do Identity, e a anterior continua.
-            HttpContext.RequestAborted.ThrowIfCancellationRequested();
-            if (SessionCookie.Read(Request) is { } oldCookie)
-            {
-                previous = await sessions.GetAsync(oldCookie, CancellationToken.None);
-                await sessions.DeleteAsync(oldCookie, CancellationToken.None);
-            }
-
-            SessionCookie.Write(Response, settings, await sessions.CreateAsync(session, CancellationToken.None));
-        }
-        catch
-        {
-            await identity.EndSessionAsync(tokens, account.UserId, ClientIp, time, logger);
-            throw;
-        }
-        finally
-        {
-            if (previous != null)
-            {
-                await identity.EndSessionAsync(new(previous.AccessToken, previous.AccessExpiresAt, previous.RefreshToken), previous.UserId,
-                    ClientIp, time, logger);
-            }
-        }
-
-        return Follow(session);
-    }
-
-    /// <summary>
-    /// O destino pedido, se for um só e de um projeto da pessoa; senão, o portal, com aviso se havia um pedido.
-    /// </summary>
-    private RedirectResult Follow(GatewaySession session) =>
-        StringValues.IsNullOrEmpty(Voltar)
-            ? Redirect("/")
-            : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects, settings.CookieDomain)?.AbsoluteUri ?? "/?aviso=endereco");
 
     /// <summary>Uma resposta só para senha errada e conta inexistente, travada, bloqueada ou suspensa (AC-002.4).</summary>
     private PageResult RejectCredentials() =>
         Reject(StatusCodes.Status401Unauthorized, "E-mail ou senha incorretos, ou conta bloqueada no momento. Confira e tente de novo.");
-
-    private PageResult Reject(int status, string error)
-    {
-        Erro = error;
-        Response.StatusCode = status;
-        return Page();
-    }
 }

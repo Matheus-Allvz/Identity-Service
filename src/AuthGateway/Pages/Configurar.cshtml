@@ -1,0 +1,49 @@
+@page "/entrar/configurar"
+@model ConfigurarModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro != null ? "Erro no cadastro" : Model.CodigosDeRecuperacao != null ? "Guarde os códigos de recuperação" : "Cadastrar o segundo fator";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.CodigosDeRecuperacao != null)
+{
+    <h1>Guarde estes códigos</h1>
+    <p>Seu aplicativo está cadastrado. Se você perder o celular, cada código abaixo serve para entrar uma vez.</p>
+    <p><strong>Eles não aparecem de novo.</strong> Copie-os agora para um gerenciador de senhas, ou imprima, e não os deixe só no celular.</p>
+    <ol class="codigos">
+        @foreach (var codigo in Model.CodigosDeRecuperacao)
+        {
+            <li><code>@codigo</code></li>
+        }
+    </ol>
+    @if (Model.SemSessao)
+    {
+        <p class="erro" role="alert">O cadastro deu certo, mas a sessão não abriu. Guarde os códigos e entre de novo.</p>
+    }
+    <form method="post">
+        <button type="submit" name="Acao" value="continuar">Já guardei, continuar</button>
+    </form>
+}
+else if (Model.Cadastro == null)
+{
+    <h1>Cadastre o segundo fator</h1>
+    <partial name="_ErroGeral" />
+    <p><a href="@Model.To("/entrar/configurar")">Tentar de novo</a></p>
+}
+else
+{
+    <h1>Cadastre o segundo fator</h1>
+    <p>Esta conta pede um código do celular a cada entrada. Abra um aplicativo autenticador, como o Google Authenticator, e leia a imagem.</p>
+    <div class="qr" role="img" aria-label="QR code do cadastro. A chave em texto está logo abaixo.">@Html.Raw(ConfigurarModel.Desenhar(Model.Cadastro.Uri))</div>
+    <p>Não dá para ler? Digite esta chave no aplicativo, com o tipo “baseado em tempo”:</p>
+    <p class="chave"><code id="chave">@Model.Chave</code></p>
+    <partial name="_ErroGeral" />
+    <form method="post">
+        <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo", "one-time-code", teclado: "numeric", dica: "Os 6 números que o aplicativo mostra depois de ler a imagem.", foco: Model.Erro != null)' />
+        <button type="submit">Confirmar</button>
+    </form>
+}
+@if (Model.CodigosDeRecuperacao == null)
+{
+    <partial name="_Desistir" />
+}

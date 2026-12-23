@@ -142,6 +142,95 @@ button {
     color: var(--alerta);
 }
 
+.aviso {
+    padding: 0.75rem 1rem;
+    border-left: 4px solid var(--acao);
+    background: var(--campo);
+}
+
+.dica {
+    margin: 0 0 0.375rem;
+    color: var(--apoio);
+}
+
+.ficha h2 {
+    margin: 2.5rem 0 1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+[aria-invalid="true"] {
+    border: 2px solid var(--alerta);
+}
+
+/* O caminho para outra tela, depois do formulário. */
+.saida {
+    margin: 2rem 0 0.75rem;
+    padding: 0;
+    list-style: none;
+}
+
+.saida li {
+    margin-bottom: 0.75rem;
+}
+
+.botao {
+    display: block;
+    padding: 0.6875rem 1.5rem;
+    border-radius: 4px;
+    background: var(--acao);
+    color: var(--sobre-acao);
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+}
+
+.ficha .segundo {
+    border: 1px solid var(--acao);
+    background: transparent;
+    color: var(--acao);
+}
+
+.ficha .discreto {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--acao);
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+/* Preto no branco nos dois temas: é como os leitores esperam. */
+.qr {
+    max-width: 15rem;
+    margin: 0 0 1rem;
+    border: 1px solid var(--linha);
+    background: #fff;
+}
+
+.qr svg {
+    display: block;
+}
+
+code {
+    font: 1.0625rem/1.5 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+
+.chave,
+.codigos {
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--linha);
+    border-radius: 4px;
+    background: var(--campo);
+}
+
+.codigos {
+    margin: 0 0 1.5rem;
+    padding-left: 3rem;
+}
+
 @media (min-width: 52rem) {
     .porta {
         grid-template: 1fr / minmax(16rem, 2fr) 3fr;

@@ -167,10 +167,10 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     // ---- o que não cria sessão ----
 
     [Theory]
-    [InlineData("administrador sem segundo fator")]
-    [InlineData("com segundo fator")]
-    [InlineData("senha temporaria")]
-    public async Task Login_incompleto_nao_cria_sessao(string caso)
+    [InlineData("administrador sem segundo fator", "/entrar/configurar")]
+    [InlineData("com segundo fator", "/entrar/codigo")]
+    [InlineData("senha temporaria", "/trocar-senha")]
+    public async Task Login_incompleto_nao_cria_sessao(string caso, string tela)
     {
         var now = Relogio.GetUtcNow();
         await CriarContaAsync(Guid.NewGuid(), "incompleta@example.test", u =>
@@ -181,11 +181,13 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         });
 
         var navegador = Abrir();
-        var tela = await navegador.EntrarAsync("incompleta@example.test", Senha);
-        Assert.Equal(200, tela.Status);
-        Assert.Contains("ainda não está disponível", tela.Html);
-        Assert.DoesNotContain(Recusa, tela.Html);
-        Assert.DoesNotContain("mfa_token", tela.Html);
+        var login = await navegador.EntrarAsync("incompleta@example.test", Senha);
+        Assert.Equal((302, tela), (login.Status, login.Destino));
+        Assert.Equal("", login.Html);
+        var seguinte = await navegador.GetAsync(tela);
+        Assert.Equal(200, seguinte.Status);
+        Assert.DoesNotContain(Recusa, seguinte.Html);
+        Assert.DoesNotContain("mfa_token", seguinte.Html);
         Assert.DoesNotContain(Navegador.Sessao, navegador.Cookies.Keys);
         Assert.Empty(SessoesNoRedis());
         Assert.Equal(0, await SessoesNoIdentityAsync());
@@ -489,7 +491,7 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     public async Task Papel_e_projetos_da_sessao_vem_do_EP_51_e_o_administrador_ve_todos_os_ativos()
     {
         await CriarProjetoAsync("fechado", "Fechado", "https://fechado.exemplo.test", liberado: false);
-        // Administrador só entra com segundo fator, que é da T-014b: aqui a pessoa é promovida entre o login e o EP-51.
+        // Administrador só entra com segundo fator: para ir direto ao papel, a pessoa é promovida entre o login e o EP-51.
         Ponte.Fora = rota =>
         {
             if (rota.EndsWith("/me/projects"))

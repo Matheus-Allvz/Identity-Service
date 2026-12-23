@@ -36,6 +36,8 @@ public class Program
         builder.Services.AddSingleton<IConnectionMultiplexer>(redis);
         builder.Services.AddSingleton<IGatewaySessions, GatewaySessions>();
         builder.Services.AddSingleton<SessionVerifier>();
+        builder.Services.AddSingleton<PendingLogins>();
+        builder.Services.AddScoped<BrowserSession>();
         builder.Services.AddHttpClient<IIdentityClient, IdentityClient>(c =>
                 (c.BaseAddress, c.Timeout, c.MaxResponseContentBufferSize) = (settings.IdentityUrl, Timeout.InfiniteTimeSpan, 1024 * 1024))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
@@ -125,32 +127,19 @@ public class Program
         return 0;
     }
 
-    private static async Task<IResult> LogoutAsync(HttpContext context, IAntiforgery antiforgery, GatewaySettings settings,
-        IGatewaySessions sessions, IIdentityClient identity, TimeProvider time, ILogger<Program> logger)
+    private static async Task<IResult> LogoutAsync(HttpContext context, IAntiforgery antiforgery, BrowserSession browser)
     {
         if (!await antiforgery.IsRequestValidAsync(context))
         {
             return Results.StatusCode(StatusCodes.Status400BadRequest);
         }
 
-        if (SessionCookie.Read(context.Request) is { } cookie)
-        {
-            // Com o Redis fora, para aqui com 503 e o cookie fica: sem ele, ninguém mais conseguiria encerrar a sessão.
-            var session = await sessions.GetAsync(cookie, CancellationToken.None);
-            await sessions.DeleteAsync(cookie, CancellationToken.None);
-            SessionCookie.Delete(context.Response, settings);
-            if (session != null)
-            {
-                await identity.EndSessionAsync(new(session.AccessToken, session.AccessExpiresAt, session.RefreshToken), session.UserId,
-                    context.Connection.RemoteIpAddress!, time, logger);
-            }
-        }
-
+        await browser.CloseAsync(context);
         return Results.Redirect("/entrar");
     }
 
     /// <summary>
-    /// Envios de login por minuto: 20 por origem e 300 no total. A origem vem antes, para o que ela já teve recusado não
+    /// Envios das telas por minuto: 20 por origem e 300 no total. A origem vem antes, para o que ela já teve recusado não
     /// gastar o total dos outros.
     /// </summary>
     private static void LimitLogins(Microsoft.AspNetCore.RateLimiting.RateLimiterOptions options)
@@ -162,13 +151,14 @@ public class Program
 
         // ponytail: contagem em memória, porque há uma instância só; com mais de uma, contar no Redis.
         static PartitionedRateLimiter<HttpContext> PerMinute(int limit, Func<HttpContext, string> key) =>
-            PartitionedRateLimiter.Create<HttpContext, string>(context => IsLogin(context)
+            PartitionedRateLimiter.Create<HttpContext, string>(context => IsForm(context)
                 ? RateLimitPartition.GetFixedWindowLimiter(key(context), _ => new() { PermitLimit = limit, Window = TimeSpan.FromMinutes(1) })
                 : RateLimitPartition.GetNoLimiter(""));
 
-        // Pela página que a rota achou, e não pelo texto do endereço, que tem mais de uma grafia.
-        static bool IsLogin(HttpContext context) => HttpMethods.IsPost(context.Request.Method)
-            && context.GetEndpoint()?.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath == "/Entrar";
+        // Toda tela que recebe envio, para nenhuma nova ficar de fora; a de erro refaz um pedido já contado. Pela página que a
+        // rota achou, e não pelo texto do endereço, que tem mais de uma grafia.
+        static bool IsForm(HttpContext context) => HttpMethods.IsPost(context.Request.Method)
+            && context.GetEndpoint()?.Metadata.GetMetadata<PageActionDescriptor>() is { ViewEnginePath: not "/Aviso" };
     }
 
     /// <summary>Redis fora é 503; corpo grande ou malformado, o status do Kestrel. O motivo pode vir embrulhado.</summary>

@@ -1,6 +1,7 @@
 @page "/aviso"
 @model AvisoModel
 @{
+    Layout = "_Porta";
     var (titulo, texto) = Response.StatusCode switch
     {
         400 => ("Não deu para concluir", "Esta página pode ter ficado aberta por tempo demais. Volte e tente de novo."),
@@ -14,13 +15,6 @@
     };
     ViewData["Title"] = titulo;
 }
-<main class="porta">
-    <div class="placa">
-        <p>Portal</p>
-    </div>
-    <div class="ficha">
-        <h1>@titulo</h1>
-        <p>@texto</p>
-        <p><a href="@Model.Volta">@(Model.Volta.StartsWith("/entrar") ? "Tentar de novo" : "Ir para o portal")</a></p>
-    </div>
-</main>
+<h1>@titulo</h1>
+<p>@texto</p>
+<p><a href="@Model.Volta">@(Model.TentarDeNovo ? "Tentar de novo" : "Ir para o portal")</a></p>

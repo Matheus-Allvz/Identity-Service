@@ -1,0 +1,19 @@
+@page "/entrar/codigo"
+@model CodigoModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Código de verificação" : "Erro no código";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Código de verificação</h1>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Codigo", "Código do aplicativo", "one-time-code", teclado: "numeric", dica: "Os 6 números que o aplicativo autenticador mostra agora.", foco: true)' />
+    <button type="submit">Entrar</button>
+</form>
+<h2>Sem o aplicativo?</h2>
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Recuperacao", "Código de recuperação", "off", dica: "Um dos 10 que você guardou ao cadastrar o aplicativo. Cada um vale uma vez.")' />
+    <button type="submit" class="segundo">Entrar com o código de recuperação</button>
+</form>
+<partial name="_Desistir" />

@@ -10,8 +10,10 @@ namespace AuthGateway.Pages;
 [IgnoreAntiforgeryToken]
 public class AvisoModel(GatewaySettings settings) : PageModel
 {
-    /// <summary>De volta ao login com o endereço pedido, se foi nele que falhou; senão, o portal.</summary>
+    /// <summary>De volta à tela de acesso que falhou, com o endereço pedido; senão, o portal.</summary>
     public string Volta { get; private set; } = "/";
+
+    public bool TentarDeNovo { get; private set; }
 
     /// <summary>Falhou no <c>/verificar</c>: a tela sai no domínio do projeto, e os endereços dela são completos.</summary>
     public bool NoProjeto { get; private set; }
@@ -27,9 +29,9 @@ public class AvisoModel(GatewaySettings settings) : PageModel
         }
 
         var failed = HttpContext.Features.Get<IStatusCodeReExecuteFeature>();
-        if (string.Equals(failed?.OriginalPath, "/entrar", StringComparison.OrdinalIgnoreCase))
+        if (AccessPageModel.Paths.FirstOrDefault(p => p.Equals(failed?.OriginalPath, StringComparison.OrdinalIgnoreCase)) is { } access)
         {
-            Volta = "/entrar" + failed!.OriginalQueryString;
+            (Volta, TentarDeNovo) = (access + failed!.OriginalQueryString, true);
         }
 
         NoProjeto = VerifyEndpoint.Matches(failed?.OriginalPath ?? HttpContext.Features.Get<IExceptionHandlerPathFeature>()?.Path);

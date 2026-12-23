@@ -1,0 +1,18 @@
+@page "/trocar-senha"
+@model TrocarSenhaModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Trocar a senha temporária" : "Erro ao trocar a senha";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Trocar a senha temporária</h1>
+<p>A senha temporária só serve para criar a sua. Ao trocar, todas as sessões abertas da conta são encerradas, e a deste navegador também.</p>
+<p>Sua senha não é temporária? <a href="@Model.To("/esqueci")">Troque com um código por e-mail</a>.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Email", "E-mail", "username", "email", "email", Model.Email, foco: string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Atual", "Senha temporária", "current-password", "password", foco: !string.IsNullOrEmpty(Model.Email))' />
+    <partial name="_Campo" model='Model.Campo("Nova", "Senha nova", "new-password", "password", dica: PasswordPageModel.Regra)' />
+    <button type="submit">Trocar a senha</button>
+</form>
+<p class="saida"><a href="@Model.To("/entrar")">Voltar ao login</a></p>

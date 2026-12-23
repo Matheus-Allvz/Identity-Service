@@ -74,11 +74,14 @@ public static class VerifyEndpoint
         string? Single(string name) => request.Headers[name] is [{ Length: > 0 } value] ? value : null;
     }
 
-    /// <summary>A tela de login com o endereço de volta, ou sem ele se o envio do formulário, a linha mais longa, não coubesse.</summary>
+    /// <summary>
+    /// A tela de login com o endereço de volta, ou sem ele se o envio do formulário, a linha mais longa, não coubesse. A folga
+    /// é para as outras telas de acesso e o login com aviso, que levam o mesmo endereço.
+    /// </summary>
     private static string LoginPath(string url)
     {
         var path = "/entrar?voltar=" + Uri.EscapeDataString(url);
-        return $"POST {path} HTTP/1.1\r\n".Length <= MaxRequestLine ? path : "/entrar";
+        return $"POST {path} HTTP/1.1\r\n".Length <= MaxRequestLine - 32 ? path : "/entrar";
     }
 
     /// <summary>ASCII imprimível passa igual; o resto e o próprio <c>%</c> vão em percent-encoding de UTF-8 (ADR-27 §2.8).</summary>

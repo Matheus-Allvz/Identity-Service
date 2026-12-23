@@ -3,6 +3,8 @@ using System.Net;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
+using IdentityService.Modules.M01Login.PasswordReset;
+using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
@@ -37,11 +39,12 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     protected PonteDoIdentity Ponte { get; } = new();
     protected Desistencias Desistencias { get; } = new();
     protected Pausa Pausa { get; } = new();
+    protected Correio Correio { get; } = new();
     protected Guid UserId { get; } = Guid.NewGuid();
     protected TestcontainersFixture Fixture => fixture;
     protected ConnectionMultiplexer Redis { get; private set; } = null!;
     protected WebApplicationFactory<Program> Gateway { get; private set; } = null!;
-    private WebApplicationFactory<global::Program> _identity = null!;
+    protected WebApplicationFactory<global::Program> Identity { get; private set; } = null!;
 
     public virtual async Task InitializeAsync()
     {
@@ -49,18 +52,22 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
         Redis = await ConnectionMultiplexer.ConnectAsync(fixture.GetRedisConnectionString() + ",allowAdmin=true");
         await Redis.GetServers()[0].FlushDatabaseAsync();
 
-        _identity = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
+        Identity = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
+            builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
+            builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
             builder.ConfigureTestServices(s =>
             {
+                s.AddSingleton<IPasswordResetMailer>(Correio);
                 s.AddSingleton<ISigningKey>(new TestSigningKey());
                 s.AddSingleton<TimeProvider>(Relogio);
             });
         });
-        Ponte.InnerHandler = _identity.Server.CreateHandler();
+        Ponte.InnerHandler = Identity.Server.CreateHandler();
         Gateway = SubirGateway();
         await CriarContaAsync(UserId, Email);
     }
@@ -68,7 +75,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     public virtual async Task DisposeAsync()
     {
         await Gateway.DisposeAsync();
-        await _identity.DisposeAsync();
+        await Identity.DisposeAsync();
         await Redis.DisposeAsync();
     }
 
@@ -161,7 +168,7 @@ public sealed partial class Navegador(HttpClient http, string ip)
     public const string Sessao = "__Secure-ma_sessao";
     public const string Token = "__RequestVerificationToken";
 
-    public Dictionary<string, string> Cookies { get; private init; } = [];
+    public Dictionary<string, string> Cookies { get; init; } = [];
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"")]
     private static partial Regex TokenRegex();
@@ -189,6 +196,10 @@ public sealed partial class Navegador(HttpClient http, string ip)
         Assert.Equal(200, tela.Status);
         return await PostAsync(url, Campos(tela, email, senha), cabecalhos: cabecalhos);
     }
+
+    /// <summary>Envia um formulário da tela para o endereço dela, com estes campos.</summary>
+    public Task<Pagina> PreencherAsync(string url, Pagina tela, params (string Nome, string Valor)[] campos) =>
+        PostAsync(url, campos.Append((Nome: Token, Valor: LerToken(tela))).ToDictionary(c => c.Nome, c => c.Valor));
 
     public static Dictionary<string, string> Campos(Pagina tela, string email, string senha) =>
         new() { ["Email"] = email, ["Senha"] = senha, [Token] = LerToken(tela) };
@@ -244,6 +255,9 @@ public sealed class PonteDoIdentity : DelegatingHandler
     /// <summary>O mesmo, com o status à escolha do teste.</summary>
     public Func<string, HttpResponseMessage?> Resposta { get; set; } = _ => null;
 
+    /// <summary>O que o Identity respondeu, por rota.</summary>
+    public ConcurrentQueue<(string Rota, string Corpo)> Respostas { get; } = new();
+
     /// <summary>Roda com a resposta do Identity já pronta e ainda não entregue ao gateway.</summary>
     public Func<string, Task> Depois { get; set; } = _ => Task.CompletedTask;
 
@@ -260,7 +274,10 @@ public sealed class PonteDoIdentity : DelegatingHandler
         if (!Fora(rota))
         {
             var real = await base.SendAsync(request, cancellationToken);
+            await real.Content.LoadIntoBufferAsync(cancellationToken);
+            Respostas.Enqueue((rota, await real.Content.ReadAsStringAsync(cancellationToken)));
             await Depois(rota);
+            cancellationToken.ThrowIfCancellationRequested(); // quem desistiu não recebe
             return real;
         }
 
@@ -270,10 +287,47 @@ public sealed class PonteDoIdentity : DelegatingHandler
     }
 }
 
+/// <summary>Os e-mails que o Identity mandaria: endereço e código. Nada sai do processo.</summary>
+public sealed partial class Correio : IPasswordResetMailer
+{
+    public ConcurrentQueue<(string Email, string Codigo)> Enviados { get; } = new();
+
+    [GeneratedRegex("[0-9A-Z]{4}-[0-9A-Z]{4}")]
+    private static partial Regex CodigoRegex();
+
+    public Task<bool> SendCodeAsync(string email, string code, CancellationToken cancellationToken = default)
+    {
+        Enviados.Enqueue((email, code));
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> SendPasswordChangedAsync(string email, DateTimeOffset changedAt, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
+
+    public Task<bool> SendMessageAsync(
+        MailMessageKind kind, string email, PasswordResetEmailContent content, CancellationToken cancellationToken = default) =>
+        SendCodeAsync(email, CodigoRegex().Match(content.Text).Value, cancellationToken);
+
+    /// <summary>O último código mandado ao endereço. O envio é em segundo plano.</summary>
+    public async Task<string> CodigoAsync(string email)
+    {
+        for (var i = 0; i < 500; i++)
+        {
+            if (Enviados.LastOrDefault(e => e.Email == email).Codigo is { } codigo)
+                return codigo;
+            await Task.Delay(20);
+        }
+
+        Assert.Fail("o e-mail não foi enviado");
+        return "";
+    }
+}
+
 /// <summary>O que o teste faz esperar entre a leitura da sessão no Redis e o uso dela.</summary>
 public sealed class Pausa
 {
     public Func<Task> DepoisDeLer { get; set; } = () => Task.CompletedTask;
+    public Action AntesDeCriar { get; set; } = () => { };
 }
 
 public sealed class SessoesComPausa(IGatewaySessions reais, Pausa pausa) : IGatewaySessions
@@ -285,7 +339,12 @@ public sealed class SessoesComPausa(IGatewaySessions reais, Pausa pausa) : IGate
         return sessao;
     }
 
-    public Task<string> CreateAsync(GatewaySession s, CancellationToken ct) => reais.CreateAsync(s, ct);
+    public Task<string> CreateAsync(GatewaySession s, CancellationToken ct)
+    {
+        pausa.AntesDeCriar();
+        return reais.CreateAsync(s, ct);
+    }
+
     public Task<bool> SaveAsync(string cookie, GatewaySession s, CancellationToken ct) => reais.SaveAsync(cookie, s, ct);
     public Task DeleteAsync(string cookie, CancellationToken ct) => reais.DeleteAsync(cookie, ct);
 }
@@ -294,12 +353,17 @@ public sealed class SessoesComPausa(IGatewaySessions reais, Pausa pausa) : IGate
 public sealed class Desistencias : IStartupFilter
 {
     private int _total;
+    private int _recebidos;
     public int Total => Volatile.Read(ref _total);
+
+    /// <summary>Todos os pedidos que chegaram ao gateway.</summary>
+    public int Recebidos => Volatile.Read(ref _recebidos);
 
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.Use((context, seguinte) =>
         {
+            Interlocked.Increment(ref _recebidos);
             context.RequestAborted.Register(() => Interlocked.Increment(ref _total));
             return seguinte(context);
         });

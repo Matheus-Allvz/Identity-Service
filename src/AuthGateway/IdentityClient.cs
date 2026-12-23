@@ -16,13 +16,23 @@ public enum IdentityStatus
 }
 
 /// <param name="Value">Preenchido se e só se <c>Ok</c>.</param>
-/// <param name="Code">O <c>code</c> do erro, quando recusado.</param>
+/// <param name="Code">O <c>code</c> do erro, quando o Identity mandou um.</param>
 public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null) where T : class;
 
 public sealed record SessionTokens(string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken);
 
-/// <param name="Tokens">Nulo: a senha está certa, mas falta o segundo fator.</param>
-public sealed record LoginAnswer(SessionTokens? Tokens);
+/// <summary>A senha está certa, mas falta o segundo fator. <paramref name="Enroll"/>: a conta ainda vai cadastrá-lo.</summary>
+public sealed record MfaChallenge(string Token, bool Enroll);
+
+/// <summary>Um ou outro: a sessão, ou o que falta para ela.</summary>
+public sealed record LoginAnswer(SessionTokens? Tokens, MfaChallenge? Challenge);
+
+/// <param name="Secret">Em base32, para digitar no aplicativo.</param>
+/// <param name="Uri">O endereço <c>otpauth</c>, para o QR.</param>
+public sealed record MfaEnrollment(string Secret, string Uri);
+
+/// <param name="RecoveryCodes">Só quando o código confirmou um cadastro; o Identity os mostra uma vez.</param>
+public sealed record MfaAnswer(SessionTokens Tokens, IReadOnlyList<string>? RecoveryCodes);
 
 public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmin, IReadOnlyList<ProjectView> Projects);
 
@@ -30,6 +40,24 @@ public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmi
 public interface IIdentityClient
 {
     Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-55: o segredo do aparelho. Repetir com o mesmo token dá o mesmo segredo.</summary>
+    Task<IdentityResult<MfaEnrollment>> EnrollAsync(MfaChallenge challenge, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-55 ou EP-56: conclui o login com o código, cadastrando o aparelho se for o caso.</summary>
+    Task<IdentityResult<MfaAnswer>> SendCodeAsync(MfaChallenge challenge, string code, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-16: só para quem tem senha temporária.</summary>
+    Task<IdentityResult<string>> ChangePasswordAsync(string email, string current, string password, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-24: a resposta é a mesma, exista a conta ou não.</summary>
+    Task<IdentityResult<string>> RequestPasswordResetAsync(string email, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-25.</summary>
+    Task<IdentityResult<string>> ResetPasswordAsync(string email, string code, string password, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-44.</summary>
+    Task<IdentityResult<string>> AcceptInviteAsync(string email, string code, string password, IPAddress clientIp, CancellationToken ct);
 
     /// <summary>EP-51: a conta e os projetos que ela abre agora.</summary>
     Task<IdentityResult<Account>> GetProjectsAsync(string accessToken, IPAddress clientIp, CancellationToken ct);
@@ -41,6 +69,10 @@ public interface IIdentityClient
 
 public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
 {
+    public const string InvalidFormat = "ERR-VAL-003";
+    public const string LimitReached = "ERR-REQ-005";
+    public const string PasswordChangeRequired = "ERR-AUTH-011";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -49,7 +81,9 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     };
 
     private sealed record TokenBody(string AccessToken, int ExpiresIn, string RefreshToken);
-    private sealed record MfaBody(bool MfaRequired = false);
+    private sealed record MfaBody(bool MfaRequired = false, string? MfaToken = null, bool Enroll = false);
+    private sealed record EnrollmentBody(string SecretBase32, string OtpauthUri);
+    private sealed record RecoveryBody(List<string>? RecoveryCodes = null);
     private sealed record UserBody(Guid Id, string Email, string Name, string PlatformRole);
     private sealed record ProjectsBody(UserBody User, List<ProjectBody> Projects);
     private sealed record ProjectBody(string Slug, string Name, string Icon, string Role, string? Url = null);
@@ -59,8 +93,41 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     {
         var start = time.GetUtcNow();
         return SendAsync(HttpMethod.Post, "/api/v1/auth/login", new { email, password }, null, clientIp, 10,
-            json => new LoginAnswer(Read<MfaBody>(json).MfaRequired ? null : ReadTokens(json, start)), ct);
+            json => Read<MfaBody>(json) is { MfaRequired: true } mfa
+                ? new LoginAnswer(null, new MfaChallenge(mfa.MfaToken ?? throw new JsonException(), mfa.Enroll))
+                : new LoginAnswer(ReadTokens(json, start), null), ct);
     }
+
+    public Task<IdentityResult<MfaEnrollment>> EnrollAsync(MfaChallenge challenge, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, "/api/v1/auth/mfa/enroll", new { mfa_token = challenge.Token }, null, clientIp, 5, json =>
+        {
+            var (secret, uri) = Read<EnrollmentBody>(json);
+            return new MfaEnrollment(secret, uri);
+        }, ct);
+
+    public Task<IdentityResult<MfaAnswer>> SendCodeAsync(MfaChallenge challenge, string code, IPAddress clientIp, CancellationToken ct)
+    {
+        var start = time.GetUtcNow();
+        return SendAsync(HttpMethod.Post, "/api/v1/auth/mfa/" + (challenge.Enroll ? "confirm" : "verify"),
+            new { mfa_token = challenge.Token, code }, null, clientIp, 10,
+            json => new MfaAnswer(ReadTokens(json, start), Read<RecoveryBody>(json).RecoveryCodes), ct);
+    }
+
+    public Task<IdentityResult<string>> ChangePasswordAsync(string email, string current, string password, IPAddress clientIp, CancellationToken ct) =>
+        PostAsync("/api/v1/auth/change-password", new { email, current_password = current, new_password = password }, clientIp, ct);
+
+    public Task<IdentityResult<string>> RequestPasswordResetAsync(string email, IPAddress clientIp, CancellationToken ct) =>
+        PostAsync("/api/v1/auth/password-reset/request", new { email }, clientIp, ct);
+
+    public Task<IdentityResult<string>> ResetPasswordAsync(string email, string code, string password, IPAddress clientIp, CancellationToken ct) =>
+        PostAsync("/api/v1/auth/password-reset/confirm", new { email, code, new_password = password }, clientIp, ct);
+
+    public Task<IdentityResult<string>> AcceptInviteAsync(string email, string code, string password, IPAddress clientIp, CancellationToken ct) =>
+        PostAsync("/api/v1/auth/invite/accept", new { email, code, new_password = password }, clientIp, ct);
+
+    /// <summary>Rota anônima de senha: o que interessa é o status e o <c>code</c>.</summary>
+    private Task<IdentityResult<string>> PostAsync(string path, object body, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, path, body, null, clientIp, 10, _ => "", ct);
 
     public Task<IdentityResult<Account>> GetProjectsAsync(string accessToken, IPAddress clientIp, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, "/api/v1/auth/me/projects", null, accessToken, clientIp, 2, json =>
@@ -133,6 +200,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         string reason;
+        string? code = null;
         try
         {
             using var response = await http.SendAsync(request, deadline.Token);
@@ -144,7 +212,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
             // 401 e 403 recusam com qualquer corpo. No resto quem decide é o code: um 404 de endereço errado não é recusa.
             var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
-            var code = ReadCode(json);
+            code = ReadCode(json);
             if (refused || response.StatusCode < HttpStatusCode.InternalServerError && code != null
                 && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)))
             {
@@ -161,7 +229,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
         }
 
         logger.LogWarning("Identity indisponível em {Path}: {Reason}.", path, reason);
-        return new(IdentityStatus.Unavailable);
+        return new(IdentityStatus.Unavailable, Code: code);
     }
 }
 
