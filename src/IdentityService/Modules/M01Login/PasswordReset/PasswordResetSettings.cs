@@ -126,10 +126,10 @@ public sealed class PasswordResetSettings
             return null;
         }
 
-        // PathAndQuery "/" recusa caminho e consulta; o "#" vazio some do Uri, por isso a busca no texto.
+        // PathAndQuery "/" recusa caminho e consulta; o "#" e o usuário vazios somem do Uri, por isso a busca no texto.
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var url)
             || (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && url.Host == "localhost"))
-            || url.PathAndQuery != "/" || raw!.Contains('#') || url.UserInfo.Length > 0)
+            || url.PathAndQuery != "/" || raw!.Contains('#') || raw.Contains('@'))
         {
             throw new InvalidOperationException(
                 $"{PortalUrlVariable} ausente ou inválida: use o endereço do portal, em https e sem caminho, como https://portal.example.com.");

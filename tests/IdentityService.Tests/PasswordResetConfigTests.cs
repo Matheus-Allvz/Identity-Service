@@ -123,6 +123,8 @@ public class PasswordResetSettingsTests
     [InlineData("javascript:alert(1)")]
     [InlineData("https://")]
     [InlineData("https://usuario:senha@portal.sigiloso.test")]
+    [InlineData("https://@portal.sigiloso.test")]
+    [InlineData("https://:@portal.sigiloso.test")]
     [InlineData("https://portal.sigiloso.test/?a=1")]
     [InlineData("https://portal.sigiloso.test/?")]
     [InlineData("https://portal.sigiloso.test/#x")]
