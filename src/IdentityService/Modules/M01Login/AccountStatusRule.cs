@@ -95,6 +95,10 @@ public static class AccountStatusRule
     /// <summary>Linha 6, versão para consulta (o filtro explícito das listagens, ADR-19).</summary>
     public static Expression<Func<UserAccount, bool>> AppearsInListingFilter() => Filter(ListedStatuses);
 
+    /// <summary>Linha 6, o avesso: excluída que a restauração (linha 8) ainda aceita. A anonimizada não volta.</summary>
+    public static Expression<Func<UserAccount, bool>> CanBeRestoredFilter() =>
+        u => u.Status == UserStatus.DELETED && u.AnonymizedAt == null;
+
     /// <summary>
     /// Linha 7 (ADR-26): valor a gravar em <c>status_before_delete</c> ao excluir. <c>LOCKED</c> é normalizado para
     /// <c>ACTIVE</c>. Conta já excluída devolve <c>null</c> (nada muda).
