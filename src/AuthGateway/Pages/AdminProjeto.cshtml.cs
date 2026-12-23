@@ -27,6 +27,7 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
     public string? Aviso => Request.Query["aviso"].ToString() switch
     {
         "criado" => "Projeto criado. Para colocá-lo atrás do login, leve o trecho abaixo ao Caddy.",
+        "ja-suspenso" => "Este projeto já existe com estes mesmos dados, e está suspenso: ninguém entra nele. Para voltar a usá-lo, escolha Reativar o projeto, em Situação, no fim desta tela.",
         "salvo" => "Alterações salvas. O portal as mostra em até um minuto. Se o endereço mudou, atualize também o Caddy.",
         "suspenso" => "Projeto suspenso. Quem estava nele perde o acesso em até um minuto.",
         "acesso" => "Acesso salvo. Ele vale em até um minuto.",

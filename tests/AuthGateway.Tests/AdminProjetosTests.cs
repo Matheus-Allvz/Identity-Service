@@ -558,6 +558,21 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.Equal((1, 1), (await ProjetosAsync(), await EventosAsync()));
     }
 
+    [Fact]
+    public async Task Recadastrar_um_projeto_suspenso_diz_que_ele_ja_existe_e_como_reativar()
+    {
+        var url = await CriarNoBancoAsync(ativo: false);
+        var navegador = await EntrarComoAdminAsync();
+        var repetido = await CriarAsync(navegador, Campos());
+        Assert.Equal((302, url + "?aviso=ja-suspenso"), StatusEDestino(repetido));
+        var tela = await navegador.GetAsync(repetido.Destino!);
+        Assert.DoesNotContain("Projeto criado", tela.Texto);
+        foreach (var dito in new[] { "já existe", "está suspenso", "Reativar o projeto" })
+            Assert.Contains(dito, Aviso(tela));
+        Assert.Contains("value=\"reativar\"", tela.Html);
+        Assert.Equal((1, 0), (await ProjetosAsync(), await EventosAsync()));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

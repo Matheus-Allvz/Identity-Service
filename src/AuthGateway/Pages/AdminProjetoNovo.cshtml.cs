@@ -23,10 +23,10 @@ public class AdminProjetoNovoModel(IAntiforgery antiforgery, GatewaySettings set
             return elsewhere;
         }
 
-        // Já existe com estes dados: a resposta de um envio anterior se perdeu.
+        // Já existe com estes dados: a resposta de um envio anterior se perdeu ou, se está suspenso, ele é mais antigo que isso.
         if (Projetos.FirstOrDefault(p => p.Slug == slug && p.Data == data) is { } same)
         {
-            return Accept(change, print, new(UrlOf(same, "criado")));
+            return Accept(change, print, new(UrlOf(same, same.Active ? "criado" : "ja-suspenso")));
         }
 
         if (RefuseUrl(data.Url, slug) is { } refused)
