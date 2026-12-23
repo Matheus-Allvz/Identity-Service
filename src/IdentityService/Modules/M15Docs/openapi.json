@@ -858,7 +858,7 @@
         "tags": ["Governança"],
         "operationId": "exportUserData",
         "summary": "Exportar meus dados",
-        "description": "Titular ou `PLATFORM_ADMIN`. JSON para download (`Content-Disposition: attachment`) com `generated_at`, `user` (`mfa_enabled` diz só se há segundo fator), `audit_events` (até 10.000 mais recentes, com `ip_address`) e `audit_events_truncated`. Nunca traz hash, token, código ou segredo. Grava `DATA_EXPORTED`.",
+        "description": "Titular ou `PLATFORM_ADMIN`. JSON para download (`Content-Disposition: attachment`) com `generated_at`, `user` (`mfa_enabled` diz só se há segundo fator), `project_access` (acessos atuais, também a projeto suspenso: `slug`, `name`, `role` e `created_at`, a data em que o acesso foi dado; sem quem deu), `audit_events` (até 10.000 mais recentes) e `audit_events_truncated`. O `ip_address` do evento só vem quando o autor é o próprio titular ou não há autor; nos demais é `null`. Nunca traz hash, token, código ou segredo. Grava `DATA_EXPORTED`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }
