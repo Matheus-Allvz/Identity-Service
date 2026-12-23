@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
@@ -622,8 +623,9 @@ public class PessoalRevogacaoTests(TestcontainersFixture fixture) : IAsyncLifeti
         // 45 falhas de outras origens: a 5.ª daqui bloqueia esta origem e é a 50.ª da conta.
         await fixture.SeedLoginFailuresAsync(_userId, 45, _time.GetUtcNow());
 
-        // A barreira solta as conferências juntas: todas leram a conta antes de qualquer uma gravar.
-        using var barrier = new Barrier(total);
+        // A barreira solta as conferências de quatro em quatro, as vagas do limite: as da mesma leva leram a conta antes de
+        // qualquer uma delas gravar, e a segunda leva passa da 49.ª para a 50.ª falha.
+        using var barrier = new Barrier(HashLimit.Permits);
         _hasher.OnVerify = () => Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(60)));
 
         var results = await Task.WhenAll(Enumerable.Range(0, total).Select(_ => Task.Run(() =>

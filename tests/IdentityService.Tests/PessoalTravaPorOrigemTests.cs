@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.Interface;
@@ -728,10 +729,13 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
 
     // ---- corridas ----
 
-    /// <summary>Solta as conferências juntas: todas leram a conta antes de qualquer uma gravar.</summary>
+    /// <summary>
+    /// Solta as conferências de quatro em quatro, as vagas do limite: as da mesma leva leram a conta antes de qualquer uma delas
+    /// gravar. O teto cai no meio da segunda leva.
+    /// </summary>
     private async Task ErrarJuntosAsync(params string[] ips)
     {
-        using var barrier = new Barrier(ips.Length);
+        using var barrier = new Barrier(HashLimit.Permits);
         _hasher.OnVerify = () => Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(60)));
         var results = await Task.WhenAll(ips.Select(ip => Task.Run(() => EntrarAsync(ip, WrongPassword))));
         _hasher.OnVerify = null;
