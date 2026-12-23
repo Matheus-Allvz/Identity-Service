@@ -551,6 +551,62 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         Assert.Equal(esperado == 403 ? 1 : 0, SessoesNoRedis().Length);
     }
 
+    /// <summary>Sem isto, a pessoa voltava ao login e nada dizia por quê, nem qual registro do Identity procurar.</summary>
+    [Theory]
+    [InlineData(1, "ERR-AUTH-002", "/api/v1/auth/me/projects")]
+    [InlineData(20, "ERR-AUTH-004", "/api/v1/auth/refresh")]
+    public async Task Sessao_recusada_pelo_identity_vai_ao_log_com_o_codigo_a_conta_e_a_correlacao(int minutos, string codigo, string rota)
+    {
+        var navegador = await EntrarAsync();
+        await AlterarAsync(db => db.UserAccounts.ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, UserStatus.SUSPENDED)));
+        Relogio.Advance(TimeSpan.FromMinutes(minutos));
+        Ponte.Correlacoes.Clear();
+        Logs.Linhas.Clear();
+
+        Assert.Equal(302, (await VerificarAsync(navegador)).Status);
+
+        Assert.Equal(rota, Ponte.Pedidos.Last().Rota);
+        var linha = Assert.Single(Logs.Linhas, l => l.StartsWith("Warning: Sessão"));
+        Assert.Contains(codigo, linha);
+        Assert.Contains(UserId.ToString("D"), linha);
+        Assert.Contains(Assert.Single(Ponte.Correlacoes), linha);
+        Assert.DoesNotContain(Email, linha);
+        Assert.DoesNotContain("198.51.100", linha);
+    }
+
+    private async Task RenomearAsync(string de, string para)
+    {
+        await using var db = Fixture.CreateDbContext();
+#pragma warning disable EF1002 // nomes fixos do teste
+        await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {de} RENAME TO {para}");
+#pragma warning restore EF1002
+    }
+
+    [Fact]
+    public async Task Identity_que_falha_vai_ao_log_com_a_correlacao_e_cada_chamada_tem_a_sua()
+    {
+        var navegador = await EntrarAsync();
+        Relogio.Advance(TimeSpan.FromMinutes(20));
+        await VerificarAsync(navegador); // renova o token e confere
+        Assert.Equal(Ponte.Correlacoes.Count, Ponte.Correlacoes.Distinct().Count());
+
+        await RenomearAsync("project_access", "project_access_fora");
+        try
+        {
+            Relogio.Advance(TimeSpan.FromMinutes(1));
+            Ponte.Correlacoes.Clear();
+            Assert.Equal(200, (await VerificarAsync(navegador)).Status);
+        }
+        finally
+        {
+            await RenomearAsync("project_access_fora", "project_access");
+        }
+
+        var linha = Assert.Single(Logs.Linhas, l => l.Contains("Identity indisponível"));
+        Assert.Contains("respondeu 500", linha);
+        Assert.Contains(Assert.Single(Ponte.Correlacoes), linha);
+    }
+
     [Fact]
     public async Task Papel_e_projetos_mudam_na_conferencia_seguinte()
     {

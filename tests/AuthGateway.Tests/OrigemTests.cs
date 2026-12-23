@@ -56,6 +56,43 @@ public class OrigemTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Equal(200, (await navegador.GetAsync("/health")).Status);
     }
 
+    /// <summary>
+    /// Sem isto, um TRUSTED_PROXY errado ou o Caddy sem o X-Real-IP davam 400 em tudo, sem uma linha no log. Uma por motivo e por
+    /// minuto: quem manda milhares de pedidos não enche o disco.
+    /// </summary>
+    [Fact]
+    public async Task Recusa_antes_das_telas_vai_ao_log_uma_vez_por_motivo_e_por_minuto_sem_o_ip()
+    {
+        await using var fechado = SubirGateway(trustedProxy: "172.30.0.0/24");
+        Logs.Linhas.Clear();
+        string[] Recusas() => Logs.Linhas.Where(l => l.StartsWith("Warning: Pedido recusado")).ToArray();
+        async Task RecusarAsync()
+        {
+            Assert.Equal(400, (await Abrir("nao-e-ip").GetAsync("/entrar")).Status);
+            Assert.Equal(403, (await Abrir().PostAsync("/entrar", [], origin: "https://outro.exemplo.test")).Status);
+            Assert.Equal(400, (await Abrir(gateway: fechado).GetAsync("/entrar")).Status);
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => RecusarAsync()));
+        var linhas = Recusas();
+        Assert.Equal(3, linhas.Length);
+        Assert.Single(linhas, l => l.Contains("400") && l.Contains("X-Real-IP"));
+        Assert.Single(linhas, l => l.Contains("403") && l.Contains("Origin"));
+        Assert.Single(linhas, l => l.Contains("400") && l.Contains("TRUSTED_PROXY"));
+        Assert.All(linhas, l =>
+        {
+            foreach (var valor in new[] { "nao-e-ip", "198.51.100", "127.0.0.1", "outro.exemplo.test" })
+                Assert.DoesNotContain(valor, l);
+        });
+
+        Relogio.Advance(TimeSpan.FromSeconds(59));
+        await RecusarAsync();
+        Assert.Equal(3, Recusas().Length);
+        Relogio.Advance(TimeSpan.FromSeconds(1));
+        await RecusarAsync();
+        Assert.Equal(6, Recusas().Length);
+    }
+
     [Fact]
     public async Task Rede_do_proxy_em_ipv4_vale_quando_a_escuta_e_em_ipv6()
     {

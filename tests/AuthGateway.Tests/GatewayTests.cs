@@ -283,6 +283,9 @@ public sealed class PonteDoIdentity : DelegatingHandler
     /// <summary>O que o Identity respondeu, por rota.</summary>
     public ConcurrentQueue<(string Rota, string Corpo)> Respostas { get; } = new();
 
+    /// <summary>O identificador com que o Identity tratou cada pedido.</summary>
+    public ConcurrentQueue<string> Correlacoes { get; } = new();
+
     /// <summary>Roda com a resposta do Identity já pronta e ainda não entregue ao gateway.</summary>
     public Func<string, Task> Depois { get; set; } = _ => Task.CompletedTask;
 
@@ -300,6 +303,7 @@ public sealed class PonteDoIdentity : DelegatingHandler
         {
             var real = await base.SendAsync(request, cancellationToken);
             await real.Content.LoadIntoBufferAsync(cancellationToken);
+            Correlacoes.Enqueue(real.Headers.GetValues("X-Correlation-Id").Single());
             Respostas.Enqueue((rota, await real.Content.ReadAsStringAsync(cancellationToken)));
             await Depois(rota);
             cancellationToken.ThrowIfCancellationRequested(); // quem desistiu não recebe

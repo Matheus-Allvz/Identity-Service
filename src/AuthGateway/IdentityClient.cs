@@ -17,7 +17,8 @@ public enum IdentityStatus
 
 /// <param name="Value">Preenchido se e só se <c>Ok</c>.</param>
 /// <param name="Code">O <c>code</c> do erro, quando o Identity mandou um.</param>
-public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null) where T : class;
+/// <param name="CorrelationId">O identificador da chamada, o mesmo do log e da auditoria do Identity.</param>
+public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null, Guid CorrelationId = default) where T : class;
 
 public sealed record SessionTokens(string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken);
 
@@ -263,6 +264,8 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
         using var request = new HttpRequestMessage(method, path);
         // Pedido novo: nada do que o cliente mandou chega ao Identity, só este IP.
         request.Headers.Add("X-Forwarded-For", clientIp.ToString());
+        var correlationId = Guid.NewGuid();
+        request.Headers.Add("X-Correlation-Id", correlationId.ToString("D"));
         if (bearer != null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -293,7 +296,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
                 && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)
                     || code is AlreadyInUse or UnknownSession or ProtectedAccount))
             {
-                return new(IdentityStatus.Refused, Code: code);
+                return new(IdentityStatus.Refused, Code: code, CorrelationId: correlationId);
             }
 
             reason = $"respondeu {(int)response.StatusCode}";
@@ -305,8 +308,8 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
             reason = ex.GetType().Name;
         }
 
-        logger.LogWarning("Identity indisponível em {Path}: {Reason}.", path, reason);
-        return new(IdentityStatus.Unavailable, Code: code);
+        logger.LogWarning("Identity indisponível em {Path}: {Reason}. Correlação: {CorrelationId}.", path, reason, correlationId);
+        return new(IdentityStatus.Unavailable, Code: code, CorrelationId: correlationId);
     }
 }
 

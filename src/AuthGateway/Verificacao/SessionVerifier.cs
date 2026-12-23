@@ -11,7 +11,7 @@ public readonly record struct VerifiedSession(GatewaySession? Session, bool Unav
 /// Confere a sessão com o Identity a cada 60 s (ADR-27 §2.7). Serve ao <c>/verificar</c>, ao portal e à tela de login; as telas
 /// da conta conferem sempre. Redis fora lança, e o <c>Program</c> responde <c>503</c>.
 /// </summary>
-public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time)
+public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time, ILogger<SessionVerifier> logger)
 {
     private static readonly TimeSpan Validity = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(10);
@@ -72,7 +72,7 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
                 var renewed = await identity.RefreshAsync(session.RefreshToken, clientIp, CancellationToken.None);
                 if (renewed.Value is not { } tokens)
                 {
-                    return await WithoutAnswerAsync(cookie, session, renewed.Status);
+                    return await WithoutAnswerAsync(cookie, session, renewed);
                 }
 
                 // Gravados já: o refresh token usado só é tolerado de novo por 30 s; depois, derruba a sessão (ADR-27 §2.5).
@@ -87,7 +87,7 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
             var answer = await identity.GetProjectsAsync(session.AccessToken, clientIp, CancellationToken.None);
             if (answer.Value is not { } account)
             {
-                return await WithoutAnswerAsync(cookie, session, answer.Status);
+                return await WithoutAnswerAsync(cookie, session, answer);
             }
 
             session = session with
@@ -104,10 +104,12 @@ public sealed class SessionVerifier(IGatewaySessions sessions, TimeProvider time
         }
     }
 
-    private async Task<VerifiedSession> WithoutAnswerAsync(string cookie, GatewaySession session, IdentityStatus status)
+    private async Task<VerifiedSession> WithoutAnswerAsync<T>(string cookie, GatewaySession session, IdentityResult<T> answer) where T : class
     {
-        if (status == IdentityStatus.Refused)
+        if (answer.Status == IdentityStatus.Refused)
         {
+            logger.LogWarning("Sessão da conta {UserId} encerrada: o Identity respondeu {Code}. Correlação: {CorrelationId}.",
+                session.UserId, answer.Code, answer.CorrelationId);
             await sessions.DeleteAsync(cookie, CancellationToken.None);
             return default;
         }

@@ -8,8 +8,10 @@ namespace AuthGateway;
 /// Antes de qualquer tela (ADR-27 §2.7): o IP do cliente, que só o Caddy informa, e o <c>Origin</c> dos envios, porque
 /// <c>SameSite=Lax</c> não separa subdomínios.
 /// </summary>
-public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings)
+public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings, TimeProvider time, ILogger<RequestGuard> logger)
 {
+    private readonly Dictionary<string, DateTimeOffset> _logged = [];
+
     public async Task InvokeAsync(HttpContext context)
     {
         // A tela de erro refaz o caminho depois de o pedido já ter sido recusado.
@@ -20,9 +22,15 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings)
             return;
         }
 
+        if (!settings.TrustedProxy.Contains(Unmap(context.Connection.RemoteIpAddress ?? IPAddress.None)))
+        {
+            Refuse(context, StatusCodes.Status400BadRequest, "a conexão não vem da rede do TRUSTED_PROXY");
+            return;
+        }
+
         if (ClientIp(context) is not { } clientIp)
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            Refuse(context, StatusCodes.Status400BadRequest, "o X-Real-IP falta ou não é um IP");
             return;
         }
 
@@ -32,7 +40,7 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings)
         var readOnly = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
         if (!readOnly && context.Request.Headers.Origin != settings.PublicOrigin)
         {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            Refuse(context, StatusCodes.Status403Forbidden, "o Origin do envio não é o do portal");
             return;
         }
 
@@ -52,14 +60,27 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings)
         return new IPAddress(bytes).ToString();
     }
 
-    private IPAddress? ClientIp(HttpContext context)
+    /// <summary>Uma linha por motivo e por minuto, sem nada do pedido: quem manda milhares não enche o log.</summary>
+    private void Refuse(HttpContext context, int status, string reason)
     {
-        // Rede em IPv4 com escuta em IPv6 chega como ::ffff:a.b.c.d.
-        if (context.Connection.RemoteIpAddress is not { } peer || !settings.TrustedProxy.Contains(Unmap(peer)))
+        context.Response.StatusCode = status;
+        var now = time.GetUtcNow();
+        lock (_logged)
         {
-            return null;
+            // Hora no futuro não vale: se o relógio do servidor voltar, o motivo não some do log.
+            if (_logged.TryGetValue(reason, out var last) && now - last is var age && age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(1))
+            {
+                return;
+            }
+
+            _logged[reason] = now;
         }
 
+        logger.LogWarning("Pedido recusado com {Status}: {Reason}. As próximas recusas iguais, por 1 minuto, não entram no log.", status, reason);
+    }
+
+    private static IPAddress? ClientIp(HttpContext context)
+    {
         var raw = context.Request.Headers["X-Real-IP"].ToString();
         if (!IPAddress.TryParse(raw, out var parsed))
         {
@@ -72,5 +93,6 @@ public sealed class RequestGuard(RequestDelegate next, GatewaySettings settings)
         return plain && !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any) ? ip : null;
     }
 
+    /// <summary>Rede em IPv4 com escuta em IPv6 chega como <c>::ffff:a.b.c.d</c>.</summary>
     private static IPAddress Unmap(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 }
