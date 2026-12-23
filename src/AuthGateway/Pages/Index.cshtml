@@ -10,7 +10,11 @@
     {
         <p class="erro" role="alert">Não foi possível abrir o endereço pedido.</p>
     }
-    @if (Model.Sessao.Projects.Count == 0)
+    @if (Model.Sessao.Projects.Count == 0 && Model.Sessao.IsAdmin)
+    {
+        <p>Nenhum projeto ativo ainda.</p>
+    }
+    else if (Model.Sessao.Projects.Count == 0)
     {
         <p>Nenhum projeto liberado para você ainda. Peça acesso a quem administra o portal.</p>
     }

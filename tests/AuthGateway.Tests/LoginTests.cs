@@ -512,6 +512,26 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     }
 
     [Fact]
+    public async Task Portal_vazio_do_administrador_nao_manda_pedir_acesso_a_ele_mesmo()
+    {
+        var navegador = Abrir();
+        await navegador.EntrarAsync(Email, Senha);
+        Assert.Contains("Peça acesso a quem administra", (await navegador.GetAsync("/")).Html);
+
+        await using (var db = Fixture.CreateDbContext())
+        {
+            db.UserAccounts.Single(u => u.Id == UserId).PlatformRole = PlatformRole.PLATFORM_ADMIN;
+            await db.SaveChangesAsync();
+        }
+
+        Relogio.Advance(TimeSpan.FromMinutes(1));
+        var portal = await navegador.GetAsync("/");
+        Assert.Equal(200, portal.Status);
+        Assert.Contains("Nenhum projeto ativo ainda.", portal.Html);
+        Assert.DoesNotContain("Peça acesso", portal.Html);
+    }
+
+    [Fact]
     public async Task Papel_e_projetos_da_sessao_vem_do_EP_51_e_o_administrador_ve_todos_os_ativos()
     {
         await CriarProjetoAsync("fechado", "Fechado", "https://fechado.exemplo.test", liberado: false);
