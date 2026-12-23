@@ -298,6 +298,7 @@ F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
 - Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
+- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda.
 - Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.

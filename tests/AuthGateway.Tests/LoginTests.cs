@@ -489,7 +489,7 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     public async Task Papel_e_projetos_da_sessao_vem_do_EP_51_e_o_administrador_ve_todos_os_ativos()
     {
         await CriarProjetoAsync("fechado", "Fechado", "https://fechado.exemplo.test", liberado: false);
-        // Administrador só entra com segundo fator, que é da T-014: aqui a pessoa é promovida entre o login e o EP-51.
+        // Administrador só entra com segundo fator, que é da T-014b: aqui a pessoa é promovida entre o login e o EP-51.
         Ponte.Fora = rota =>
         {
             if (rota.EndsWith("/me/projects"))

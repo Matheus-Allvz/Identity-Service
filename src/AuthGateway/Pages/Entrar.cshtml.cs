@@ -60,7 +60,7 @@ public class EntrarModel(
             return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
-        // Segundo fator, ou senha temporária. O mfa_token nem é lido: as telas dessas etapas são da T-014.
+        // Segundo fator, ou senha temporária. O mfa_token nem é lido: as telas dessas etapas são da T-014b.
         FaltaUmaEtapa = login.Code == "ERR-AUTH-011" || login is { Status: IdentityStatus.Ok, Value.Tokens: null };
         if (FaltaUmaEtapa)
         {

@@ -645,7 +645,7 @@
         "tags": ["Governança"],
         "operationId": "createUser",
         "summary": "Criar conta por convite",
-        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`.",
+        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`. **Criar outro administrador** (`platform_role = PLATFORM_ADMIN`) pede também `current_password`, a senha de quem cria, conferida antes de dizer se o e-mail já existe: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_creation}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -658,7 +658,8 @@
                 "properties": {
                   "email": { "type": "string", "minLength": 5, "maxLength": 320 },
                   "name": { "type": "string", "minLength": 2, "maxLength": 160, "description": "Espaços nas pontas são aparados; sem controle nem formatação invisível (U+200D só em emoji composto)" },
-                  "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }
+                  "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] },
+                  "current_password": { "type": "string", "description": "Senha de quem cria. Obrigatória quando `platform_role` é `PLATFORM_ADMIN`; recusada com `400` em conta comum." }
                 }
               },
               "example": { "email": "pessoa@example.com", "name": "Pessoa Convidada", "platform_role": "NONE" }
@@ -680,11 +681,11 @@
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `name` inválido ou `platform_role` fora de `NONE` e `PLATFORM_ADMIN`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, chave extra, ausente, duplicada ou nula, `current_password` ausente ao criar administrador ou enviada para conta comum, `name` inválido ou `platform_role` fora de `NONE` e `PLATFORM_ADMIN`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`; `ERR-AUTH-004` conta suspensa durante o pedido" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` e-mail já registrado; a conta existente não muda nem é promovida" },
-          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato de e-mail inválido" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato do e-mail ou senha fora da política; não conta falha" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` fila de e-mail cheia; nada é criado" }
         }
       }
@@ -814,7 +815,7 @@
         "tags": ["Governança"],
         "operationId": "confirmEmailChange",
         "summary": "Confirmar troca de e-mail",
-        "description": "Só o titular (o código prova a posse do novo endereço). Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas), inexistente ou pedido antes de trocar a senha, revogar todas as sessões ou suspender a conta → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, grava `USER_UPDATED` `{field: email, old_email, new_email}` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
+        "description": "Só o titular (o código prova a posse do novo endereço). Corpo `{code}`. Código errado, vencido, esgotado (5 tentativas), inexistente ou pedido antes de trocar a senha, revogar todas as sessões ou suspender a conta → `400 ERR-VAL-001` com mensagem única, e o e-mail não muda. Se o novo e-mail foi tomado nesse meio-tempo → `409 ERR-CTX-005`. Sucesso: troca o e-mail (minúsculo), apaga o código, revoga **todas** as sessões e derruba o access token do usuário, apaga o código de redefinição de senha pendente, grava `USER_UPDATED` `{field: email, old_email, new_email}` e avisa o endereço antigo (sem link nem código). **Depois da troca o próprio token do titular passa a receber `401` e é preciso entrar de novo com o e-mail novo**, porque o e-mail é o identificador de login. Devolve `{user_id, email, updated_at}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
