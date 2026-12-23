@@ -4,7 +4,7 @@
     "title": "Identity-Service API",
     "version": "1.1.0",
     "summary": "Autenticação, sessão e contas dos projetos pessoais.",
-    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token, depois do segundo fator se a conta o tem ou é `PLATFORM_ADMIN`; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity recusam na hora, inclusive na revogação de uma única sessão; só `GET /api/v1/auth/me` e `POST /api/v1/auth/logout` ainda aceitam o token dessa sessão até ele expirar.\n\nToda rota com token também pode responder `403 ERR-AUTH-004` (as sessões da conta foram revogadas depois da emissão do token, por exemplo por suspensão) e `503 ERR-SYS-002` (banco ou Redis indisponível), mesmo quando a rota não os lista.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo (convite ou troca de senha pendente não conta), a auto-exclusão, a restauração de conta anonimizada e o segundo fator do administrador; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (32):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`, `PROJECT_ACCESS_GRANTED`, `PROJECT_ACCESS_ROLE_CHANGED`, `PROJECT_ACCESS_REMOVED`, `MFA_ENABLED`, `MFA_DEVICE_CHANGED`, `MFA_DISABLED`, `MFA_RECOVERY_CODES_GENERATED`."
+    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token, depois do segundo fator se a conta o tem ou é `PLATFORM_ADMIN`; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity recusam na hora, inclusive na revogação de uma única sessão; só `GET /api/v1/auth/me` e `POST /api/v1/auth/logout` ainda aceitam o token dessa sessão até ele expirar.\n\nToda rota com token também pode responder `403 ERR-AUTH-004` (as sessões da conta foram revogadas depois da emissão do token, por exemplo por suspensão) e `503 ERR-SYS-002` (banco ou Redis indisponível), mesmo quando a rota não os lista.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo (convite ou troca de senha pendente não conta), a auto-exclusão, a restauração de conta anonimizada e o segundo fator do administrador; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (33):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`, `PROJECT_ACCESS_GRANTED`, `PROJECT_ACCESS_ROLE_CHANGED`, `PROJECT_ACCESS_REMOVED`, `MFA_ENABLED`, `MFA_DEVICE_CHANGED`, `MFA_DISABLED`, `MFA_RECOVERY_CODES_GENERATED`, `LOGIN_MFA_REQUIRED`."
   },
   "servers": [
     { "url": "http://localhost:8080", "description": "Local" }
@@ -21,7 +21,7 @@
         "tags": ["Autenticação"],
         "operationId": "login",
         "summary": "Autenticar com e-mail e palavra-passe",
-        "description": "Valida as credenciais (Argon2id), cria a família de refresh tokens e devolve o par de tokens com os dados da conta. Conta com segundo fator, e `PLATFORM_ADMIN` sem ele, recebe `200` com `{mfa_required: true, mfa_token, enroll}` e nenhum token: siga em `/api/v1/auth/mfa/verify` (`enroll: false`) ou `/api/v1/auth/mfa/enroll` (`enroll: true`). A troca de senha obrigatória vem antes. Cinco falhas da mesma origem em 15 minutos bloqueiam essa origem para a conta por 15 minutos, mesmo com a senha certa; as outras origens continuam entrando. Cinquenta falhas somadas de todas as origens em 15 minutos travam a conta (`LOCKED`) por 15 minutos. Origem é o IP do cliente, com IPv6 contado por prefixo /48. A origem bloqueada recebe a mesma resposta da conta travada, tentar durante o bloqueio não soma nem renova o prazo, e as sessões abertas continuam. A falha que bloqueia a origem grava `LOGIN_FAILED` com `{origin_blocked: true}`; a que trava a conta, `USER_LOCKED`.",
+        "description": "Valida as credenciais (Argon2id), cria a família de refresh tokens e devolve o par de tokens com os dados da conta. Conta com segundo fator, e `PLATFORM_ADMIN` sem ele, recebe `200` com `{mfa_required: true, mfa_token, enroll}` e nenhum token: siga em `/api/v1/auth/mfa/verify` (`enroll: false`) ou `/api/v1/auth/mfa/enroll` (`enroll: true`). Essa resposta grava `LOGIN_MFA_REQUIRED`; `LOGIN_SUCCESS` só sai no login completo. A troca de senha obrigatória vem antes. Cinco falhas da mesma origem em 15 minutos bloqueiam essa origem para a conta por 15 minutos, mesmo com a senha certa; as outras origens continuam entrando. Cinquenta falhas somadas de todas as origens em 15 minutos travam a conta (`LOCKED`) por 15 minutos. Conta suspensa conta pelos mesmos limites e continua `SUSPENDED`: dentro deles a senha certa recebe `403 ERR-AUTH-004`; passados, `401`. Origem é o IP do cliente, com IPv6 contado por prefixo /48. A origem bloqueada recebe a mesma resposta da conta travada, tentar durante o bloqueio não soma nem renova o prazo, e as sessões abertas continuam. A falha que bloqueia a origem grava `LOGIN_FAILED` com `{origin_blocked: true}`; a que trava a conta, `USER_LOCKED`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -35,7 +35,7 @@
           "200": { "description": "Autenticado, ou à espera do segundo fator", "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/LoginResponse" }, { "$ref": "#/components/schemas/MfaRequiredResponse" }] } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado ou chave desconhecida" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` credenciais inválidas, ou conta ou origem bloqueada" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso; `ERR-AUTH-011` troca de palavra-passe obrigatória (conta cadastrada com senha temporária, nenhum token é emitido; troque em `/api/v1/auth/change-password`)" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso, com a senha certa e dentro dos limites de falhas; `ERR-AUTH-011` troca de palavra-passe obrigatória (conta cadastrada com senha temporária, nenhum token é emitido; troque em `/api/v1/auth/change-password`)" },
           "415": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-004` Content-Type não suportado" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` formato de e-mail ou política de palavra-passe" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco indisponível ou, na conta que passa pelo segundo fator, Redis indisponível" }
@@ -645,7 +645,7 @@
         "tags": ["Governança"],
         "operationId": "createUser",
         "summary": "Criar conta por convite",
-        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`. **Criar outro administrador** (`platform_role = PLATFORM_ADMIN`) pede também `current_password`, a senha de quem cria, conferida antes de dizer se o e-mail já existe: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_creation}` e não derruba sessões.",
+        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`. O e-mail traz o link da tela de convite do portal (`PORTAL_URL`), sem o código no endereço. **Criar outro administrador** (`platform_role = PLATFORM_ADMIN`) pede também `current_password`, a senha de quem cria, conferida antes de dizer se o e-mail já existe: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_creation}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -695,16 +695,17 @@
         "tags": ["Governança"],
         "operationId": "resendInvite",
         "summary": "Reenviar convite",
-        "description": "Corpo `{}`. Exige `PLATFORM_ADMIN`. Só conta com troca pendente (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`.",
+        "description": "Corpo `{}` na conta comum. Exige `PLATFORM_ADMIN`. Só conta com troca pendente (sem troca pendente: 404). Envio de e-mail desligado: 503 `ERR-SYS-002`. Novo código (o anterior deixa de valer), novo prazo e e-mail de convite; auditoria `INVITE_SENT` com `{resend: true}`. **Na conta de um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: invite_resend}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": {} }, "example": {} } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } } }, "example": {} } } },
         "responses": {
           "202": { "description": "Convite reenviado", "content": { "application/json": { "schema": { "type": "object", "properties": { "invite_expires_at": { "type": "string", "format": "date-time" } } } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou conta suspensa" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN` ou conta suspensa; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente, excluída ou sem troca pendente" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` envio desligado ou fila cheia; nada muda e o convite anterior continua valendo" }
         }
       }
@@ -747,7 +748,7 @@
           },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `user_id` inválido no path, corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, conta sem troca pendente ou suspensa" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`, conta sem troca pendente ou suspensa; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` conta inexistente ou excluída" },
           "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" }
         }
@@ -946,17 +947,18 @@
         "tags": ["Governança"],
         "operationId": "anonymizeUser",
         "summary": "Executar anonimização",
-        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, remove os acessos a projetos, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`.",
+        "description": "Só `PLATFORM_ADMIN`. Corpo opcional `{ticket_id}` (`^[A-Z]{2,10}-[0-9]{1,10}$`). Mascara a conta, revoga todas as sessões, remove os acessos a projetos, limpa IP e chaves pessoais da auditoria dela e libera o e-mail original. Irreversível. Já anonimizada: 204 sem efeito. A si mesmo ou último `PLATFORM_ADMIN` ativo: 409 `ERR-CTX-009`. **Na conta de um administrador**, em qualquer estado, inclusive excluída, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_anonymization}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
-        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" } }, "additionalProperties": false } } } },
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "ticket_id": { "type": "string" }, "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } }, "additionalProperties": false } } } },
         "responses": {
           "204": { "description": "Conta anonimizada (ou já estava)" },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível" }
         }
       }
@@ -987,16 +989,18 @@
         "tags": ["Governança"],
         "operationId": "unlockUser",
         "summary": "Desbloquear usuário",
-        "description": "Só `PLATFORM_ADMIN`, e não na própria conta (`409`): espere 15 minutos, entre por outra rede ou use o comando `recuperar-conta`. `LOCKED` vira `ACTIVE`; as falhas de login e os bloqueios de todas as origens, `locked_until` e os códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
+        "description": "Só `PLATFORM_ADMIN`, e não na própria conta (`409`): espere 15 minutos, entre por outra rede ou use o comando `recuperar-conta`. `LOCKED` vira `ACTIVE`; as falhas de login e os bloqueios de todas as origens, `locked_until` e os códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente. **Na conta de um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_unlock}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } } } } } },
         "responses": {
           "200": { "description": "Estado da conta", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "type": "string" }, "failed_login_attempts": { "type": "integer", "description": "Falhas somadas de todas as origens: 0 depois de destravar" }, "locked_until": { "type": ["string", "null"], "format": "date-time" } } } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente ou excluída" },
-          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta" }
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" }
         }
       }
     },
@@ -1005,15 +1009,18 @@
         "tags": ["Governança"],
         "operationId": "restoreUser",
         "summary": "Restaurar usuário excluído",
-        "description": "Só `PLATFORM_ADMIN`; corpo vazio. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id e e-mail; não cria nem restaura sessões nem acessos a projetos. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}`. Resposta `{user_id, email, name, status, platform_role, restored_at}`.",
+        "description": "Só `PLATFORM_ADMIN`; sem corpo na conta comum. A conta volta ao **status anterior à exclusão**: estava `ACTIVE` ou `LOCKED` → `ACTIVE`; estava `SUSPENDED` → `SUSPENDED` (a suspensão não é contornada). Mantém id e e-mail; não cria nem restaura sessões nem acessos a projetos. Conta que não está excluída → `200` com o estado atual, sem auditoria; inexistente → `404`; **anonimizada → `409 ERR-CTX-009`**. Auditoria `USER_RESTORED` `{restored_status}`. Resposta `{user_id, email, name, status, platform_role, restored_at}`. **Na conta de um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_restore}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória se a conta é de administrador; recusada com `400` na conta comum." } } } } } },
         "responses": {
           "200": { "description": "Conta restaurada ao status de antes da exclusão (ou já não estava excluída)" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente na conta de administrador ou enviada na conta comum" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
-          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` conta anonimizada" }
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` conta anonimizada" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" }
         }
       }
     },
@@ -1022,17 +1029,18 @@
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. Ninguém suspende nem reativa a própria conta, e o último `PLATFORM_ADMIN` ativo não pode ser suspenso (`409`). As duas mudanças zeram as falhas de login e os bloqueios de todas as origens; reativar zera também a contagem de códigos errados do segundo fator.",
+        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. Ninguém suspende nem reativa a própria conta, e o último `PLATFORM_ADMIN` ativo não pode ser suspenso (`409`). Reativar zera as falhas de login, os bloqueios de todas as origens e a contagem de códigos errados do segundo fator; suspender preserva os três. **Reativar um administrador**, em qualquer estado, pede `current_password`, a senha de quem chama, conferida antes de tudo: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_reactivation}` e não derruba sessões. Suspender nunca pede a senha.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },
         "responses": {
           "200": { "description": "Estado alterado", "content": { "application/json": { "schema": { "type": "object", "properties": { "user_id": { "$ref": "#/components/schemas/Uuid" }, "status": { "$ref": "#/components/schemas/UserStatus" }, "updated_at": { "type": "string", "format": "date-time" } } } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
-          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
-          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado, ou `current_password` ausente ao reativar um administrador ou enviada nos outros casos" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada, ou conta ou origem bloqueada; `ERR-AUTH-002` token ou sessão que não vale" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`; `ERR-AUTH-004` conta de quem pede suspensa durante o pedido" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
-          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta ou o último `PLATFORM_ADMIN` ativo" }
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta ou o último `PLATFORM_ADMIN` ativo" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" }
         }
       }
     },
@@ -1223,7 +1231,8 @@
         "required": ["status", "reason"],
         "properties": {
           "status": { "$ref": "#/components/schemas/UserStatus" },
-          "reason": { "type": "string", "minLength": 5, "maxLength": 255 }
+          "reason": { "type": "string", "minLength": 5, "maxLength": 255 },
+          "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória para reativar um administrador; recusada com `400` nos outros casos." }
         }
       }
     }

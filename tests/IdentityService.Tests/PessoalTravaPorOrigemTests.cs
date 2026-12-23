@@ -94,6 +94,7 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
             builder.UseSetting("DB_CONNECTION_STRING", fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", fixture.GetRedisConnectionString());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.example.test");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste");
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
             builder.ConfigureTestServices(s =>
@@ -428,7 +429,7 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
                 return password;
             case "convite":
                 await _factory.Services.GetRequiredService<IUserCodeStore>().StoreAsync(
-                    UserCodeFamily.Invite, _userId, new UserCodes(new PasswordHasher()).Protect(code, PasswordResetCode.Fingerprint(hash)), TimeSpan.FromMinutes(30));
+                    UserCodeFamily.Invite, _userId, StoredUserCode.Create(new PasswordHasher().HashPassword(code), PasswordResetCode.Fingerprint(hash)), TimeSpan.FromMinutes(30));
                 Assert.Equal("204", await ReadAsync(SendAsync("POST /api/v1/auth/invite/accept", body, SegundoFator.NovoIp())));
                 return password;
             default:
@@ -482,14 +483,223 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         Assert.Equal(Entrou, await EntrarAsync(Atacante));
     }
 
+    // ---- conta suspensa (T-014d) ----
+
+    private const string Suspensa = "403 ERR-AUTH-004";
+
+    private Task SuspenderAsync() => SqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{_userId}'");
+
     [Fact(Timeout = 60000)]
-    public async Task AC_002_8_conta_suspensa_nao_conta_nem_bloqueia_origem()
+    public async Task T014d_conta_suspensa_conta_a_falha_e_bloqueia_a_origem_sem_mudar_de_estado()
     {
-        await SqlAsync($"UPDATE user_account SET status = 'SUSPENDED' WHERE id = '{_userId}'");
-        await ErrarAsync(Atacante, 6);
-        Assert.Equal("0:SUSPENDED", await ContaAsync());
-        Assert.Equal("0", await BloqueiosAsync());
-        Assert.Equal("403 ERR-AUTH-004", await EntrarAsync(Atacante));
+        await SuspenderAsync();
+        await ErrarAsync(Atacante, 4);
+        Assert.Equal(Suspensa, await EntrarAsync(Atacante)); // dentro do limite, e a senha certa não zera a contagem
+        Assert.Equal("4:SUSPENDED", await ContaAsync());
+        await ErrarAsync(Atacante);
+
+        _hasher.Take();
+        Assert.Equal(Recusado, await EntrarAsync(Atacante)); // nem com a senha certa
+        Assert.Equal((0, 1), _hasher.Take()); // só a conferência fictícia
+        Assert.Equal("5:SUSPENDED", await ContaAsync());
+        Assert.Equal("1", await BloqueiosAsync());
+        Assert.Equal(Suspensa, await EntrarAsync(Titular));
+
+        _time.Advance(Prazo);
+        Assert.Equal(Suspensa, await EntrarAsync(Atacante));
+        Assert.Equal("0", await EventosAsync("event_type = 'USER_LOCKED'"));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T014d_teto_da_conta_suspensa_recusa_todas_as_origens_por_15_minutos_sem_travar_nem_reativar()
+    {
+        await SuspenderAsync();
+        for (var i = 0; i < 9; i++)
+            await ErrarAsync(Ip(i), 5);
+        _time.Advance(TimeSpan.FromMinutes(10)); // o prazo é da 50.ª falha, não das primeiras
+        await ErrarAsync(Ip(9), 4);
+        Assert.Equal(Suspensa, await EntrarAsync(Titular));
+        await ErrarAsync(Ip(9));
+
+        Assert.Equal("50:SUSPENDED", await ContaAsync());
+        Assert.Equal("", await SqlAsync($"SELECT locked_until FROM user_account WHERE id = '{_userId}'"));
+        Assert.Equal("0", await EventosAsync("event_type = 'USER_LOCKED'"));
+        Assert.Equal("50", await EventosAsync("event_type = 'LOGIN_FAILED'"));
+
+        _hasher.Take();
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+        Assert.Equal((0, 1), _hasher.Take());
+        _time.Advance(Prazo - TimeSpan.FromSeconds(1));
+        await ErrarAsync(Ip(20)); // não soma nem renova o prazo
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(Suspensa, await EntrarAsync(Titular));
+        await ErrarAsync(Ip(20));
+        Assert.Equal("1:SUSPENDED", await ContaAsync()); // a contagem recomeçou, como na conta travada
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T014d_conta_suspensa_login_e_change_password_somam_na_mesma_origem()
+    {
+        await SuspenderAsync();
+        await ErrarAsync(Atacante, 3);
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(Recusado, await TrocarSenhaAsync(Atacante, WrongPassword));
+
+        Assert.Equal("5:SUSPENDED", await ContaAsync());
+        Assert.Equal(Recusado, await TrocarSenhaAsync(Atacante, Password));
+        Assert.Equal(Recusado, await EntrarAsync(Atacante));
+        Assert.Equal(Suspensa, await TrocarSenhaAsync(Titular, Password));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("destravar", "SUSPENDED")]
+    [InlineData("reativar", "ACTIVE")]
+    [InlineData("excluir e restaurar", "SUSPENDED")]
+    public async Task T014d_gestao_da_conta_suspensa_no_teto_zera_a_contagem_e_so_reativar_a_devolve(string how, string status)
+    {
+        await SuspenderAsync();
+        for (var i = 0; i < 10; i++)
+            await ErrarAsync(Ip(i), 5);
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+
+        // Leitura: a suspensa no teto continua SUSPENDED, e as falhas aparecem na auditoria e na exportação.
+        var user = $"/api/v1/users/{_userId:D}";
+        using (var list = await SendAsync("GET /api/v1/users?q=pessoa", null, Titular, AdminToken()))
+            Assert.Equal("SUSPENDED", (string)JsonNode.Parse(await list.Content.ReadAsStringAsync())!["items"]![0]!["status"]!);
+        using (var export = await SendAsync($"GET {user}/data-export", null, Titular, AdminToken()))
+        {
+            var json = JsonNode.Parse(await export.Content.ReadAsStringAsync())!;
+            Assert.Equal("SUSPENDED", (string)json["user"]!["status"]!);
+            Assert.Equal(51, json["audit_events"]!.AsArray().Count(e => (string)e!["event_type"]! == "LOGIN_FAILED"));
+        }
+
+        switch (how)
+        {
+            case "destravar":
+                using (var unlock = await SendAsync($"POST {user}/unlock", null, Titular, AdminToken()))
+                {
+                    var json = JsonNode.Parse(await unlock.Content.ReadAsStringAsync())!;
+                    Assert.Equal((0, "SUSPENDED", null), ((int)json["failed_login_attempts"]!, (string)json["status"]!, json["locked_until"]));
+                }
+
+                Assert.Equal("1", await EventosAsync("event_type = 'USER_UNLOCKED'"));
+                break;
+            case "reativar":
+                await ZerarAsync("reativar", Password);
+                break;
+            default:
+                Assert.Equal("204", await ReadAsync(SendAsync($"DELETE {user}", null, Titular, AdminToken())));
+                await AssertSemRastroAsync();
+                Assert.Equal(Entrou, await ReadAsync(SendAsync($"POST {user}/restore", null, Titular, AdminToken())));
+                break;
+        }
+
+        Assert.Equal($"0:{status}", await ContaAsync());
+        await AssertSemRastroAsync();
+        foreach (var ip in new[] { Ip(0), Titular })
+            Assert.Equal(status == "ACTIVE" ? Entrou : Suspensa, await EntrarAsync(ip));
+    }
+
+    [Fact(Timeout = 120000)]
+    public async Task T014d_falhas_simultaneas_em_conta_suspensa_param_nos_dois_limites()
+    {
+        await SuspenderAsync();
+        await ErrarJuntosAsync(Enumerable.Repeat(Atacante, 12).ToArray());
+        Assert.Equal("5:SUSPENDED", await ContaAsync());
+        Assert.Equal("1", await BloqueiosAsync());
+        Assert.Equal("12", await EventosAsync("event_type = 'LOGIN_FAILED'"));
+
+        for (var i = 0; i < 8; i++)
+            await ErrarAsync(Ip(i), 5);
+        await ErrarJuntosAsync(Enumerable.Range(100, 12).Select(Ip).ToArray());
+        Assert.Equal("50:SUSPENDED", await ContaAsync());
+        Assert.Equal("0", await EventosAsync("event_type = 'USER_LOCKED'"));
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(1, Atacante)]
+    [InlineData(10, Titular)]
+    public async Task T014d_limite_atingido_durante_a_conferencia_recusa_a_senha_certa_da_conta_suspensa(int origins, string ip)
+    {
+        await SuspenderAsync();
+        _hasher.OnVerify = () =>
+        {
+            _hasher.OnVerify = null;
+            for (var i = 0; i < origins; i++)
+                ErrarAsync(origins == 1 ? ip : Ip(i), 5).GetAwaiter().GetResult();
+        };
+        Assert.Equal(Recusado, await EntrarAsync(ip));
+        Assert.Equal($"{origins * 5}:SUSPENDED", await ContaAsync());
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T014d_conta_suspensa_durante_a_conferencia_da_senha_errada_conta_a_falha()
+    {
+        _hasher.OnVerify = () =>
+        {
+            _hasher.OnVerify = null;
+            SuspenderAsync().GetAwaiter().GetResult();
+        };
+        await ErrarAsync(Atacante);
+        Assert.Equal("1:SUSPENDED", await ContaAsync());
+    }
+
+    // ---- cortes sem senha não zeram (rodada 5 da T-014a) ----
+
+    // Suspender, encerrar as sessões e editar não pedem senha: se zerassem, bastaria repetir a cada 4 erros.
+    [Theory(Timeout = 60000)]
+    [InlineData("suspender", false)]
+    [InlineData("suspender", true)]
+    [InlineData("encerrar sessoes", false)]
+    [InlineData("encerrar sessoes", true)]
+    [InlineData("editar", false)]
+    [InlineData("editar", true)]
+    public async Task T014a_corte_sem_senha_a_cada_4_erros_nao_livra_a_origem(string how, bool jaSuspensa)
+    {
+        if (jaSuspensa) await SuspenderAsync();
+        for (var i = 1; i <= 8; i++)
+        {
+            await ErrarAsync(Atacante);
+            if (i % 4 == 0) await CortarAsync(how);
+        }
+
+        var suspensa = jaSuspensa || how == "suspender";
+        Assert.Equal($"5:{(suspensa ? "SUSPENDED" : "ACTIVE")}", await ContaAsync());
+        Assert.Equal(Recusado, await EntrarAsync(Atacante)); // nem com a senha certa
+        Assert.Equal(suspensa ? Suspensa : Entrou, await EntrarAsync(Titular));
+
+        await ZerarAsync("reativar", Password);
+        Assert.Equal(Entrou, await EntrarAsync(Atacante));
+    }
+
+    [Fact(Timeout = 60000)]
+    public async Task T014a_suspender_a_conta_travada_mantem_o_teto_ate_o_prazo()
+    {
+        for (var i = 0; i < 10; i++)
+            await ErrarAsync(Ip(i), 5);
+        Assert.Equal("50:LOCKED", await ContaAsync());
+        _time.Advance(TimeSpan.FromMinutes(10));
+
+        await CortarAsync("suspender");
+
+        Assert.Equal("50:SUSPENDED", await ContaAsync());
+        Assert.Equal("", await SqlAsync($"SELECT locked_until FROM user_account WHERE id = '{_userId}'"));
+        Assert.Equal(Recusado, await EntrarAsync(Titular));
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(Suspensa, await EntrarAsync(Titular));
+    }
+
+    private async Task CortarAsync(string how)
+    {
+        var user = $"/api/v1/users/{_userId:D}";
+        Assert.Equal(Entrou, await ReadAsync(how switch
+        {
+            "suspender" => SendAsync($"PATCH {user}/status", new { status = "SUSPENDED", reason = "motivo do teste" }, Titular, AdminToken()),
+            "editar" => SendAsync($"PATCH {user}", new { name = "Outro Nome" }, Titular, AdminToken()),
+            _ => SendAsync($"DELETE {user}/sessions", null, Titular, AdminToken())
+        }));
     }
 
     // ---- corridas ----

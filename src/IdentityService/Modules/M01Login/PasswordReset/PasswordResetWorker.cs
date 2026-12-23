@@ -157,7 +157,7 @@ public sealed class PasswordResetWorker : BackgroundService
         bool accepted;
         try
         {
-            var content = Mail.PasswordResetEmailTemplates.Compose(item.Kind, item.Code, item.Validity, item.OccurredAt);
+            var content = Mail.PasswordResetEmailTemplates.Compose(item.Kind, item.Code, item.Validity, item.OccurredAt, _settings.InviteUrl);
             accepted = await _mailer.SendMessageAsync(item.Kind, item.Email, content, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

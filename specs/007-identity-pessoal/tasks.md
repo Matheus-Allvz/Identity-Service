@@ -264,6 +264,16 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Gate: padrão.
 - Status: done
 
+### T-014d — Senha certa sem segundo fator, endereço no convite e conta suspensa
+- What: a senha certa que para no segundo fator grava `LOGIN_MFA_REQUIRED`; o e-mail de convite traz o link da tela de convite do portal, vindo de `PORTAL_URL`; a conta suspensa conta senhas erradas e respeita o bloqueio da origem e o teto da conta, sem mudar de estado.
+- Where: `LoginEndpoint.cs`, `AuditEventType.cs`, `CredentialCheck.cs`, `LoginThrottle.cs`, `AccountStatusRule.cs`, `PasswordResetSettings.cs`, `PasswordResetEmailTemplates.cs`, `InviteCode.html` e `InviteCode.txt`. A `PersonalInitial` foi regerada, porque o banco lista os tipos de evento.
+- Satisfies: AC-002.8 na conta suspensa; pedidos da pessoa de 2026-12-23 `[e2e]`.
+- Depends on: T-014a
+- Done when: o evento sai só quando o login pede o código ou o cadastro do segundo fator, e a consulta da auditoria o filtra; só o convite tem link, e o serviço não sobe com o envio ligado sem `PORTAL_URL` válida; em conta suspensa, a 5ª senha errada da origem ou a 50ª da conta faz a certa responder `401`, e a conta continua `SUSPENDED`.
+- Tests: `SegundoFatorLoginTests.cs`, `PasswordResetConfigTests.cs`, `PasswordResetModelosTests.cs`, `M01ContasPessoalTests.cs` e `PessoalTravaPorOrigemTests.cs` — `T014d_...`.
+- Gate: padrão.
+- Status: done
+
 ### T-014b — Demais telas de acesso
 - What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir` e `/convite`.
 - Where: `src/AuthGateway/Pages/`, `PendingLogins.cs` e `BrowserSession.cs`.
@@ -313,7 +323,9 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
 - Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
 - Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
-- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, zerar o segundo fator e trocar o e-mail de outro administrador.
+- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, reenviar o convite, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
+- Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
+- Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
 - Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.
@@ -355,6 +367,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: todo bloco com `(login)` exige o certificado de cliente da Cloudflare (`import cloudflare`); conferir que o acesso direto falha no TLS.
 - Requisito: o `(login)` tira o `X-Real-IP` do cliente e responde `400` a `Connection` que cite `X-Auth-`; conferir os dois no eco, com o `Connection` também em duas linhas.
 - Requisito: a versão mínima do Caddy é a 2.11.9, que descarta nomes de cabeçalho com `_` e `.`; conferir com `caddy version` antes do `reload`.
+- Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. A tabela da ADR-27 §2.8, que hoje diz que o Planner lê o e-mail, muda junto.
 - Status: todo
 
 ### T-019 — Grafana, Kuma e Forca

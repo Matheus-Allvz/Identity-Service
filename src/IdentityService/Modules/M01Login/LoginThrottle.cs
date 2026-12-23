@@ -31,11 +31,21 @@ public static class LoginThrottle
     public static bool IsBlocked(UserAccount user, string? ip, DateTimeOffset now, ILogger? logger = null) =>
         Read(user, now, logger).Origins.GetValueOrDefault(Origin(ip))?.BlockedUntil != null;
 
+    /// <summary>
+    /// A soma da conta está no teto. Só decide na conta suspensa, que não vira <c>LOCKED</c>: nas outras, quem decide é a trava.
+    /// </summary>
+    public static bool IsAtAccountLimit(UserAccount user, DateTimeOffset now) => Read(user, now).Account.Count >= AccountLimit;
+
     /// <summary>Soma uma falha de uma origem que não está bloqueada. Verdadeiro se foi a que a bloqueou.</summary>
     public static bool AddFailure(UserAccount user, string? ip, DateTimeOffset now)
     {
         var state = Read(user, now);
         state.Account.Add(now);
+        if (state.Account.Count >= AccountLimit)
+        {
+            // As que levaram ao teto valem a partir da última: ele dura 15 minutos inteiros e acaba de uma vez, como a trava.
+            state = state with { Account = [.. Enumerable.Repeat(now, AccountLimit)] };
+        }
 
         var origin = Origin(ip);
         var failures = state.Origins.GetValueOrDefault(origin)?.Failures ?? [];

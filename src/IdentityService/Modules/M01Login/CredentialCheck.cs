@@ -23,7 +23,7 @@ public static class CredentialCheck
     public sealed record Attempt(UserAccount Account, bool PasswordMatched, string Ip, string? Place);
 
     /// <summary>
-    /// Conta inexistente, excluída ou travada, ou origem bloqueada nela: verificação fictícia, <c>LOGIN_FAILED</c> e
+    /// Conta inexistente, excluída, travada ou suspensa no teto de falhas, ou origem bloqueada nela: verificação fictícia, <c>LOGIN_FAILED</c> e
     /// <c>ERR-AUTH-001</c>. <paramref name="place"/> diz na auditoria onde a senha foi pedida, fora do login.
     /// </summary>
     public static async Task<Attempt> VerifyPasswordAsync(
@@ -82,12 +82,6 @@ public static class CredentialCheck
         // Hash diferente do conferido: a senha foi trocada no meio, e a informada vale como errada.
         if (!attempt.PasswordMatched || user.PasswordHash != attempt.Account.PasswordHash)
         {
-            // C1: só ACTIVE/LOCKED contam falha. SUSPENDED nunca vira LOCKED.
-            if (!AccountStatusRule.CountsPasswordFailure(user.Status))
-            {
-                throw await RejectAsync(user.Id, dbContext, auditLog, cancellationToken, attempt.Place);
-            }
-
             CountFailure(user, attempt.Ip, now, auditLog, attempt.Place);
             await SaveAsync(dbContext, cancellationToken);
             throw Invalid();
@@ -110,7 +104,8 @@ public static class CredentialCheck
     {
         var originBlocked = LoginThrottle.AddFailure(user, ip, now);
         user.UpdatedAt = now;
-        var locks = user.FailedLoginAttempts >= LoginThrottle.AccountLimit;
+        // C1: SUSPENDED nunca vira LOCKED. No teto, quem a recusa é AcceptsAttempt.
+        var locks = user.FailedLoginAttempts >= LoginThrottle.AccountLimit && AccountStatusRule.LocksAtFailureLimit(user.Status);
         if (locks)
         {
             // Trava só logins novos. As sessões abertas continuam (ADR-27 §2.5, AC-002.8).
@@ -161,12 +156,14 @@ public static class CredentialCheck
             _ => new { origin = place, origin_blocked = true }
         });
 
-    // C1 (TDD §4.6.1): DELETED é tratada como inexistente; LOCKED no prazo e origem bloqueada recusam. Nenhuma passa pelo contador.
+    // C1 (TDD §4.6.1): DELETED é tratada como inexistente; LOCKED no prazo, SUSPENDED no teto e origem bloqueada recusam. Nenhuma
+    // passa pelo contador.
     private static bool AcceptsAttempt(UserAccount account, string ip, DateTimeOffset now, ILogger? logger = null) =>
         !LoginThrottle.IsBlocked(account, ip, now, logger) && AccountStatusRule.LoginAttempt(account.Status) switch
     {
         LoginAttemptTreatment.TreatAsNonexistent => false,
         LoginAttemptTreatment.CheckLock => account.LockedUntil is not { } until || until <= now,
+        LoginAttemptTreatment.RejectAsSuspended => !LoginThrottle.IsAtAccountLimit(account, now),
         _ => true
     };
 }

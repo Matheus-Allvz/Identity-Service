@@ -112,6 +112,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         services.AddM01PasswordReset(PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PasswordResetSettings.EnabledVariable] = sendingEnabled ? "true" : "false",
+            [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test",
             [PasswordResetSettings.ApiKeyVariable] = "re_teste_" + Guid.NewGuid().ToString("N"),
             [PasswordResetSettings.EmailFromVariable] = "Remetente Teste <nao-responda@example.test>"
         }).Build()));
@@ -286,6 +287,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
         Assert.Equal("Seu convite para o Identity", mail.Content.Subject);
         Assert.Contains("vale por 72 horas", mail.Content.Text);
+        Assert.Contains("abra https://portal.example.test/convite, digite", mail.Content.Text); // T-014d
         var formatted = CodeIn(mail.Content);
         Assert.True(PasswordResetCode.TryNormalize(formatted, out var code));
         var stored = await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId);
@@ -969,7 +971,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         async Task<ReissueResult> CallAsync(Guid id)
         {
             using var scope = app.Services.CreateScope();
-            return await scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>().ReissueTemporaryPasswordAsync(id);
+            var provisioner = scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>();
+            return await provisioner.ReissueTemporaryPasswordAsync(id, provisioner.GenerateTemporaryPassword());
         }
 
         // Ok: LOCKED pendente volta a ACTIVE, com novo hash e nova validade.
@@ -1568,8 +1571,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
     // ---- Último administrador (T-009) ----
 
-    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status) =>
-        client.PatchAsync($"{UsersPath}/{userId}/status", Json(new { status, reason = "Teste do último administrador" }));
+    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status, string? password = null) =>
+        client.PatchAsync($"{UsersPath}/{userId}/status", password == null
+            ? Json(new { status, reason = "Teste do último administrador" })
+            : Json(new { status, reason = "Teste do último administrador", current_password = password }));
 
     private const string AccountsAndSessions =
         "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), " +
@@ -1599,8 +1604,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
         // Conta comum e reativação seguem livres; travado conta como ativo, e então dá para suspender.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE", SeedPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE", SeedPassword)).StatusCode);
         await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{admin}'");
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
     }
@@ -1633,7 +1638,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         // Tirar quem só tem convite pendente segue livre, nas três operações.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, first, "SUSPENDED")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{UsersPath}/{second}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", EmptyObject())).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"{UsersPath}/{third}/anonymize", Json(new { current_password = SeedPassword }))).StatusCode);
 
         // Com a senha definida, o convidado passa a contar.
         var fourth = await InviteAdminAsync("d@example.test");

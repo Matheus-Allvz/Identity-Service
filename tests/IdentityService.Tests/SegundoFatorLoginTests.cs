@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M01Login.SegundoFator;
+using IdentityService.Modules.M07Chaves.Interface;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
@@ -189,7 +190,7 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.Matches("^[A-Za-z0-9_-]{43}$", login.Get("mfa_token"));
         Assert.True(login.Cache?.NoStore);
         Assert.Equal("0", await SessoesAsync(conta));
-        Assert.Equal("", await EventosAsync(conta));
+        Assert.Equal("LOGIN_MFA_REQUIRED{}", await EventosAsync(conta));
 
         var token = login.Get("mfa_token");
         AssertRecusado(await MfaAsync("confirm", new { mfa_token = token, code = "123456" })); // antes do enroll não há segredo
@@ -215,7 +216,7 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.All(codes, c => Assert.Matches("^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$", c)); // 16 de 32 símbolos: 80 bits
 
         Assert.Equal("1", await SessoesAsync(conta));
-        Assert.Equal("LOGIN_SUCCESS{\"second_factor\": \"totp\"} MFA_ENABLED{}", await EventosAsync(conta));
+        Assert.Equal("LOGIN_MFA_REQUIRED{} LOGIN_SUCCESS{\"second_factor\": \"totp\"} MFA_ENABLED{}", await EventosAsync(conta));
 
         var projects = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me/projects");
         projects.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessao.Get("access_token"));
@@ -257,14 +258,14 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.Equal(["mfa_required", "mfa_token", "enroll"], login.Keys);
         Assert.False(login.Body.GetProperty("enroll").GetBoolean());
         Assert.Equal("1", await SessoesAsync(conta)); // só a do cadastro
-        Assert.Equal(events, await EventosAsync(conta));
+        Assert.Equal(events + " LOGIN_MFA_REQUIRED{}", await EventosAsync(conta));
 
         var sessao = await VerificarAsync(login.Get("mfa_token"), Codigo(aparelho.Secret));
         Assert.Equal(HttpStatusCode.OK, sessao.Status);
         Assert.Equal(["access_token", "token_type", "expires_in", "refresh_token", "refresh_expires_in", "user"], sessao.Keys);
         Assert.Equal(role.ToString(), sessao.Body.GetProperty("user").GetProperty("platform_role").GetString());
         Assert.Equal("2", await SessoesAsync(conta));
-        Assert.Equal(events + " LOGIN_SUCCESS{\"second_factor\": \"totp\"}", await EventosAsync(conta));
+        Assert.Equal(events + " LOGIN_MFA_REQUIRED{} LOGIN_SUCCESS{\"second_factor\": \"totp\"}", await EventosAsync(conta));
     }
 
     [Fact(Timeout = 60000)]
@@ -274,6 +275,125 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         var login = await LoginAsync(conta);
         Assert.Equal(["access_token", "token_type", "expires_in", "refresh_token", "refresh_expires_in", "user"], login.Keys);
         Assert.Equal("LOGIN_SUCCESS{}", await EventosAsync(conta));
+    }
+
+    // ---- senha certa que para no segundo fator (T-014d) ----
+
+    private string AdminToken(Conta conta) => _factory.Services.GetRequiredService<ITokenIssuer>()
+        .Issue(new AccessTokenClaims(conta.Id, fixture.OpenSession(conta.Id), PlatformRole.PLATFORM_ADMIN)).AccessToken;
+
+    private async Task<JsonElement> LerComoAdminAsync(string path, string token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var resposta = await LerAsync(await _client.SendAsync(request));
+        Assert.True(resposta.Status == HttpStatusCode.OK, resposta.Text);
+        return resposta.Body;
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T014d_senha_certa_que_para_no_segundo_fator_aparece_na_auditoria_com_conta_hora_e_origem(bool enroll)
+    {
+        const string dono = "198.51.100.20", intruso = "203.0.113.7";
+        var admin = await CriarAsync();
+        var token = AdminToken(admin);
+        var conta = enroll ? await CriarAsync() : (await ComSegundoFatorAsync()).Conta;
+        var antes = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(10));
+
+        // O intruso para no código; o dono entra logo depois, de outro endereço.
+        var parado = await LoginAsync(conta, ip: intruso);
+        Assert.Equal(enroll, parado.Body.GetProperty("enroll").GetBoolean());
+        var hora = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromSeconds(30));
+        var login = await LoginAsync(conta, ip: dono);
+        _time.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(HttpStatusCode.OK, (await TerminarAsync(conta, login.Get("mfa_token"), enroll, dono)).Status);
+
+        var url = $"/api/v1/users/{conta.Id:D}/audit-events?from={Uri.EscapeDataString(antes.AddMinutes(1).ToString("O"))}&event_type=";
+        var eventos = (await LerComoAdminAsync(url + "LOGIN_MFA_REQUIRED,LOGIN_SUCCESS", token)).GetProperty("items").EnumerateArray().ToArray();
+
+        // Conta, hora e IP bastam para o painel separar os dois: só o do intruso fica sem LOGIN_SUCCESS do mesmo endereço.
+        Assert.Equal([$"LOGIN_SUCCESS {dono}", $"LOGIN_MFA_REQUIRED {dono}", $"LOGIN_MFA_REQUIRED {intruso}"],
+            eventos.Select(e => $"{e.GetProperty("event_type").GetString()} {e.GetProperty("ip_address").GetString()}"));
+        var evento = eventos[2];
+        Assert.Equal(conta.Id.ToString("D"), evento.GetProperty("user_id").GetString());
+        Assert.Equal(JsonValueKind.Null, evento.GetProperty("actor_user_id").ValueKind);
+        Assert.Equal(hora.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"), evento.GetProperty("created_at").GetString());
+        Assert.Equal("{}", evento.GetProperty("metadata").GetRawText());
+
+        Assert.Equal(2, (await LerComoAdminAsync(url + "LOGIN_MFA_REQUIRED", token)).GetProperty("total_items").GetInt32());
+        var export = await LerComoAdminAsync($"/api/v1/users/{conta.Id:D}/data-export", token);
+        Assert.Contains(export.GetProperty("audit_events").EnumerateArray(),
+            e => e.GetProperty("event_type").GetString() == "LOGIN_MFA_REQUIRED" && e.GetProperty("ip_address").GetString() == intruso);
+    }
+
+    /// <summary>Segundo passo do login, do aparelho novo ou do que a conta já tem.</summary>
+    private async Task<Resposta> TerminarAsync(Conta conta, string token, bool enroll, string ip)
+    {
+        if (enroll)
+        {
+            var secret = SegundoFator.FromBase32((await MfaAsync("enroll", new { mfa_token = token }, ip)).Get("secret_base32"));
+            return await MfaAsync("confirm", new { mfa_token = token, code = Codigo(secret) }, ip);
+        }
+
+        var stored = await SqlAsync($"SELECT encode(totp_secret_enc, 'base64') FROM user_account WHERE id = '{conta.Id}'");
+        var plain = _factory.Services.GetRequiredService<ISecretProtector>().Unprotect(Convert.FromBase64String(stored.Replace("\n", "")), conta.Id);
+        return await MfaAsync("verify", new { mfa_token = token, code = Codigo(plain) }, ip);
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData("sem segundo fator", 200)]
+    [InlineData("senha temporaria", 403)]
+    [InlineData("senha temporaria vencida", 401)]
+    [InlineData("suspensa", 403)]
+    [InlineData("excluida", 401)]
+    [InlineData("travada", 401)]
+    [InlineData("senha errada", 401)]
+    [InlineData("origem bloqueada", 401)]
+    public async Task T014d_quem_nao_para_no_segundo_fator_nao_gera_o_evento(string caso, int status)
+    {
+        var conta = caso == "sem segundo fator" ? await CriarAsync(PlatformRole.NONE) : (await ComSegundoFatorAsync()).Conta;
+        var set = caso switch
+        {
+            "senha temporaria" => "must_change_password = true, temporary_password_expires_at = '2100-01-01Z'",
+            "senha temporaria vencida" => "must_change_password = true, temporary_password_expires_at = '2000-01-01Z'",
+            "suspensa" => "status = 'SUSPENDED'",
+            "excluida" => "status = 'DELETED', status_before_delete = 'ACTIVE', deleted_at = now(), deleted_by = id",
+            "travada" => "status = 'LOCKED', failed_login_attempts = 50, locked_until = '2100-01-01Z'",
+            _ => "name = name"
+        };
+        await SqlAsync($"UPDATE user_account SET {set} WHERE id = '{conta.Id}'");
+        if (caso == "origem bloqueada")
+            for (var i = 0; i < 5; i++)
+                await LoginAsync(conta, "PasswordErrada123!");
+        await SqlAsync("DELETE FROM auth_audit_log WHERE event_type = 'LOGIN_MFA_REQUIRED'"); // o do cadastro
+
+        var login = await LoginAsync(conta, caso == "senha errada" ? "PasswordErrada123!" : Password);
+
+        Assert.Equal(status, (int)login.Status);
+        Assert.DoesNotContain("LOGIN_MFA_REQUIRED", await EventosAsync(conta));
+    }
+
+    [Theory(Timeout = 60000)]
+    [InlineData(PlatformRole.PLATFORM_ADMIN)]
+    [InlineData(PlatformRole.NONE)]
+    public async Task T014d_se_a_auditoria_falha_a_senha_certa_nao_segue_como_no_login_sem_segundo_fator(PlatformRole role)
+    {
+        var conta = await CriarAsync(role);
+        await SqlAsync("ALTER TABLE auth_audit_log ADD CONSTRAINT recusa_login CHECK (event_type NOT IN ('LOGIN_MFA_REQUIRED', 'LOGIN_SUCCESS')) NOT VALID");
+        try
+        {
+            var login = await LoginAsync(conta);
+            Assert.Equal((HttpStatusCode.InternalServerError, "ERR-SYS-001"), (login.Status, login.Code));
+            Assert.DoesNotContain("token\"", login.Text);
+        }
+        finally
+        {
+            await SqlAsync("ALTER TABLE auth_audit_log DROP CONSTRAINT recusa_login");
+        }
     }
 
     // ---- AC-006.3 ----
@@ -498,8 +618,8 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
 
         // Certo ou errado, a recusa é a mesma: não soma, não renova o prazo, não audita e não gasta o código.
         await _redis.GetDatabase().KeyExpireAsync(Errados(conta), TimeSpan.FromHours(1));
-        var before = await EventosAsync(conta);
         var blocked = await SenhaAsync(conta);
+        var before = await EventosAsync(conta);
         AssertBloqueado(await VerificarAsync(blocked, CodigoErrado(aparelho.Secret)));
         AssertBloqueado(await VerificarAsync(blocked, Codigo(aparelho.Secret)));
         Assert.Equal(100, await ErradosAsync(conta));

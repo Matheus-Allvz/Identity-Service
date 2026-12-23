@@ -35,15 +35,15 @@ public class M01RegraStatusContaTests
         Assert.Equal(expected, AccountStatusRule.LoginAttempt(status));
     }
 
-    // Pergunta 2: conta falha de senha?
+    // Pergunta 2: no teto de falhas, vira LOCKED? A SUSPENDED conta as falhas, mas não muda de estado (T-014d).
     [Theory]
     [InlineData(UserStatus.ACTIVE, true)]
     [InlineData(UserStatus.LOCKED, true)]
     [InlineData(UserStatus.SUSPENDED, false)]
     [InlineData(UserStatus.DELETED, false)]
-    public void P2_conta_falha_de_senha(UserStatus status, bool expected)
+    public void P2_trava_no_teto_de_falhas(UserStatus status, bool expected)
     {
-        Assert.Equal(expected, AccountStatusRule.CountsPasswordFailure(status));
+        Assert.Equal(expected, AccountStatusRule.LocksAtFailureLimit(status));
     }
 
     // Pergunta 3: renova / troca contexto / impersonation / CheckUserAsync?
@@ -118,7 +118,7 @@ public class M01RegraStatusContaTests
     public void DELETED_nao_e_utilizavel_em_nenhuma_pergunta()
     {
         Assert.Equal(LoginAttemptTreatment.TreatAsNonexistent, AccountStatusRule.LoginAttempt(UserStatus.DELETED));
-        Assert.False(AccountStatusRule.CountsPasswordFailure(UserStatus.DELETED));
+        Assert.False(AccountStatusRule.LocksAtFailureLimit(UserStatus.DELETED));
         Assert.False(AccountStatusRule.CanUseSession(UserStatus.DELETED));
         Assert.False(AccountStatusRule.CanReceiveCode(UserStatus.DELETED));
         Assert.False(AccountStatusRule.AppearsInListing(UserStatus.DELETED));

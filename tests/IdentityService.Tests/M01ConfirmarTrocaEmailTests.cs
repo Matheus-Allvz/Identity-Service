@@ -67,6 +67,7 @@ public class M01ConfirmarTrocaEmailTests
             builder.UseSetting("DB_CONNECTION_STRING", _fixture.GetConnectionString());
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.example.test");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste");
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
             builder.ConfigureTestServices(s =>
@@ -388,7 +389,7 @@ public class M01ConfirmarTrocaEmailTests
                 break;
             case "aceitar o convite":
                 await factory.Services.GetRequiredService<IUserCodeStore>().StoreAsync(UserCodeFamily.Invite, titular.Id,
-                    new UserCodes(new PasswordHasher()).Protect(reset, PasswordResetCode.Fingerprint(Hash)), TimeSpan.FromMinutes(30));
+                    StoredUserCode.Create(new PasswordHasher().HashPassword(reset), PasswordResetCode.Fingerprint(Hash)), TimeSpan.FromMinutes(30));
                 await Is(await Send(client, HttpMethod.Post, "/api/v1/auth/invite/accept", resetBody), HttpStatusCode.NoContent);
                 break;
             case "revogar todas as sessões":

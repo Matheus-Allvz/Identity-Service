@@ -10,7 +10,8 @@ public sealed record PasswordResetEmailContent(string Subject, string Html, stri
 /// <summary>
 /// NEW-13 (ADR-18 §2.10, T-009): monta os e-mails a partir dos arquivos de recurso do M-01
 /// (<c>Mail/Templates/*</c>, embutidos no assembly). Recebe só o código, a validade e a data e hora: nunca o nome do
-/// usuário, a senha nem o e-mail (D-8), e os modelos não têm link. Redação aprovada pela pessoa em 2026-12-08 (D-4).
+/// usuário, a senha nem o e-mail (D-8). Redação aprovada pela pessoa em 2026-12-08 (D-4). Só o convite tem link: o
+/// endereço da tela de convite, sem código nem outro dado (exceção à D-8 aprovada pela pessoa em 2026-12-23, ADR-27 §2.4).
 /// </summary>
 public static partial class PasswordResetEmailTemplates
 {
@@ -54,9 +55,9 @@ public static partial class PasswordResetEmailTemplates
             Fill(t.ChangedText, html: false, ("DATA_HORA", when)));
     }
 
-    /// <summary>T-026 (C6): convite com o código e a validade (<c>INVITE_CODE</c>).</summary>
-    public static PasswordResetEmailContent InviteCode(string code, TimeSpan validity) =>
-        CodeMessage(Loaded.Value.Invite, code, validity);
+    /// <summary>T-026 (C6): convite com o código, a validade e o endereço da tela de convite (<c>INVITE_CODE</c>).</summary>
+    public static PasswordResetEmailContent InviteCode(string code, TimeSpan validity, string inviteUrl) =>
+        CodeMessage(Loaded.Value.Invite, code, validity, ("ENDERECO", inviteUrl));
 
     /// <summary>T-026 (C6): código de confirmação do novo e-mail, enviado ao endereço novo (<c>EMAIL_CHANGE_CODE</c>).</summary>
     public static PasswordResetEmailContent EmailChangeCode(string code, TimeSpan validity) =>
@@ -72,11 +73,12 @@ public static partial class PasswordResetEmailTemplates
     }
 
     /// <summary>T-026 (C6): o modelo de cada tipo de mensagem (o trabalhador escolhe por aqui).</summary>
-    public static PasswordResetEmailContent Compose(MailMessageKind kind, string? code, TimeSpan validity, DateTimeOffset occurredAt) =>
+    public static PasswordResetEmailContent Compose(
+        MailMessageKind kind, string? code, TimeSpan validity, DateTimeOffset occurredAt, string? inviteUrl) =>
         kind switch
         {
             MailMessageKind.ResetCode => Code(code!, validity),
-            MailMessageKind.InviteCode => InviteCode(code!, validity),
+            MailMessageKind.InviteCode => InviteCode(code!, validity, inviteUrl!),
             MailMessageKind.EmailChangeCode => EmailChangeCode(code!, validity),
             MailMessageKind.EmailChangedNotice => EmailChangedNotice(occurredAt),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
@@ -95,7 +97,8 @@ public static partial class PasswordResetEmailTemplates
         return minutes == 1 ? "1 minuto" : minutes.ToString(CultureInfo.InvariantCulture) + " minutos";
     }
 
-    private static PasswordResetEmailContent CodeMessage(Template t, string code, TimeSpan validity)
+    private static PasswordResetEmailContent CodeMessage(
+        Template t, string code, TimeSpan validity, params (string Name, string Value)[] extra)
     {
         if (code is null || !CodePattern().IsMatch(code))
         {
@@ -107,11 +110,8 @@ public static partial class PasswordResetEmailTemplates
             throw new ArgumentOutOfRangeException(nameof(validity));
         }
 
-        var text = FormatValidity(validity);
-        return new PasswordResetEmailContent(
-            t.Subject,
-            Fill(t.Html, html: true, ("CODIGO", code), ("VALIDADE", text)),
-            Fill(t.Text, html: false, ("CODIGO", code), ("VALIDADE", text)));
+        (string, string)[] values = [("CODIGO", code), ("VALIDADE", FormatValidity(validity)), .. extra];
+        return new PasswordResetEmailContent(t.Subject, Fill(t.Html, html: true, values), Fill(t.Text, html: false, values));
     }
 
     /// <summary>Ex.: <c>08/12/2026 às 14:30 (horário de Brasília)</c>.</summary>

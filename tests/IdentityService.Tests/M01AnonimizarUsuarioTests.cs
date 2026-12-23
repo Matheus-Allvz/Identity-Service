@@ -422,7 +422,7 @@ public class M01AnonimizarUsuarioTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task AC_015_6_UltimoPlatformAdminAtivo_Recebe409_ERedisForaDoAr_Responde503SemMudarNada()
+    public async Task AC_015_6_UltimoPlatformAdminAtivo_NaoEAnonimizado_ERedisForaDoAr_Responde503SemMudarNada()
     {
         var cs = await NewDatabaseAsync();
         var ator = await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs);
@@ -431,7 +431,9 @@ public class M01AnonimizarUsuarioTests
             $"WHERE id = '{(await SeedAsync("ACTIVE", "PLATFORM_ADMIN", connectionString: cs)).Id}'"); // convite pendente não conta
         await using (var factory = Criar(cs, SuspendAfterFilter(cs, ator.Id)))
         {
-            await Is(await Anonymize(factory.CreateClient(), Token(ator.Id, connectionString: cs), ultimo.Id), HttpStatusCode.Conflict, "ERR-CTX-009");
+            // O ator, já suspenso, para na conferência da própria senha, antes da proteção do último (T-014a, rodada 5).
+            await Is(await Anonymize(factory.CreateClient(), Token(ator.Id, connectionString: cs), ultimo.Id, $"{{\"current_password\":\"{ator.Password}\"}}"),
+                HttpStatusCode.Forbidden, "ERR-AUTH-004");
             Assert.Equal("ACTIVE", (await EstadoAsync(ultimo.Id, cs)).Status);
         }
 

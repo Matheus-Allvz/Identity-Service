@@ -40,6 +40,7 @@ public static class AuditMetadataKeys
             [AuditEventType.MFA_DEVICE_CHANGED] = Set(),
             [AuditEventType.MFA_DISABLED] = Set("origin"),
             [AuditEventType.MFA_RECOVERY_CODES_GENERATED] = Set(),
+            [AuditEventType.LOGIN_MFA_REQUIRED] = Set(),
         };
 
     /// <summary>Chaves permitidas dos tipos anteriores à gestão de usuários (só as que o código grava hoje).</summary>

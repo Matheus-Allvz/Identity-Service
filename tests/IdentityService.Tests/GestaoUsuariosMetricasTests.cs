@@ -106,6 +106,7 @@ public class GestaoUsuariosMetricasTests
         var settings = PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PasswordResetSettings.EnabledVariable] = "true",
+            [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test",
             [PasswordResetSettings.ApiKeyVariable] = "chave-de-teste",
             [PasswordResetSettings.EmailFromVariable] = "Portal <nao-responda@exemplo.com>"
         }).Build());

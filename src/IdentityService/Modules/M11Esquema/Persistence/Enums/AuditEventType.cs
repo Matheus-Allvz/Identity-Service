@@ -41,5 +41,8 @@ public enum AuditEventType
     MFA_ENABLED,
     MFA_DEVICE_CHANGED,
     MFA_DISABLED,
-    MFA_RECOVERY_CODES_GENERATED
+    MFA_RECOVERY_CODES_GENERATED,
+
+    // Senha certa no login que responde pedindo o código ou o cadastro do segundo fator (feature 007, T-014d).
+    LOGIN_MFA_REQUIRED
 }
