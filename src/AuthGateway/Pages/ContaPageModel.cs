@@ -26,8 +26,8 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
     public IReadOnlyList<string>? CodigosDeRecuperacao { get; private set; }
 
     /// <summary>O que dizer quando o Identity recusa por excesso de envios.</summary>
-    protected virtual string LimitReached =>
-        "Muitos envios com código. Espere 15 minutos e tente de novo. Se continuar, use um código de recuperação.";
+    protected virtual string LimitReached => "Muitos envios com código. Espere 15 minutos e tente de novo."
+        + (Sessao.MfaEnabled ? " Se continuar, use um código de recuperação." : "");
 
     protected string Cookie => SessionCookie.Read(Request)!;
 
@@ -63,42 +63,61 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
         }
 
         var cookie = SessionCookie.Read(Request);
-        var change = cookie == null ? null : changes.Find(cookie, subject);
-        var elsewhere = await EnterAsync();
-        change ??= elsewhere == null ? changes.FindOrStart(cookie!, subject) : null;
-        if (change == null)
-        {
-            return elsewhere!;
-        }
-
-        await change.Turn.WaitAsync(HttpContext.RequestAborted);
+        var change = cookie == null ? null : changes.Enter(cookie, subject);
         try
         {
-            // O token do formulário muda a cada vez que a tela abre: quem volta a ela e pede outro código não é envio repetido.
-            var print = AccountChanges.Fingerprint([Path, form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
-            // Os códigos, só com a sessão de pé; para onde ir, também para o repetido do envio que a encerrou.
-            if (change.Repeated(print) is { } first
-                && (first.RecoveryCodes == null || elsewhere == null && changes.Find(cookie!, subject) == change))
+            var elsewhere = await EnterAsync();
+            change ??= elsewhere == null ? changes.EnterOrStart(cookie!, subject) : null;
+            if (change == null)
             {
-                return Deliver(first);
+                return elsewhere!;
             }
 
-            return elsewhere ?? await act(form, change, print);
+            await change.Turn.WaitAsync(HttpContext.RequestAborted);
+            try
+            {
+                // O token do formulário muda a cada vez que a tela abre: quem volta a ela e pede outro código não é envio repetido.
+                var print = AccountChanges.Fingerprint([Path, form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
+                if (change.Repeated(print) is { } first && (first.RecoveryCodes == null || elsewhere == null && MaySeeCodes(change)))
+                {
+                    return Deliver(change, first);
+                }
+
+                return elsewhere ?? await act(form, change, print);
+            }
+            finally
+            {
+                change.Turn.Release();
+            }
         }
         finally
         {
-            change.Turn.Release();
+            if (change != null)
+            {
+                changes.Leave(change);
+            }
         }
+
+        // Os códigos, só com a sessão de pé e para quem enviou a senha: ela está no próprio envio ou, no cadastro do aparelho,
+        // no cookie dado por ela. Para onde ir, também para o repetido do envio que encerrou a sessão.
+        bool MaySeeCodes(AccountChange change) =>
+            changes.Find(cookie!, subject) == change && (subject != AccountSubject.Device || AccountChanges.HasCookie(Request, change));
     }
 
     protected IActionResult Accept(AccountChange change, byte[] print, ChangeAnswer answer, DateTimeOffset? expiresAt = null)
     {
         changes.Accept(change, print, answer, expiresAt);
-        return Deliver(answer);
+        return Deliver(change, answer);
     }
 
-    private IActionResult Deliver(ChangeAnswer answer)
+    private IActionResult Deliver(AccountChange change, ChangeAnswer answer)
     {
+        // Só há cadastro aberto na resposta do envio que o começou, com a senha, ou na do repetido dele.
+        if (change.Enrollment != null)
+        {
+            AccountChanges.GiveCookie(Response, change);
+        }
+
         CodigosDeRecuperacao = answer.RecoveryCodes;
         return answer.Destination is { } destination ? Redirect(destination) : Page();
     }

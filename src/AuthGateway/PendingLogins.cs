@@ -54,11 +54,6 @@ public sealed class PendingLogins(TimeProvider time) : ShortMemory<string, Pendi
     // __Host-: só este endereço grava o cookie; outro subdomínio não consegue plantar um.
     private const string Name = "__Host-ma_entrada";
 
-    private static readonly CookieOptions Options = new()
-    {
-        Path = "/", Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = MaxAge
-    };
-
     /// <param name="since">A hora em que o login foi enviado: o prazo do gateway acaba antes do prazo do Identity.</param>
     public void Start(HttpResponse response, MfaChallenge challenge, DateTimeOffset since)
     {

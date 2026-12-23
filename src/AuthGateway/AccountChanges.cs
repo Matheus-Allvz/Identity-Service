@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace AuthGateway;
@@ -23,6 +25,12 @@ public sealed class AccountChange : ShortLived
     /// <summary>Um pedido por vez mexe no que vem abaixo.</summary>
     public SemaphoreSlim Turn { get; } = new(1, 1);
 
+    /// <summary>
+    /// O que prova que o navegador enviou a senha: o cookie da sessão pode ter sido copiado. É o mesmo enquanto o item existir,
+    /// para a resposta atrasada de um cadastro não trocar o cookie do seguinte.
+    /// </summary>
+    internal string Holder { get; } = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
     /// <summary>O aparelho à espera do primeiro código.</summary>
     public MfaEnrollment? Enrollment { get; set; }
 
@@ -39,9 +47,13 @@ public sealed class AccountChange : ShortLived
         _accepted is { } accepted && CryptographicOperations.FixedTimeEquals(accepted.Form, form) ? accepted.Answer : null;
 }
 
-/// <summary>As mudanças em andamento em <c>/conta</c> (ADR-27 §2.7), só na memória e ligadas ao cookie da sessão.</summary>
+/// <summary>
+/// As mudanças em andamento em <c>/conta</c> (ADR-27 §2.7), só na memória e ligadas ao cookie da sessão. O cadastro do aparelho,
+/// que passa de uma tela a outra, exige também o cookie dado a quem enviou a senha.
+/// </summary>
 public sealed class AccountChanges(TimeProvider time) : ShortMemory<(string Cookie, AccountSubject Subject), AccountChange>(time)
 {
+    private const string Name = "__Host-ma_conta";
     private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
 
     /// <summary>A impressão de um envio, para reconhecer o repetido sem guardar a senha.</summary>
@@ -49,17 +61,49 @@ public sealed class AccountChanges(TimeProvider time) : ShortMemory<(string Cook
 
     public AccountChange? Find(string cookie, AccountSubject subject) => Get((cookie, subject));
 
-    /// <summary>Só para sessão já conferida: um cookie inventado não ocupa lugar.</summary>
-    public AccountChange FindOrStart(string cookie, AccountSubject subject)
+    /// <summary>
+    /// Dá o cookie do cadastro. Só para quem acabou de enviar a senha certa. Ninguém o apaga: sem o que está na memória, ele não
+    /// vale nada.
+    /// </summary>
+    public static void GiveCookie(HttpResponse response, AccountChange change) => response.Cookies.Append(Name, change.Holder, Options);
+
+    public static bool HasCookie(HttpRequest request, AccountChange change) => SessionCookie.Read(request, Name) is { } cookie
+        && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(cookie), Encoding.UTF8.GetBytes(change.Holder));
+
+    /// <summary>O mesmo que <see cref="Find"/>, para um envio: a limpeza não o tira até o <see cref="Leave"/>.</summary>
+    public AccountChange? Enter(string cookie, AccountSubject subject)
     {
         lock (Items)
         {
-            if (Get((cookie, subject)) is { } known)
+            var change = Get((cookie, subject));
+            if (change != null)
+            {
+                change.InUse++;
+            }
+
+            return change;
+        }
+    }
+
+    public void Leave(AccountChange change)
+    {
+        lock (Items)
+        {
+            change.InUse--;
+        }
+    }
+
+    /// <summary>Só para sessão já conferida: um cookie inventado não ocupa lugar.</summary>
+    public AccountChange EnterOrStart(string cookie, AccountSubject subject)
+    {
+        lock (Items)
+        {
+            if (Enter(cookie, subject) is { } known)
             {
                 return known;
             }
 
-            var change = new AccountChange { ExpiresAt = Time.GetUtcNow() + MaxAge };
+            var change = new AccountChange { ExpiresAt = Time.GetUtcNow() + MaxAge, InUse = 1 };
             Put((cookie, subject), change);
             return change;
         }
@@ -79,8 +123,8 @@ public sealed class AccountChanges(TimeProvider time) : ShortMemory<(string Cook
     }
 
     /// <summary>
-    /// A sessão acabou: esquece o segredo e os códigos dela. Os outros assuntos só guardam para onde ir, e o envio repetido do
-    /// que encerrou a sessão ainda precisa disso.
+    /// A sessão acabou, ou o segundo fator foi desligado: esquece o segredo e os códigos dela. Os outros assuntos só guardam para
+    /// onde ir, e o envio repetido do que encerrou a sessão ainda precisa disso.
     /// </summary>
     public void Drop(string cookie)
     {

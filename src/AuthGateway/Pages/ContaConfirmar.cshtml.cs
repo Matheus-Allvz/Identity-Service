@@ -60,7 +60,13 @@ public class ContaConfirmarModel(IAntiforgery antiforgery, GatewaySettings setti
         });
     }
 
-    private bool Load() => (Cadastro = Changes.Find(Cookie, AccountSubject.Device)?.Enrollment) != null;
+    /// <summary>Só no navegador que enviou a senha: quem tem só a sessão recebe a mesma resposta do cadastro vencido.</summary>
+    private bool Load()
+    {
+        var change = Changes.Find(Cookie, AccountSubject.Device);
+        Cadastro = change != null && AccountChanges.HasCookie(Request, change) ? change.Enrollment : null;
+        return Cadastro != null;
+    }
 
     private RedirectResult Restart(string aviso) => Redirect("/conta?aviso=" + aviso);
 }

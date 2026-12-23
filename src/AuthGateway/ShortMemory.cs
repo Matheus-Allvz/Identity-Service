@@ -5,6 +5,9 @@ public abstract class ShortLived
 {
     internal DateTimeOffset ExpiresAt { get; set; }
 
+    /// <summary>Os envios em andamento: enquanto houver um, o item só sai a pedido, nunca por prazo ou falta de espaço.</summary>
+    internal int InUse { get; set; }
+
     /// <summary>O item saiu, por prazo, falta de espaço ou pedido.</summary>
     internal virtual void Discard()
     {
@@ -23,6 +26,12 @@ public abstract class ShortMemory<TKey, T> : IDisposable where TKey : notnull wh
 
     /// <summary>Por quanto tempo o envio repetido recebe a mesma resposta.</summary>
     public static readonly TimeSpan RepeatWindow = TimeSpan.FromSeconds(60);
+
+    /// <summary>Os do cookie próprio que liga o que está aqui a um navegador.</summary>
+    protected static readonly CookieOptions Options = new()
+    {
+        Path = "/", Secure = true, HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = MaxAge
+    };
 
     private readonly ITimer _timer;
 
@@ -48,7 +57,10 @@ public abstract class ShortMemory<TKey, T> : IDisposable where TKey : notnull wh
             // Só entra aqui quem acertou uma senha. Cheio, sai o que vence antes: recusar barraria todo mundo.
             if (Items.Count >= Capacity && !Items.ContainsKey(key))
             {
-                Remove(Items.MinBy(i => i.Value.ExpiresAt).Key);
+                foreach (var oldest in Items.Where(i => i.Value.InUse == 0).OrderBy(i => i.Value.ExpiresAt).Take(1).ToList())
+                {
+                    Remove(oldest.Key);
+                }
             }
 
             Items[key] = item;
@@ -85,7 +97,7 @@ public abstract class ShortMemory<TKey, T> : IDisposable where TKey : notnull wh
         {
             foreach (var (key, item) in Items)
             {
-                if (item.ExpiresAt <= Time.GetUtcNow())
+                if (item.ExpiresAt <= Time.GetUtcNow() && item.InUse == 0)
                 {
                     Remove(key); // o Dictionary permite tirar itens durante a leitura
                 }

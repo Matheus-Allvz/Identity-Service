@@ -86,7 +86,9 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
             ? Redirect(account)
             : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects, settings.CookieDomain)?.AbsoluteUri ?? "/?aviso=endereco");
 
-    protected static bool IsEmail(string typed) => MailAddress.TryCreate(typed.Trim(), out var address) && address.Address == typed.Trim();
+    /// <summary>A mesma regra do Identity, que recusa o e-mail e a senha fora dela com um código só.</summary>
+    protected static bool IsEmail(string typed) =>
+        typed.Trim() is { Length: >= 5 and <= 320 } email && MailAddress.TryCreate(email, out var address) && address.Address == email;
 
     /// <summary>Só letras e números: os aplicativos mostram "123 456", e os códigos de recuperação têm hífen.</summary>
     protected static string CleanCode(string? typed) =>

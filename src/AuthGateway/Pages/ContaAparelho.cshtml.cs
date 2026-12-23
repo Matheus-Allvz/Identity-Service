@@ -22,7 +22,11 @@ public class ContaAparelhoModel(IAntiforgery antiforgery, GatewaySettings settin
         var answer = await Identity.EnrollDeviceAsync(Sessao, form["Senha"]!, Sessao.MfaEnabled ? CleanCode(form["Codigo"]) : null, ClientIp);
         if (answer.Value == null)
         {
-            return await RefuseAsync(answer.Status, answer.Code);
+            // Ligado depois de a sessão ser conferida: esta tela não tem o campo do código, e a do próximo envio terá.
+            return answer.Code == IdentityClient.WrongCode && !Sessao.MfaEnabled
+                ? Reject(StatusCodes.Status401Unauthorized,
+                    "O segundo fator desta conta acabou de ser ligado. Envie a senha de novo, e a tela vai pedir também o código.")
+                : await RefuseAsync(answer.Status, answer.Code);
         }
 
         (change.Enrollment, change.Refusals, change.Unsure) = (answer.Value, 0, false);

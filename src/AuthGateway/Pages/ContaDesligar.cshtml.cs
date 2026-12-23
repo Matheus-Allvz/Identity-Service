@@ -23,8 +23,13 @@ public class ContaDesligarModel(IAntiforgery antiforgery, GatewaySettings settin
         }
 
         var answer = await Identity.DisableMfaAsync(Sessao, form["Senha"]!, CleanCode(form["Codigo"]), ClientIp);
-        return answer.Status == IdentityStatus.Ok
-            ? Accept(change, print, new("/conta?aviso=segundo-fator-desligado"))
-            : await RefuseAsync(answer.Status, answer.Code, ChangeMayHaveHappened);
+        if (answer.Status != IdentityStatus.Ok)
+        {
+            return await RefuseAsync(answer.Status, answer.Code, ChangeMayHaveHappened);
+        }
+
+        // O cadastro aberto em outra aba ligaria de novo o que a pessoa acabou de desligar.
+        Changes.Drop(Cookie);
+        return Accept(change, print, new("/conta?aviso=segundo-fator-desligado"));
     });
 }

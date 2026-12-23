@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
@@ -271,6 +272,21 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         Relogio.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal((302, "/entrar"), StatusEDestino(await outra.GetAsync("/")));
         Assert.Equal(200, (await atual.GetAsync("/")).Status);
+    }
+
+    [Fact]
+    public async Task Sessao_que_caiu_entre_a_lista_e_o_pedido_conta_como_encerrada()
+    {
+        var (atual, _) = (await EntrarAsync(), await EntrarAsync());
+        var tela = await atual.GetAsync(Conta);
+        var id = Guid.Parse(Sessoes(tela)[1]);
+        Ponte.Depois = chamada => chamada.EndsWith("/sessions")
+            ? ContarAsync(db => db.RefreshTokens.Where(r => r.FamilyId == id).ExecuteUpdateAsync(
+                s => s.SetProperty(r => r.Status, RefreshTokenStatus.REVOKED).SetProperty(r => r.RevokedAt, Relogio.GetUtcNow())))
+            : Task.CompletedTask;
+        Assert.Equal((302, "/conta?aviso=sessao-encerrada"), StatusEDestino(await atual.PreencherAsync(Conta, tela, ("Sessao", id.ToString()))));
+        Assert.Equal(1, Ponte.Chamadas("/sessions/" + id));
+        Assert.Equal(200, (await atual.GetAsync(Conta)).Status);
     }
 
     [Fact]
@@ -588,6 +604,103 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         // Também para o que chega logo depois, com os cookies de antes.
         Assert.Equal((302, destino), StatusEDestino(await copia.PreencherAsync(rota, tela, campos)));
         Assert.Equal(1, Ponte.Chamadas(Acao(rota)));
+        // Quem repetiu também enviou a senha: vê o QR, mesmo que a primeira resposta não tenha chegado.
+        if (rota == Aparelho)
+            Assert.Equal(200, (await copia.GetAsync(Confirmar)).Status);
+    }
+
+    // ---- sessão roubada ----
+
+    private const string DoCadastro = "__Host-ma_conta";
+
+    /// <summary>De outra origem, com o cookie de sessão da pessoa ou com todos os dela, menos o que só a senha dá.</summary>
+    private Navegador Roubar(Navegador dono, bool soASessao)
+    {
+        var ladrao = OutraAba(dono, SegundoFator.NovoIp());
+        foreach (var nome in ladrao.Cookies.Keys.Where(n => soASessao ? n != Navegador.Sessao : n == DoCadastro).ToList())
+            ladrao.Cookies.Remove(nome);
+        return ladrao;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sessao_roubada_sem_a_senha_nao_ve_o_cadastro_nem_o_confirma(bool soASessao)
+    {
+        var dono = await EntrarAsync();
+        var tela = await AbrirAparelhoAsync(dono);
+        LerAparelho(Email, tela);
+        var campos = await CertoAsync(Confirmar);
+        var ladrao = Roubar(dono, soASessao);
+        Assert.Equal(200, (await ladrao.GetAsync(Conta)).Status); // a sessão vale
+        var formulario = soASessao ? await ladrao.GetAsync(Conta) : tela;
+
+        Assert.Equal((302, "/conta?aviso=cadastro-vencido"), StatusEDestino(await ladrao.GetAsync(Confirmar)));
+        // Nem com o código certo, nem gastando as tentativas da pessoa.
+        for (var i = 0; i < 6; i++)
+            Assert.Equal((302, "/conta?aviso=cadastro-vencido"),
+                StatusEDestino(await ladrao.PreencherAsync(Confirmar, formulario, i == 0 ? campos : [("Codigo", "12345" + i)])));
+        ladrao.Cookies[DoCadastro] = "inventado";
+        Assert.Equal((302, "/conta?aviso=cadastro-vencido"), StatusEDestino(await ladrao.GetAsync(Confirmar)));
+        Assert.Equal(0, Ponte.Chamadas(Acao(Confirmar)));
+
+        Assert.Equal(Chave(tela), Chave(await dono.GetAsync(Confirmar)));
+        Assert.Equal(10, Recuperacao(await dono.PreencherAsync(Confirmar, tela, campos)).Length);
+    }
+
+    [Theory]
+    [InlineData(Confirmar, true)]
+    [InlineData(Confirmar, false)]
+    [InlineData(Codigos, true)]
+    [InlineData(Codigos, false)]
+    public async Task Sessao_roubada_sem_a_senha_nao_recebe_os_codigos(string rota, bool soASessao)
+    {
+        var (dono, tela) = await AbrirTelaAsync(rota);
+        var campos = await CertoAsync(rota);
+        var ladrao = Roubar(dono, soASessao);
+        var formulario = soASessao ? await ladrao.GetAsync(Conta) : tela;
+        // O mesmo envio, com tudo o que não é a senha.
+        (string, string)[] semSenha = [.. campos.Select(c => c.Item1 == "Senha" ? ("Senha", SenhaErrada) : c)];
+        Pagina? durante = null;
+        Ponte.Depois = async chamada =>
+        {
+            if (chamada.EndsWith(Acao(rota)) && durante == null)
+                durante = await ladrao.GetAsync(rota);
+        };
+        Assert.Equal(10, Recuperacao(await dono.PreencherAsync(rota, tela, campos)).Length);
+        foreach (var pagina in new[] { durante!, await ladrao.GetAsync(rota), await ladrao.PreencherAsync(rota, formulario, semSenha) })
+            Assert.Empty(Recuperacao(pagina));
+        Assert.Equal(10, Recuperacao(await dono.PreencherAsync(rota, tela, campos)).Length);
+    }
+
+    [Fact]
+    public async Task Cookie_do_cadastro_e_proprio_curto_e_so_sai_com_a_senha_certa()
+    {
+        var navegador = await EntrarAsync();
+        Assert.Equal(401, (await EnviarAsync(navegador, Aparelho, ("Senha", SenhaErrada))).Status);
+        Assert.DoesNotContain(DoCadastro, navegador.Cookies.Keys);
+        var cookie = (await EnviarAsync(navegador, Aparelho, ("Senha", Senha))).Cabecalho("Set-Cookie");
+        Assert.Matches("^" + DoCadastro + "=[A-Za-z0-9_-]{43};", cookie);
+        foreach (var parte in new[] { "max-age=300", "path=/", "secure", "samesite=lax", "httponly" })
+            Assert.Contains("; " + parte, cookie);
+        Assert.DoesNotContain("domain", cookie);
+
+        // Outra sessão da mesma pessoa tem outro.
+        var outra = await EntrarAsync();
+        await AbrirAparelhoAsync(outra);
+        Assert.NotEqual(navegador.Cookies[DoCadastro], outra.Cookies[DoCadastro]);
+    }
+
+    /// <summary>Duas abas começam o cadastro; a resposta da primeira chega por último.</summary>
+    [Fact]
+    public async Task Resposta_de_um_cadastro_antigo_nao_troca_o_cookie_do_novo()
+    {
+        var navegador = await EntrarAsync();
+        await AbrirAparelhoAsync(navegador);
+        var antigo = navegador.Cookies[DoCadastro];
+        await AbrirAparelhoAsync(navegador);
+        navegador.Cookies[DoCadastro] = antigo;
+        Assert.Equal(200, (await navegador.GetAsync(Confirmar)).Status);
     }
 
     // ---- memória, saída e outra aba ----
@@ -649,6 +762,101 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         Assert.Null(NaMemoria(cookie, assunto));
     }
 
+    /// <summary>O repetido esperava a vez quando a pessoa saiu: já não recebe os códigos.</summary>
+    [Theory]
+    [InlineData(Confirmar)]
+    [InlineData(Codigos)]
+    public async Task Sair_com_um_envio_repetido_na_fila_nao_mostra_os_codigos_a_ele(string rota)
+    {
+        var (navegador, tela) = await AbrirTelaAsync(rota);
+        var (campos, repetido, saida) = (await CertoAsync(rota), OutraAba(navegador), OutraAba(navegador));
+        var antes = Ponte.Respostas.Count(r => r.Rota.EndsWith("/me/projects"));
+        Task<Pagina>? naFila = null;
+        Ponte.Depois = async chamada =>
+        {
+            if (!chamada.EndsWith(Acao(rota)) || naFila != null)
+                return;
+            naFila = repetido.PreencherAsync(rota, tela, campos);
+            Assert.True(await EsperarAsync(() => Task.FromResult(Ponte.Respostas.Count(r => r.Rota.EndsWith("/me/projects")) >= antes + 2)));
+            await saida.SairAsync();
+        };
+        Assert.Equal(10, Recuperacao(await navegador.PreencherAsync(rota, tela, campos)).Length);
+        var resposta = await naFila!;
+        Assert.Equal(302, resposta.Status);
+        Assert.Empty(Recuperacao(resposta));
+    }
+
+    /// <summary>O prazo do que está guardado acaba com o envio em andamento: a limpeza espera, e o repetido vê os mesmos códigos.</summary>
+    [Theory]
+    [InlineData(Confirmar, "/me/projects")]
+    [InlineData(Confirmar, "")]
+    [InlineData(Codigos, "/me/projects")]
+    [InlineData(Codigos, "")]
+    public async Task Prazo_que_vence_durante_o_envio_nao_perde_os_codigos(string rota, string momento)
+    {
+        var (navegador, tela) = await AbrirTelaAsync(rota);
+        if (rota == Codigos) // o assunto entra na memória no primeiro envio, mesmo recusado
+            Assert.Equal(401, (await navegador.PreencherAsync(rota, tela, ("Senha", SenhaErrada), ("Codigo", "123456"))).Status);
+        Relogio.Advance(TimeSpan.FromSeconds(299));
+        Codigo(Email); // o do passo anterior venceria no meio do envio
+        var campos = await CertoAsync(rota);
+        var venceu = false;
+        Ponte.Depois = chamada =>
+        {
+            if (!venceu && chamada.EndsWith(momento == "" ? Acao(rota) : momento))
+            {
+                venceu = true;
+                Relogio.Advance(TimeSpan.FromSeconds(2));
+                NaMemoria(navegador.Cookies[Navegador.Sessao], AccountSubject.Email); // todo acesso à memória a limpa
+            }
+
+            return Task.CompletedTask;
+        };
+        var primeira = Recuperacao(await navegador.PreencherAsync(rota, tela, campos));
+        Assert.True(venceu);
+        Assert.Equal(10, primeira.Length);
+        Assert.Equal(primeira, Recuperacao(await navegador.PreencherAsync(rota, tela, campos)));
+        Relogio.Advance(TimeSpan.FromSeconds(60));
+        Assert.Empty(Recuperacao(await navegador.PreencherAsync(rota, tela, campos)));
+    }
+
+    [Fact]
+    public async Task Prazo_do_cadastro_conta_do_envio_e_nao_da_resposta()
+    {
+        var navegador = await EntrarAsync();
+        Ponte.Depois = chamada =>
+        {
+            if (chamada.EndsWith(Acao(Aparelho)))
+                Relogio.Advance(TimeSpan.FromSeconds(10));
+            return Task.CompletedTask;
+        };
+        await AbrirAparelhoAsync(navegador);
+        Relogio.Advance(TimeSpan.FromSeconds(289));
+        Assert.Equal(200, (await navegador.GetAsync(Confirmar)).Status);
+        Relogio.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal((302, "/conta?aviso=cadastro-vencido"), StatusEDestino(await navegador.GetAsync(Confirmar)));
+    }
+
+    [Fact]
+    public async Task Desligar_descarta_o_cadastro_e_os_codigos_abertos_em_outra_aba()
+    {
+        var (navegador, _) = await AbrirTelaAsync(Codigos);
+        Assert.Equal(10, Recuperacao(await EnviarAsync(navegador, Codigos, ("Senha", Senha), ("Codigo", Codigo(Email)))).Length);
+        var aberta = await AbrirAparelhoAsync(navegador, Codigo(Email));
+        Relogio.Advance(TimeSpan.FromSeconds(30)); // já foram três códigos
+        Assert.NotNull(NaMemoria(navegador.Cookies[Navegador.Sessao], AccountSubject.RecoveryCodes));
+        Assert.Equal((302, "/conta?aviso=segundo-fator-desligado"),
+            StatusEDestino(await EnviarAsync(navegador, Desligar, ("Senha", Senha), ("Codigo", Codigo(Email)))));
+
+        Assert.Null(NaMemoria(navegador.Cookies[Navegador.Sessao], AccountSubject.Device));
+        Assert.Null(NaMemoria(navegador.Cookies[Navegador.Sessao], AccountSubject.RecoveryCodes));
+        Ponte.Pedidos.Clear();
+        LerAparelho(Email, aberta);
+        Assert.Equal((302, "/conta?aviso=cadastro-vencido"), StatusEDestino(await navegador.PreencherAsync(Confirmar, aberta, ("Codigo", Codigo(Email)))));
+        Assert.Equal(0, Ponte.Chamadas(Acao(Confirmar)));
+        Assert.False(await TemSegundoFatorAsync());
+    }
+
     [Theory]
     [MemberData(nameof(ComCampos))]
     public async Task Cookie_inventado_nao_ocupa_a_memoria(string rota)
@@ -697,6 +905,28 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         Assert.Contains("role=\"status\"", conta.Texto);
         Assert.Contains("href=\"/conta/codigos\"", conta.Texto);
         Assert.Equal(10, Recuperacao(await EnviarAsync(navegador, Codigos, ("Senha", Senha), ("Codigo", Codigo(Email)))).Length);
+    }
+
+    [Fact]
+    public async Task Cadastro_novo_nao_herda_a_duvida_do_anterior()
+    {
+        var (navegador, tela) = await AbrirTelaAsync(Confirmar);
+        Ponte.Fora = chamada => chamada.EndsWith(Acao(Confirmar));
+        Assert.Equal(503, (await navegador.PreencherAsync(Confirmar, tela, ("Codigo", "123456"))).Status);
+        Ponte.Fora = _ => false;
+        tela = await AbrirAparelhoAsync(navegador);
+        Assert.Equal(401, (await navegador.PreencherAsync(Confirmar, tela, ("Codigo", "123456"))).Status);
+    }
+
+    [Fact]
+    public async Task Limite_na_confirmacao_nao_deixa_duvida_sobre_o_aparelho()
+    {
+        var (navegador, tela) = await AbrirTelaAsync(Confirmar);
+        await Redis.GetDatabase().StringSetAsync($"mfa:wrong:{UserId}", 100);
+        Assert.Equal(429, (await navegador.PreencherAsync(Confirmar, tela, ("Codigo", "123456"))).Status);
+        await Redis.GetDatabase().KeyDeleteAsync($"mfa:wrong:{UserId}");
+        Assert.Equal(401, (await navegador.PreencherAsync(Confirmar, tela, ("Codigo", "123456"))).Status);
+        Assert.Equal(200, (await navegador.PreencherAsync(Confirmar, tela, await CertoAsync(Confirmar))).Status);
     }
 
     // ---- e-mail ----
@@ -752,11 +982,14 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
     [InlineData("outra@example.test", 409)]
     [InlineData("OUTRA@example.test", 409)]
     [InlineData("isto-nao-e-email", 422)]
+    [InlineData("a@bc", 422)] // curto demais para o Identity
+    [InlineData("LONGO", 422)] // 321 caracteres
     [InlineData("", 422)]
     [InlineData(" PESSOA@example.test ", 422)] // o que a conta já tem
     public async Task Email_que_nao_serve_e_recusado_no_campo_dele(string email, int status)
     {
         await CriarContaAsync(Guid.NewGuid(), "outra@example.test");
+        email = email == "LONGO" ? new string('a', 321 - "@example.test".Length) + "@example.test" : email;
         var navegador = await EntrarAsync();
         var recusado = await EnviarAsync(navegador, TrocaDeEmail, ("Email", email), ("Senha", Senha));
         Assert.Equal(status, recusado.Status);
@@ -928,6 +1161,39 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         Assert.DoesNotContain("incorret", barrado.Texto);
         Assert.DoesNotContain("fora do ar", barrado.Texto);
         Assert.Equal(200, (await navegador.GetAsync(Conta)).Status);
+    }
+
+    /// <summary>Quem liga o segundo fator não tem código de recuperação para usar.</summary>
+    [Fact]
+    public async Task Limite_do_identity_nao_cita_codigo_de_recuperacao_a_quem_nao_tem_segundo_fator()
+    {
+        var ip = SegundoFator.NovoIp();
+        var navegador = await EntrarAsync(ip: ip);
+        // A cota do segundo fator por origem.
+        await Redis.GetDatabase().StringSetAsync($"mfa:rl:ip:{LoginThrottle.Origin(ip)}", 1000, TimeSpan.FromMinutes(15));
+        var barrado = await EnviarAsync(navegador, Aparelho, ("Senha", Senha));
+        Assert.Equal(429, barrado.Status);
+        Assert.Contains("15 minutos", barrado.Texto);
+        Assert.DoesNotContain("recuperação", barrado.Texto);
+    }
+
+    /// <summary>O segundo fator foi ligado entre a conferência da sessão e o envio: a tela ainda não tem o campo do código.</summary>
+    [Fact]
+    public async Task Erro_de_um_campo_que_a_tela_nao_mostra_vira_erro_geral()
+    {
+        var navegador = await EntrarAsync();
+        var tela = await navegador.GetAsync(Aparelho);
+        Ponte.Depois = chamada => chamada.EndsWith("/me/projects")
+            ? ContarAsync(db => db.UserAccounts.ExecuteUpdateAsync(s => s
+                .SetProperty(u => u.TotpSecretEnc, new byte[48]).SetProperty(u => u.MfaEnabledAt, Relogio.GetUtcNow())))
+            : Task.CompletedTask;
+        var recusado = await navegador.PreencherAsync(Aparelho, tela, ("Senha", Senha));
+        Assert.Equal(401, recusado.Status);
+        Assert.Matches("<p class=\"erro\" id=\"erro\" role=\"alert\">[^<]*segundo fator[^<]*</p>", recusado.Texto);
+        Assert.DoesNotContain("id=\"codigo\"", recusado.Texto);
+        Assert.Single(Regex.Matches(recusado.Texto, "\\sautofocus"));
+        // Enviar de novo já mostra o campo.
+        ErroNoCampo(await navegador.PreencherAsync(Aparelho, recusado, ("Senha", Senha)), "codigo");
     }
 
     // ---- comum a todas as telas ----

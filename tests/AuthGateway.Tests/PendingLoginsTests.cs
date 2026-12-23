@@ -58,6 +58,31 @@ public class PendingLoginsTests
         Assert.False(pendentes.Keep(login, new FirstAnswer("123456", null, []), () => Task.CompletedTask));
     }
 
+    [Fact]
+    public void Mudanca_com_envio_em_andamento_nao_sai_por_prazo_nem_por_falta_de_espaco()
+    {
+        using var mudancas = new AccountChanges(_relogio);
+        var emAndamento = mudancas.EnterOrStart("primeiro", AccountSubject.Device);
+        var parada = mudancas.EnterOrStart("segundo", AccountSubject.Device);
+        mudancas.Leave(parada);
+        _relogio.Advance(TimeSpan.FromSeconds(1));
+        for (var i = 1; i < AccountChanges.Capacity; i++)
+            mudancas.Leave(mudancas.EnterOrStart("outro" + i, AccountSubject.Device));
+        Assert.Same(emAndamento, mudancas.Find("primeiro", AccountSubject.Device));
+        Assert.Null(mudancas.Find("segundo", AccountSubject.Device));
+
+        // Dois envios: sai só depois do último.
+        Assert.Same(emAndamento, mudancas.Enter("primeiro", AccountSubject.Device));
+        mudancas.Leave(emAndamento);
+        _relogio.Advance(AccountChanges.MaxAge);
+        _relogio.Disparar();
+        Assert.Same(emAndamento, mudancas.Find("primeiro", AccountSubject.Device));
+        Assert.Null(mudancas.Find("outro1", AccountSubject.Device));
+        mudancas.Leave(emAndamento);
+        _relogio.Disparar();
+        Assert.Null(mudancas.Find("primeiro", AccountSubject.Device));
+    }
+
     private sealed class RelogioComTimer : TestTimeProvider
     {
         private Action _disparar = () => { };
