@@ -481,6 +481,30 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         Assert.Equal((2, 2), (Ponte.Chamadas(Refresh), Ponte.Chamadas(Projetos)));
     }
 
+    [Fact]
+    public async Task Quem_leu_a_sessao_antes_de_a_conferencia_gravar_nao_repete_a_conferencia()
+    {
+        var navegador = await EntrarAsync();
+        Relogio.Advance(TimeSpan.FromMinutes(20));
+        var (leu, seguir) = (new TaskCompletionSource(), new TaskCompletionSource());
+        Pausa.DepoisDeLer = () =>
+        {
+            Pausa.DepoisDeLer = () => Task.CompletedTask; // só a primeira leitura espera
+            leu.SetResult();
+            return seguir.Task;
+        };
+        var atrasada = VerificarAsync(navegador);
+        await leu.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(200, (await VerificarAsync(navegador)).Status);
+
+        // Com o refresh token antigo na mão, repetir a renovação derrubaria a sessão passados os 30 s de tolerância.
+        Relogio.Advance(TimeSpan.FromSeconds(40));
+        seguir.SetResult();
+        Assert.Equal(200, (await atrasada).Status);
+        Assert.Equal((1, 1), (Ponte.Chamadas(Refresh), Ponte.Chamadas(Projetos)));
+        Assert.Equal(1, await SessoesNoIdentityAsync());
+    }
+
     [Theory]
     [InlineData(Projetos, 1)]
     [InlineData(Projetos, 20)]
@@ -527,6 +551,15 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         Relogio.Advance(TimeSpan.FromSeconds(1));
         await VerificarAsync(navegador);
         Assert.Equal(2, Ponte.Chamadas(Projetos));
+    }
+
+    [Fact]
+    public async Task Relogio_que_volta_nao_estica_a_validade()
+    {
+        var navegador = await EntrarAsync();
+        await RemoverAcessoAsync();
+        Relogio.Advance(TimeSpan.FromMinutes(-5));
+        Assert.Equal(403, (await VerificarAsync(navegador)).Status);
     }
 
     [Theory]

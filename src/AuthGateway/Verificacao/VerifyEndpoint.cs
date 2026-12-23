@@ -72,16 +72,8 @@ public static class VerifyEndpoint
     }
 
     /// <summary>ASCII imprimível passa igual; o resto e o próprio <c>%</c> vão em percent-encoding de UTF-8 (ADR-27 §2.8).</summary>
-    private static string Encode(string value)
-    {
-        var encoded = new StringBuilder(value.Length);
-        foreach (var b in Encoding.UTF8.GetBytes(value))
-        {
-            _ = b is >= 0x20 and <= 0x7E and not (byte)'%' ? encoded.Append((char)b) : encoded.Append($"%{b:X2}");
-        }
-
-        return encoded.ToString();
-    }
+    private static string Encode(string value) => string.Concat(
+        Encoding.UTF8.GetBytes(value).Select(b => b is >= 0x20 and <= 0x7E and not (byte)'%' ? ((char)b).ToString() : $"%{b:X2}"));
 
     /// <summary>O slug vem do Caddy, mas pode estar errado: só ASCII imprimível, e não mais que o maior slug possível.</summary>
     private static string ForLog(string slug) =>

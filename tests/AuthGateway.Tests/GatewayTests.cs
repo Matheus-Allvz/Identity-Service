@@ -36,6 +36,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     protected Registro Logs { get; } = new();
     protected PonteDoIdentity Ponte { get; } = new();
     protected Desistencias Desistencias { get; } = new();
+    protected Pausa Pausa { get; } = new();
     protected Guid UserId { get; } = Guid.NewGuid();
     protected TestcontainersFixture Fixture => fixture;
     protected ConnectionMultiplexer Redis { get; private set; } = null!;
@@ -89,6 +90,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
             {
                 s.AddSingleton<TimeProvider>(Relogio);
                 s.AddSingleton<IStartupFilter>(Desistencias);
+                s.AddSingleton<IGatewaySessions>(p => new SessoesComPausa(ActivatorUtilities.CreateInstance<GatewaySessions>(p), Pausa));
                 s.AddHttpClient(nameof(IIdentityClient)).ConfigurePrimaryHttpMessageHandler(() => Ponte);
             });
         });
@@ -266,6 +268,26 @@ public sealed class PonteDoIdentity : DelegatingHandler
             await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
         throw new HttpRequestException("Connection refused");
     }
+}
+
+/// <summary>O que o teste faz esperar entre a leitura da sessão no Redis e o uso dela.</summary>
+public sealed class Pausa
+{
+    public Func<Task> DepoisDeLer { get; set; } = () => Task.CompletedTask;
+}
+
+public sealed class SessoesComPausa(IGatewaySessions reais, Pausa pausa) : IGatewaySessions
+{
+    public async Task<GatewaySession?> GetAsync(string cookie, CancellationToken ct)
+    {
+        var sessao = await reais.GetAsync(cookie, ct);
+        await pausa.DepoisDeLer();
+        return sessao;
+    }
+
+    public Task<string> CreateAsync(GatewaySession s, CancellationToken ct) => reais.CreateAsync(s, ct);
+    public Task<bool> SaveAsync(string cookie, GatewaySession s, CancellationToken ct) => reais.SaveAsync(cookie, s, ct);
+    public Task DeleteAsync(string cookie, CancellationToken ct) => reais.DeleteAsync(cookie, ct);
 }
 
 /// <summary>Conta os pedidos cujo cliente fechou a conexão, quando o gateway percebe.</summary>
