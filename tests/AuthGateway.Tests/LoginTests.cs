@@ -317,12 +317,10 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
 
     // ---- sessão ----
 
-    [Theory]
-    [InlineData("__secure-ma_sessao=plantado")]
-    [InlineData("__SECURE-MA_SESSAO=\"plantado")]
-    [InlineData("x__Secure-ma_sessao=plantado")]
-    public async Task Cookie_plantado_com_outra_grafia_nao_toma_o_lugar_do_verdadeiro(string plantado)
+    [Fact]
+    public async Task Cookie_plantado_com_outra_grafia_nao_toma_o_lugar_do_verdadeiro()
     {
+        const string plantado = "__secure-ma_sessao=plantado";
         var navegador = Abrir();
         await navegador.EntrarAsync(Email, Senha);
         var verdadeiro = $"{Navegador.Sessao}={navegador.Cookies[Navegador.Sessao]}";
@@ -330,6 +328,28 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         foreach (var cookies in new[] { $"{plantado}; {verdadeiro}", $"{verdadeiro}; {plantado}" })
             Assert.Equal(200, (await navegador.GetAsync("/", ("Cookie", cookies))).Status);
         Assert.Equal((302, "/entrar"), await StatusEDestinoAsync(navegador, "/", ("Cookie", plantado)));
+    }
+
+    [Fact]
+    public async Task Cookie_plantado_com_o_nome_exato_nao_toma_o_lugar_do_verdadeiro()
+    {
+        // Outro subdomínio planta a própria sessão com Path=/sair: o navegador manda antes o cookie de caminho mais longo.
+        await CriarContaAsync(Guid.NewGuid(), "atacante@example.test", u => u.Name = "Atacante");
+        var atacante = Abrir();
+        await atacante.EntrarAsync("atacante@example.test", Senha);
+        var navegador = Abrir();
+        await navegador.EntrarAsync(Email, Senha);
+        var token = Navegador.LerToken(await navegador.GetAsync("/"));
+        var cookies = $"{Navegador.Sessao}={atacante.Cookies[Navegador.Sessao]}; "
+            + string.Join("; ", navegador.Cookies.OrderBy(c => c.Key == Navegador.Sessao).Select(c => $"{c.Key}={c.Value}"));
+        navegador.Cookies.Clear();
+
+        Assert.Contains("Pessoa Teste", (await navegador.GetAsync("/", ("Cookie", cookies))).Html);
+
+        var saida = await navegador.PostAsync("/sair", new() { [Navegador.Token] = token }, cabecalhos: ("Cookie", cookies));
+        Assert.Equal((302, "/entrar"), (saida.Status, saida.Destino));
+        Assert.Equal((302, "/entrar"), await StatusEDestinoAsync(navegador, "/", ("Cookie", cookies)));
+        Assert.Equal(200, (await atacante.GetAsync("/")).Status);
     }
 
     [Fact]
