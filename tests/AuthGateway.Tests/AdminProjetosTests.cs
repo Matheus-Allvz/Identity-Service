@@ -258,13 +258,15 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         Assert.Equal((302, Lista), StatusEDestino(await pessoa.PreencherAsync(codigo, await pessoa.GetAsync(codigo), ("Codigo", Codigo(Admin)))));
     }
 
-    /// <summary>A sessão cai, ou a pessoa deixa de ser administradora, antes do envio ou entre a conferência e a gravação.</summary>
+    /// <summary>A sessão cai, ou a pessoa deixa de ser administradora, antes do envio, depois de conferida ou logo antes da gravação.</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Sessao_que_caiu_ou_perdeu_o_papel_no_meio_nao_muda_nada(bool perdeuOPapel, bool depoisDeConferir)
+    [InlineData(false, null)]
+    [InlineData(false, "/api/v1/auth/me/projects")]
+    [InlineData(false, Api)]
+    [InlineData(true, null)]
+    [InlineData(true, "/api/v1/auth/me/projects")]
+    [InlineData(true, Api)]
+    public async Task Sessao_que_caiu_ou_perdeu_o_papel_no_meio_nao_muda_nada(bool perdeuOPapel, string? depoisDe)
     {
         var url = await CriarNoBancoAsync();
         var navegador = await EntrarComoAdminAsync();
@@ -275,12 +277,13 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
             (url + "/suspender", await navegador.GetAsync(url + "/suspender"), [])
         };
         Task Derrubar() => perdeuOPapel ? RebaixarAsync() : RevogarTudoAsync();
-        if (!depoisDeConferir)
+        if (depoisDe == null)
             await Derrubar();
         foreach (var (rota, tela, campos) in telas)
         {
-            // A lista de projetos é o último passo antes da gravação.
-            Ponte.Depois = chamada => depoisDeConferir && chamada == Api ? Derrubar() : Task.CompletedTask;
+            if (perdeuOPapel && depoisDe != null) // a volta anterior já o tirou
+                await ContarAsync(db => db.UserAccounts.Where(u => u.Email == Admin).ExecuteUpdateAsync(s => s.SetProperty(u => u.PlatformRole, PlatformRole.PLATFORM_ADMIN)));
+            Ponte.Depois = chamada => chamada == depoisDe ? Derrubar() : Task.CompletedTask;
             var aba = OutraAba(navegador);
             var resposta = await SalvarOuEnviarAsync(aba, rota, tela, campos);
             Ponte.Depois = _ => Task.CompletedTask;
