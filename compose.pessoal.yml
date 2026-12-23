@@ -1,0 +1,134 @@
+# Os quatro contêineres da edição pessoal (ADR-27 §2.9). Quem sobe é o deploy-pessoal.sh, que cria os valores de ${...} em um
+# arquivo fora do repositório. Cada contêiner recebe só os seus.
+name: pessoal
+
+x-comum: &comum
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  pids_limit: 200
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-saude: &saude
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+  start_interval: 2s
+
+services:
+  gateway:
+    <<: *comum
+    image: identity-pessoal/gateway:${VERSAO:?rode o deploy-pessoal.sh}
+    pull_policy: never
+    container_name: ${COMPOSE_PROJECT_NAME}-gateway
+    mem_limit: 192m
+    memswap_limit: 192m
+    tmpfs: ["/tmp:size=16m"]
+    environment:
+      DOTNET_EnableDiagnostics: "0"
+      IDENTITY_URL: http://identity:8080
+      REDIS_CONNECTION_STRING: redis:6379
+      PUBLIC_URL: ${PORTAL_URL:?}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:?}
+      # O Caddy do servidor chega pela porta publicada com o endereço da bridge. Os outros contêineres da rede não valem.
+      TRUSTED_PROXY: ${PESSOAL_REDE:-10.213.47}.1/32
+    ports: ["127.0.0.1:${PESSOAL_PORTA:-8100}:8080"]
+    networks: [net]
+    # Só o Redis: o Identity fora não segura nem derruba o gateway.
+    depends_on:
+      redis: { condition: service_healthy }
+    healthcheck:
+      <<: *saude
+      test: ["CMD", "healthcheck"]
+
+  identity:
+    <<: *comum
+    image: identity-pessoal/identity:${VERSAO:?rode o deploy-pessoal.sh}
+    pull_policy: never
+    container_name: ${COMPOSE_PROJECT_NAME}-identity
+    mem_limit: 384m
+    memswap_limit: 384m
+    tmpfs: ["/tmp:size=16m"]
+    environment:
+      DOTNET_EnableDiagnostics: "0"
+      # 20 conexões cabem nas 40 do Postgres, com folga para o backup e os comandos de linha. Sem GSS, que a imagem não tem.
+      DB_CONNECTION_STRING: Host=postgres;Database=identity;Username=identity;Password=${DB_PASSWORD:?};Maximum Pool Size=20;GSS Encryption Mode=Disable
+      REDIS_CONNECTION_STRING: redis:6379
+      JWT_RSA_PRIVATE_KEY_PEM: ${JWT_RSA_PRIVATE_KEY_PEM:?}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?}
+      PLATFORM_ADMIN_BOOTSTRAP_EMAIL: ${PLATFORM_ADMIN_BOOTSTRAP_EMAIL:-}
+      PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH: ${PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH:-}
+      PORTAL_URL: ${PORTAL_URL:?}
+      PASSWORD_RESET_ENABLED: ${PASSWORD_RESET_ENABLED:-false}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      PASSWORD_RESET_EMAIL_FROM: ${PASSWORD_RESET_EMAIL_FROM:-}
+      OPENAPI_ENABLED: "false"
+      # Sem uma linha por pedido e por consulta: a da saúde, a cada 30 s, encheria o log, e a da busca de pessoas cita o texto.
+      Logging__LogLevel__Microsoft.AspNetCore: Warning
+      Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: Warning
+    networks: [net, banco]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      <<: *saude
+      test: ["CMD", "healthcheck", "http://127.0.0.1:8080/health/ready"]
+
+  postgres:
+    <<: *comum
+    image: postgres:17.6
+    container_name: ${COMPOSE_PROJECT_NAME}-postgres
+    user: "999:999"
+    mem_limit: 192m
+    memswap_limit: 192m
+    # O padrão, de 128 MB de buffers e 100 conexões, não cabe nos 192 MB.
+    command: ["postgres", "-c", "shared_buffers=48MB", "-c", "max_connections=40", "-c", "maintenance_work_mem=16MB"]
+    tmpfs: ["/tmp:size=16m", "/var/run/postgresql:uid=999,gid=999,mode=0775,size=1m"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./pessoal/criar-banco.sh:/docker-entrypoint-initdb.d/criar-banco.sh:ro
+    networks: [banco]
+    healthcheck:
+      <<: *saude
+      # Pelo TCP: durante a criação do banco, o Postgres só atende pelo soquete.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "identity"]
+
+  redis:
+    <<: *comum
+    image: redis:7.4.6
+    container_name: ${COMPOSE_PROJECT_NAME}-redis
+    user: "999:999"
+    mem_limit: 64m
+    memswap_limit: 64m
+    # Os dados param em 40 MB: com os 64 MB inteiros, o contêiner seria morto por memória antes de o noeviction recusar.
+    command: ["redis-server", "--maxmemory", "40mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes", "--save", ""]
+    volumes: ["redis:/data"]
+    networks: [net]
+    healthcheck:
+      <<: *saude
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+
+networks:
+  net:
+    name: ${COMPOSE_PROJECT_NAME}-net
+    ipam:
+      config:
+        - subnet: ${PESSOAL_REDE:-10.213.47}.0/28
+          gateway: ${PESSOAL_REDE:-10.213.47}.1
+  # Só o Identity alcança o banco, e o banco não alcança a internet.
+  banco:
+    name: ${COMPOSE_PROJECT_NAME}-banco
+    internal: true
+
+volumes:
+  postgres:
+    name: ${COMPOSE_PROJECT_NAME}-postgres
+  redis:
+    name: ${COMPOSE_PROJECT_NAME}-redis
