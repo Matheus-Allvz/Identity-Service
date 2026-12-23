@@ -183,7 +183,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - What: login de conta com segundo fator, ou de administrador sem ele, responde `200 { mfa_required: true, mfa_token, enroll }` sem tokens. `enroll` gera o segredo, `confirm` ativa, devolve 10 códigos e **cria a sessão**; `verify` aceita código TOTP ou de recuperação.
 - Interfaces:
   - `static class Totp { static string Compute(ReadOnlySpan<byte> secret, long step); static long? Match(ReadOnlySpan<byte> secret, string code, DateTimeOffset now, long lastStep); }` — devolve o passo aceito em ±1, sempre maior que `lastStep`
-  - `interface ISecretProtector { byte[] Protect(byte[] plain); byte[] Unprotect(byte[] data); }` — AES-GCM, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
+  - `interface ISecretProtector { byte[] Protect(byte[] plain, Guid userId); byte[] Unprotect(byte[] data, Guid userId); }` — AES-GCM com a conta como dado associado, `MFA_ENCRYPTION_KEY` com 32 bytes em base64; ausente ou inválida encerra a subida citando só o nome
   - `POST /auth/mfa/enroll { mfa_token }` → `{ secret_base32, otpauth_uri }`; `/confirm { mfa_token, code }` → sessão e `recovery_codes`; `/verify { mfa_token, code }` → sessão
 - Where: `Modules/M01Login/SegundoFator/`; colunas de `user_account` e tabela `recovery_code`.
 - Satisfies: AC-006.1 a AC-006.4 `[e2e]`, AC-006.5 (login).
@@ -192,7 +192,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Tests: `SegundoFatorTotpTests.cs` `[unit]` com os vetores da RFC 6238, segredo ASCII `12345678901234567890`: instante 59 → `287082`, 1111111109 → `081804`, 1234567890 → `005924`. `SegundoFatorLoginTests.cs` `[e2e]` — `AC_006_1_...` a `AC_006_4_...`, `Mesmo_codigo_em_paralelo_so_um_entra`, `Cinco_codigos_errados_encerram_e_contam_falha`, `Segredo_nao_aparece_em_claro_no_banco`.
 - Requisito: senha certa sem o segundo fator não grava `LOGIN_SUCCESS`; o evento sai só quando a sessão nasce, senão o `last_login_at` da lista de contas mostra um acesso que não houve.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-011 — Gerir o segundo fator (EP-57, EP-58) e comando de socorro
 - What: administrador zera o de alguém; a pessoa gera novos códigos, troca de aparelho ou desliga, com senha e código atual. Comando `dotnet IdentityService.dll recuperar-conta <email>` zera o segundo fator, destrava e revoga as sessões, com auditoria.
@@ -432,3 +432,5 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-009 | Só montagem. Revogam ou mudam status dentro de transação: `M02RefreshTests.cs`, `M02RefreshEscopoTests.cs`, `M10EstadoUsuarioTests.cs` (`T009_RevogadorContaFamiliasEmVezDeLinhas`), `M01LoginTests.cs` (`CA_01_7_Borda_...`) e `F01AceitacaoTests.cs` (`CA_04_7_...`). Gravam a sessão do token (`OpenSession`): `M00ExportarDadosTests.cs`, `M01EditarNomeTests.cs`, `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M02ListarSessoesTests.cs` e `M02RevogarSessoesTests.cs`, onde `AC_012_6_AC_012_7_...` pede com uma das duas sessões contadas. As listas fechadas de rotas ganham `GET /api/v1/users` | A trava da conta exige transação; token sem sessão no banco dá 401 |
 | Revisão da F2 | `M01RegraStatusContaTests.cs`: só as asserções de `CountsPasswordFailureFilter` em `P2_conta_falha_de_senha` e de `CanReceiveCodeFilter` em `P4_recebe_codigo`; os dois testes seguem com a versão em memória | Os dois filtros só tinham chamador em teste e saíram |
 | Revisão da F2 | Nenhum removido. `M01ExcluirUsuarioTests.cs` (`AC_005_17_...`) e `M01AnonimizarUsuarioTests.cs` (`AC_015_6_...`) ganham um administrador com convite pendente, que não conta | Acréscimo, nada saiu |
+| T-010 | Nenhum removido. Entram como administrador e passam a fazer o segundo passo pelo auxiliar `Fixtures/SegundoFator.cs`, com as mesmas asserções: `M01PlatformAdminBootstrapTests.cs`, `M05AcessosTests.cs`, `M08ContaExcluidaSessaoTests.cs`, `PasswordResetConfigTests.cs`, `PasswordResetConfirmaTests.cs`, `PessoalAdministracaoTests.cs`, `PessoalRevogacaoTests.cs` e `PessoalSemKafkaTests.cs`. Em `M01ContasPessoalTests.cs`, `AC_005_2_senha_temporaria_ContaCriada_...` confere também que o administrador recebe `mfa_token` e o convidado, a sessão | Administrador não recebe sessão só com a senha |
+| T-010 | Nenhum removido. Listas fechadas: `ArquiteturaEscritaTests.cs` ganha as 3 rotas; `M11EsquemaTests.cs`, a tabela `recovery_code` e as permissões dela (`identity_app` tem `DELETE` nela e `UPDATE` só em `used_at`); `M11GestaoUsuariosEsquemaTests.cs` e `M00GestaoUsuariosCatalogosTests.cs`, o tipo `MFA_ENABLED`; `M00ExportarDadosTests.cs`, o campo `mfa_enabled`. `TestcontainersFixture.cs` limpa `recovery_code` e `AcceptanceEnvironmentFixture.cs` define `MFA_ENCRYPTION_KEY` | Acréscimo, nada saiu |
