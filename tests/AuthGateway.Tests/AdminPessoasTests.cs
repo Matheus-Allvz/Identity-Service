@@ -374,6 +374,21 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
     }
 
     [Fact]
+    public async Task Busca_ignora_acento_e_maiuscula()
+    {
+        await CriarPessoaAsync(nome: "José Ação");
+        await CriarPessoaAsync("bia@example.test", "Beatriz Conceicao");
+        var navegador = await EntrarComoAdminAsync();
+        var tela = await navegador.GetAsync(Lista);
+        foreach (var (busca, achada) in new[] { ("jose a", "José Ação"), ("JOSÉ AÇ", "José Ação"), ("conceição", "Beatriz Conceicao"), ("BIA@", "Beatriz Conceicao") })
+        {
+            var achou = await navegador.PreencherAsync(Lista, tela, ("Busca", busca));
+            Assert.Contains($"1 pessoa encontrada para “{busca}”", Regex.Replace(Regex.Replace(achou.Texto, "<[^>]+>", ""), "\\s+", " "));
+            Assert.Contains(achada, Item(achou, achada));
+        }
+    }
+
+    [Fact]
     public async Task Busca_sem_ninguem_diz_isso_e_com_o_identity_fora_nao()
     {
         var navegador = await EntrarComoAdminAsync();

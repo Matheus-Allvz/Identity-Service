@@ -1,3 +1,4 @@
+using System.Globalization;
 using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
@@ -20,8 +21,13 @@ public class AdminPessoasModel(IAntiforgery antiforgery, GatewaySettings setting
     public int Paginas => Math.Max(1, (Pessoas.Count + PageSize - 1) / PageSize);
 
     public IEnumerable<Person> Mostradas => Busca.Length > 0
-        ? Pessoas.Where(p => p.Name.Contains(Busca, StringComparison.OrdinalIgnoreCase) || p.Email.Contains(Busca, StringComparison.OrdinalIgnoreCase))
+        ? Pessoas.Where(p => Tem(p.Name) || Tem(p.Email))
         : Pessoas.Skip((Pagina - 1) * PageSize).Take(PageSize);
+
+    // ponytail: ignorar acento depende dos dados de idioma do sistema (ICU). Em imagem com globalização invariante, como a alpine,
+    // a busca segue ignorando só maiúsculas; se ela for usada, instalar o ICU nela.
+    private bool Tem(string texto) =>
+        CultureInfo.InvariantCulture.CompareInfo.IndexOf(texto, Busca, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
 
     public static string Situacao(Person person) => person switch
     {
