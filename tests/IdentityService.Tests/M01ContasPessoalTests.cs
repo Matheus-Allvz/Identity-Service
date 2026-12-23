@@ -112,6 +112,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         services.AddM01PasswordReset(PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PasswordResetSettings.EnabledVariable] = sendingEnabled ? "true" : "false",
+            [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test",
             [PasswordResetSettings.ApiKeyVariable] = "re_teste_" + Guid.NewGuid().ToString("N"),
             [PasswordResetSettings.EmailFromVariable] = "Remetente Teste <nao-responda@example.test>"
         }).Build()));
@@ -286,6 +287,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
         Assert.Equal("Seu convite para o Identity", mail.Content.Subject);
         Assert.Contains("vale por 72 horas", mail.Content.Text);
+        Assert.Contains("abra https://portal.example.test/convite, digite", mail.Content.Text); // T-014d
         var formatted = CodeIn(mail.Content);
         Assert.True(PasswordResetCode.TryNormalize(formatted, out var code));
         var stored = await app.Services.GetRequiredService<IUserCodeStore>().ReadAsync(UserCodeFamily.Invite, userId);

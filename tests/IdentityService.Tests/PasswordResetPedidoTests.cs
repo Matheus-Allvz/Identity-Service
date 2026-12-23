@@ -110,6 +110,7 @@ public class PasswordResetPedidoTests
     private static readonly (string, string)[] Ligada =
     [
         (PasswordResetSettings.EnabledVariable, "true"),
+        (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
         (PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N")),
         (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>"),
         // O IP do TestServer é o mesmo em todos os pedidos e o global é compartilhado: tetos altos nos testes.
@@ -491,8 +492,8 @@ public class PasswordResetPedidoTests
         var chave = "re_teste_sigiloso_" + Guid.NewGuid().ToString("N");
         foreach (var settings in new[]
                  {
-                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.ApiKeyVariable, chave) },
-                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>") }
+                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"), (PasswordResetSettings.ApiKeyVariable, chave) },
+                     new[] { (PasswordResetSettings.EnabledVariable, "true"), (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"), (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>") }
                  })
         {
             await using var amb = Criar(settings);
@@ -733,7 +734,7 @@ public class PasswordResetPedidoTests
         foreach (var config in new[]
                  {
                      new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "false" },
-                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "true" }
+                     new Dictionary<string, string?> { [PasswordResetSettings.EnabledVariable] = "true", [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test" }
                  })
         {
             var settings = PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(config).Build());

@@ -1,6 +1,6 @@
 Olá,
 
-Você recebeu um convite para acessar o Identity. Para ativar a sua conta, digite o código abaixo na tela de primeiro acesso do portal e crie a sua senha.
+Você recebeu um convite para acessar o Identity. Para ativar a sua conta, abra {{ENDERECO}}, digite o seu e-mail e o código abaixo e crie a sua senha.
 
 Seu código é:
 

@@ -91,6 +91,7 @@ public class PasswordResetResendTests
         PasswordResetSettings.Resolve(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PasswordResetSettings.EnabledVariable] = "true",
+            [PasswordResetSettings.PortalUrlVariable] = "https://portal.example.test",
             [PasswordResetSettings.ApiKeyVariable] = key,
             [PasswordResetSettings.EmailFromVariable] = from
         }).Build());
@@ -342,6 +343,7 @@ public class PasswordResetResendRegistroTests
             builder.UseSetting("DB_CONNECTION_STRING", cs);
             builder.UseSetting("REDIS_CONNECTION_STRING", _fixture.GetRedisConnectionString());
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.example.test");
             builder.ConfigureTestServices(services => services.AddSingleton<ISigningKey>(_signingKey));
         });
 

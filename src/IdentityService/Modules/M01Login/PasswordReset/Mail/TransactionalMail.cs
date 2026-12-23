@@ -6,7 +6,7 @@ namespace IdentityService.Modules.M01Login.PasswordReset.Mail;
 
 /// <summary>
 /// T-026 (C6, TDD §4.6.6, ADR-22): porta de entrada das rotas autenticadas para a fila de e-mail do esqueci-senha.
-/// Mesmo interruptor e remetente do esqueci-senha, sem variável nova: "envio desligado" = <c>PASSWORD_RESET_ENABLED</c>
+/// Mesmo interruptor e remetente do esqueci-senha, mais o endereço do portal (<c>PORTAL_URL</c>), que só o convite usa: "envio desligado" = <c>PASSWORD_RESET_ENABLED</c>
 /// falso ou chave/remetente ausentes. Quem chama já gerou e guardou o código.
 /// </summary>
 public interface ITransactionalMail

@@ -111,6 +111,7 @@ public class PasswordResetMetricasTests
     private static (string, string)[] Ligada(params (string, string)[] extra) =>
     [
         (PasswordResetSettings.EnabledVariable, "true"),
+        (PasswordResetSettings.PortalUrlVariable, "https://portal.example.test"),
         (PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N")),
         (PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>"),
         (PasswordResetSettings.LimitPerIpVariable, "1000"),
