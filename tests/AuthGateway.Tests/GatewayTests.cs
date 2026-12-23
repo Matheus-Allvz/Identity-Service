@@ -6,6 +6,7 @@ using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,6 +35,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     protected TestTimeProvider Relogio { get; } = new();
     protected Registro Logs { get; } = new();
     protected PonteDoIdentity Ponte { get; } = new();
+    protected Desistencias Desistencias { get; } = new();
     protected Guid UserId { get; } = Guid.NewGuid();
     protected TestcontainersFixture Fixture => fixture;
     protected ConnectionMultiplexer Redis { get; private set; } = null!;
@@ -86,6 +88,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<TimeProvider>(Relogio);
+                s.AddSingleton<IStartupFilter>(Desistencias);
                 s.AddHttpClient(nameof(IIdentityClient)).ConfigurePrimaryHttpMessageHandler(() => Ponte);
             });
         });
@@ -236,18 +239,50 @@ public sealed class PonteDoIdentity : DelegatingHandler
     /// <summary>Resposta dada no lugar da do Identity; nulo, segue para ele.</summary>
     public Func<string, HttpContent?> Corpo { get; set; } = _ => null;
 
+    /// <summary>O mesmo, com o status à escolha do teste.</summary>
+    public Func<string, HttpResponseMessage?> Resposta { get; set; } = _ => null;
+
+    /// <summary>Roda com a resposta do Identity já pronta e ainda não entregue ao gateway.</summary>
+    public Func<string, Task> Depois { get; set; } = _ => Task.CompletedTask;
+
+    public int Chamadas(string rota) => Pedidos.Count(p => p.Rota.EndsWith(rota));
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var rota = request.RequestUri!.AbsolutePath;
         Pedidos.Enqueue((rota, request.Headers.TryGetValues("X-Forwarded-For", out var ips) ? ips.ToArray() : []));
         if (Corpo(rota) is { } corpo)
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = corpo };
+        if (Resposta(rota) is { } resposta)
+            return resposta;
         if (!Fora(rota))
-            return await base.SendAsync(request, cancellationToken);
+        {
+            var real = await base.SendAsync(request, cancellationToken);
+            await Depois(rota);
+            return real;
+        }
+
         if (Lenta)
             await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
         throw new HttpRequestException("Connection refused");
     }
+}
+
+/// <summary>Conta os pedidos cujo cliente fechou a conexão, quando o gateway percebe.</summary>
+public sealed class Desistencias : IStartupFilter
+{
+    private int _total;
+    public int Total => Volatile.Read(ref _total);
+
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use((context, seguinte) =>
+        {
+            context.RequestAborted.Register(() => Interlocked.Increment(ref _total));
+            return seguinte(context);
+        });
+        next(app);
+    };
 }
 
 /// <summary>Tudo o que o gateway registra, em qualquer nível.</summary>

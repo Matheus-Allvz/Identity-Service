@@ -14,8 +14,8 @@ public interface IGatewaySessions
     /// <summary>A sessão, com o prazo sem uso renovado; nulo se não existe ou venceu.</summary>
     Task<GatewaySession?> GetAsync(string cookie, CancellationToken ct);
 
-    /// <summary>Atualiza a sessão se ela ainda existir: nunca recria uma já apagada.</summary>
-    Task SaveAsync(string cookie, GatewaySession s, CancellationToken ct);
+    /// <summary>Atualiza a sessão se ela ainda existir: nunca recria uma já apagada. Falso: ela não existe mais.</summary>
+    Task<bool> SaveAsync(string cookie, GatewaySession s, CancellationToken ct);
 
     Task DeleteAsync(string cookie, CancellationToken ct);
 }
@@ -55,14 +55,10 @@ public sealed class GatewaySessions(IConnectionMultiplexer redis, TimeProvider t
         return session;
     }
 
-    public async Task SaveAsync(string cookie, GatewaySession s, CancellationToken ct)
-    {
-        if (TimeLeft(s) is { Ticks: > 0 } timeLeft)
-        {
-            // XX: só grava por cima do que existe. Uma saída no meio do caminho continua valendo.
-            await redis.GetDatabase().StringSetAsync(Key(cookie), JsonSerializer.Serialize(s, JsonOptions), timeLeft, When.Exists).WaitAsync(ct);
-        }
-    }
+    public async Task<bool> SaveAsync(string cookie, GatewaySession s, CancellationToken ct) =>
+        // XX: só grava por cima do que existe. Uma saída no meio do caminho continua valendo.
+        TimeLeft(s) is { Ticks: > 0 } timeLeft
+        && await redis.GetDatabase().StringSetAsync(Key(cookie), JsonSerializer.Serialize(s, JsonOptions), timeLeft, When.Exists).WaitAsync(ct);
 
     public Task DeleteAsync(string cookie, CancellationToken ct) => redis.GetDatabase().KeyDeleteAsync(Key(cookie)).WaitAsync(ct);
 

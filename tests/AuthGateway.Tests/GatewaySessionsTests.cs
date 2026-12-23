@@ -48,11 +48,11 @@ public class GatewaySessionsTests(TestcontainersFixture fixture) : IAsyncLifetim
         var cookie = await _sessoes.CreateAsync(Nova(), default);
         var sessao = (await _sessoes.GetAsync(cookie, default))!;
 
-        await _sessoes.SaveAsync(cookie, sessao with { Name = "Outro nome" }, default);
+        Assert.True(await _sessoes.SaveAsync(cookie, sessao with { Name = "Outro nome" }, default));
         Assert.Equal("Outro nome", (await _sessoes.GetAsync(cookie, default))!.Name);
 
         await _sessoes.DeleteAsync(cookie, default);
-        await _sessoes.SaveAsync(cookie, sessao, default);
+        Assert.False(await _sessoes.SaveAsync(cookie, sessao, default));
         Assert.Null(await _sessoes.GetAsync(cookie, default));
         Assert.False(await _redis.GetDatabase().KeyExistsAsync(Chave(cookie)));
     }
@@ -76,7 +76,7 @@ public class GatewaySessionsTests(TestcontainersFixture fixture) : IAsyncLifetim
         Assert.InRange(await PrazoAsync(cookie), TimeSpan.FromHours(23.9), TimeSpan.FromDays(1));
 
         _relogio.Advance(TimeSpan.FromDays(1));
-        await _sessoes.SaveAsync(cookie, sessao!, default);
+        Assert.False(await _sessoes.SaveAsync(cookie, sessao!, default));
         Assert.Null(await _sessoes.GetAsync(cookie, default));
     }
 

@@ -421,10 +421,13 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         var navegador = Abrir();
         await navegador.EntrarAsync(Email, Senha);
         var cookie = navegador.Cookies[Navegador.Sessao];
+        // O formulário sai antes: abrir o portal depois já renovaria o token.
+        var token = Navegador.LerToken(await navegador.GetAsync("/"));
         Relogio.Advance(TimeSpan.FromMinutes(minutos));
 
-        var saida = await navegador.SairAsync();
+        var saida = await navegador.PostAsync("/sair", new() { [Navegador.Token] = token });
         Assert.Equal((302, "/entrar"), (saida.Status, saida.Destino));
+        Assert.Equal(minutos == 0 ? 0 : 1, Ponte.Chamadas("/refresh"));
         Assert.DoesNotContain(Navegador.Sessao, navegador.Cookies.Keys);
         Assert.Empty(SessoesNoRedis());
         Assert.Equal(0, await SessoesNoIdentityAsync());

@@ -1,20 +1,22 @@
 using System.Globalization;
+using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AuthGateway.Pages;
 
-/// <summary>O portal: os projetos guardados na sessão.</summary>
-public class IndexModel(IGatewaySessions sessions) : PageModel
+/// <summary>O portal: os projetos da sessão, conferidos como no <c>/verificar</c>.</summary>
+public class IndexModel(SessionVerifier verifier) : PageModel
 {
     public GatewaySession Sessao { get; private set; } = null!;
     public bool EnderecoRecusado { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(string? aviso, CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(string? aviso)
     {
-        if (SessionCookie.Read(Request) is not { } cookie || await sessions.GetAsync(cookie, ct) is not { } session)
+        var (session, unavailable) = await verifier.VerifyAsync(HttpContext);
+        if (session == null)
         {
-            return Redirect("/entrar");
+            return unavailable ? StatusCode(StatusCodes.Status503ServiceUnavailable) : Redirect("/entrar");
         }
 
         (Sessao, EnderecoRecusado) = (session, aviso == "endereco");

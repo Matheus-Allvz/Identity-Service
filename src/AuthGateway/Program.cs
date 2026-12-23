@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -34,6 +35,7 @@ public class Program
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IConnectionMultiplexer>(redis);
         builder.Services.AddSingleton<IGatewaySessions, GatewaySessions>();
+        builder.Services.AddSingleton<SessionVerifier>();
         builder.Services.AddHttpClient<IIdentityClient, IdentityClient>(c =>
                 (c.BaseAddress, c.Timeout, c.MaxResponseContentBufferSize) = (settings.IdentityUrl, Timeout.InfiniteTimeSpan, 1024 * 1024))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
@@ -56,12 +58,14 @@ public class Program
         {
             // O Caddy fala HTTP com o gateway, mas o endereço público é sempre https, sem depender de cabeçalho.
             context.Request.Scheme = Uri.UriSchemeHttps;
+            // O que o /verificar mostra sai no domínio do projeto, onde 'self' seria ele.
+            var self = VerifyEndpoint.Matches(context.Request.Path) ? settings.PublicOrigin : "'self'";
             context.Response.OnStarting(() =>
             {
                 var headers = context.Response.Headers;
                 // form-action vale também para o redirecionamento depois do envio: sem os subdomínios, a volta ao projeto trava.
-                headers.ContentSecurityPolicy = "default-src 'none'; style-src 'self'; img-src 'self'; "
-                    + $"form-action 'self' https://{settings.CookieDomain} https://*.{settings.CookieDomain}; frame-ancestors 'none'; base-uri 'none'";
+                headers.ContentSecurityPolicy = $"default-src 'none'; style-src {self}; img-src {self}; "
+                    + $"form-action {self} https://{settings.CookieDomain} https://*.{settings.CookieDomain}; frame-ancestors 'none'; base-uri 'none'";
                 // no-referrer faria o navegador mandar Origin: null nos envios.
                 headers["Referrer-Policy"] = "same-origin";
                 headers.XContentTypeOptions = "nosniff";
@@ -99,6 +103,7 @@ public class Program
             }
         });
         app.MapPost("/sair", LogoutAsync);
+        app.Map(VerifyEndpoint.Path, VerifyEndpoint.HandleAsync);
         app.MapRazorPages();
 
         await app.RunAsync();

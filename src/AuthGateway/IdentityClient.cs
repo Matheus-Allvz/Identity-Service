@@ -8,7 +8,7 @@ public enum IdentityStatus
 {
     Ok,
 
-    /// <summary>O Identity respondeu que não: credencial, conta ou sessão que não vale.</summary>
+    /// <summary>O Identity respondeu que não (<c>401</c>, <c>403</c> ou pedido inválido): credencial, conta ou sessão que não vale.</summary>
     Refused,
 
     /// <summary>Não houve resposta que sirva: erro de rede, prazo estourado, 5xx ou resposta fora do contrato.</summary>
@@ -101,6 +101,18 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
     private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw new JsonException();
 
+    private static string? ReadCode(string json)
+    {
+        try
+        {
+            return Read<ProblemBody>(json).Code;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private async Task<IdentityResult<T>> SendAsync<T>(
         HttpMethod method, string path, object? body, string? bearer, IPAddress clientIp, int seconds, Func<string, T> read, CancellationToken ct)
         where T : class
@@ -130,9 +142,10 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
                 return new(IdentityStatus.Ok, read(json));
             }
 
-            // Quem decide é o code: um 404 de endereço errado não é recusa.
-            var code = Read<ProblemBody>(json).Code;
-            if (response.StatusCode < HttpStatusCode.InternalServerError && code != null
+            // 401 e 403 recusam com qualquer corpo. No resto quem decide é o code: um 404 de endereço errado não é recusa.
+            var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+            var code = ReadCode(json);
+            if (refused || response.StatusCode < HttpStatusCode.InternalServerError && code != null
                 && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)))
             {
                 return new(IdentityStatus.Refused, Code: code);

@@ -1,3 +1,9 @@
+@inject GatewaySettings Settings
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider Versoes
+@{
+    // Endereço completo: a tela "sem acesso" sai no domínio do projeto.
+    string Arquivo(string caminho) => Settings.PublicOrigin + Versoes.AddFileVersionToPath("", caminho);
+}
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -6,8 +12,8 @@
     <meta name="color-scheme" content="light dark">
     <meta name="robots" content="noindex">
     <title>@ViewData["Title"]</title>
-    <link rel="icon" type="image/svg+xml" href="~/icone.svg" asp-append-version="true">
-    <link rel="stylesheet" href="~/site.css" asp-append-version="true">
+    <link rel="icon" type="image/svg+xml" href="@Arquivo("/icone.svg")">
+    <link rel="stylesheet" href="@Arquivo("/site.css")">
 </head>
 <body>
 @RenderBody()

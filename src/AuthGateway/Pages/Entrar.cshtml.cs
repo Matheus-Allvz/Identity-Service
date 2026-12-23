@@ -1,4 +1,5 @@
 using System.Net;
+using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -12,6 +13,7 @@ public class EntrarModel(
     IAntiforgery antiforgery,
     IIdentityClient identity,
     IGatewaySessions sessions,
+    SessionVerifier verifier,
     GatewaySettings settings,
     TimeProvider time,
     ILogger<EntrarModel> logger) : PageModel
@@ -23,8 +25,16 @@ public class EntrarModel(
     private StringValues Voltar => Request.Query["voltar"];
     private IPAddress ClientIp => HttpContext.Connection.RemoteIpAddress!;
 
-    public async Task<IActionResult> OnGetAsync(CancellationToken ct) =>
-        SessionCookie.Read(Request) is { } cookie && await sessions.GetAsync(cookie, ct) is { } session ? Follow(session) : Page();
+    public async Task<IActionResult> OnGetAsync()
+    {
+        var (session, unavailable) = await verifier.VerifyAsync(HttpContext);
+        if (unavailable)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return session != null ? Follow(session) : Page();
+    }
 
     // As chamadas não são canceladas se a pessoa fechar a página: a resposta do login traz os tokens, e sem eles não dá para
     // encerrar a sessão que o Identity já abriu. Quem confere se ainda há alguém esperando é o OpenAsync.

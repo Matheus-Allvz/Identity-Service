@@ -8,6 +8,9 @@ namespace AuthGateway;
 /// <param name="PublicOrigin">O endereço público no formato do cabeçalho <c>Origin</c>: sem barra no fim.</param>
 public sealed record GatewaySettings(Uri IdentityUrl, ConfigurationOptions Redis, string PublicOrigin, string CookieDomain, IPNetwork TrustedProxy)
 {
+    /// <summary>O pedido veio pelo endereço público? Maiúsculas, porta e ponto final não mudam o host.</summary>
+    public bool IsPublicHost(HostString host) => host.Host.TrimEnd('.').Equals(new Uri(PublicOrigin).IdnHost, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Valor ausente ou inválido lança <see cref="InvalidOperationException"/> com o nome da variável, nunca o valor.</summary>
     public static GatewaySettings Load(IConfiguration configuration)
     {
