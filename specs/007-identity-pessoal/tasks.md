@@ -376,7 +376,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: o `(login)` tira o `X-Real-IP` do cliente e responde `400` a `Connection` que cite `X-Auth-`; conferir os dois no eco, com o `Connection` também em duas linhas.
 - Requisito: a versão mínima do Caddy é a 2.11.9, que descarta nomes de cabeçalho com `_` e `.`; conferir com `caddy version` antes do `reload`.
 - Requisito: nenhum `trusted_proxies` no Caddy, porque com ele o `X-Forwarded-Host` do cliente entra na conferência do `Origin` (ADR-27 §2.8). Conferir com um `POST` que mande `X-Forwarded-Host` e `Origin` de outro endereço: `403`.
-- Requisito: no Planner, conferir que nenhum `GET` muda dado, porque o `/verificar` só barra envio e WebSocket vindos de outro subdomínio (ADR-27 §4), e que nenhuma resposta libera outra origem por CORS. Conferir também, com o Caddy de verdade: salvar pelo navegador funciona, e um `POST` com `Origin` de outro subdomínio dá `403`.
+- Requisito: no Planner, conferir que nenhum `GET` muda dado, porque o `/verificar` só barra envio e WebSocket vindos de outro subdomínio (ADR-27 §4), e que nenhuma resposta libera outra origem por CORS. Toda página dele responde com `frame-ancestors 'self'`, posto pelo projeto ou pelo Caddy, para outro subdomínio não a abrir dentro da sua e induzir um clique. Conferir também, com o Caddy de verdade: salvar pelo navegador funciona, e um `POST` com `Origin` de outro subdomínio dá `403`.
 - Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. É o que diz a tabela da ADR-27 §2.8.
 - Status: todo
 
@@ -386,7 +386,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-018
 - Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
 - Requisito: como na T-018, o Grafana e a Forca reconhecem a pessoa pelo `X-Auth-UserId`, nunca pelo `X-Auth-Email` nem pelo `X-Auth-User`. No Grafana, ele é o usuário do `auth.proxy`; conferir que trocar o e-mail da conta não cria outra e que uma conta nova com o e-mail antigo não entra na de antes.
-- Requisito, em cada um: conferir que nenhum `GET` muda dado e que nenhuma resposta libera outra origem por CORS, como na T-018. Isso inclui o `/logout`. No Kuma e no Grafana, conferir que o WebSocket abre pelo navegador e que, com `Origin` de outro subdomínio, dá `403`. Na Forca, o mesmo em `/ops*` e `/api/admin/*`; se a página do jogo, em outro endereço, chamar essas rotas, a chamada para de funcionar.
+- Requisito, em cada um: conferir que nenhum `GET` muda dado e que nenhuma resposta libera outra origem por CORS, como na T-018. Isso inclui o `/logout`. O `frame-ancestors 'self'` da T-018 também vale aqui. No Kuma e no Grafana, conferir que o WebSocket abre pelo navegador e que, com `Origin` de outro subdomínio, dá `403`. Na Forca, o mesmo em `/ops*` e `/api/admin/*`; se a página do jogo, em outro endereço, chamar essas rotas, a chamada para de funcionar.
 - Status: todo
 
 ### T-020 — Aposentar o antigo
