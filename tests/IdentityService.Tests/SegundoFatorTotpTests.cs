@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using IdentityService.Modules.M01Login.SegundoFator;
+using IdentityService.Tests.Fixtures;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -100,6 +101,15 @@ public class SegundoFatorTotpTests
         Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(first[..10], Account));
         first[^1] ^= 1;
         Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(first, Account));
+    }
+
+    [Fact]
+    public void Codigo_do_auxiliar_sobrevive_a_virada_do_passo_no_relogio_real()
+    {
+        var last = DateTimeOffset.FromUnixTimeSeconds(30 * 60_000_000 - 1); // o passo vira um segundo depois
+        var code = Totp.Compute(Secret, SegundoFator.ProximoPasso(last, stopped: false, lastStep: 0));
+        Assert.NotNull(Totp.Match(Secret, code, last, 0));
+        Assert.NotNull(Totp.Match(Secret, code, last.AddSeconds(1), 0));
     }
 
     [Theory]

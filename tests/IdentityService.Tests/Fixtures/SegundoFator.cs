@@ -11,7 +11,7 @@ namespace IdentityService.Tests.Fixtures;
 
 /// <summary>
 /// Segundo passo do login nos testes, pelas rotas de verdade: cadastra o segundo fator na primeira vez e usa o código
-/// nas seguintes. Um passo TOTP não vale duas vezes, então com o relógio parado cabem três entradas por conta.
+/// nas seguintes. Um passo TOTP não vale duas vezes: cabem três entradas por conta com o relógio parado e duas com o real.
 /// </summary>
 public static class SegundoFator
 {
@@ -47,10 +47,17 @@ public static class SegundoFator
         }
 
         var (key, last) = Aparelhos[email];
-        var step = Math.Max((now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds() / 30 - 1, last + 1);
+        var step = ProximoPasso(now ?? DateTimeOffset.UtcNow, stopped: now != null, last);
         Aparelhos[email] = (key, step);
         return await PostAsync(client, enroll ? "confirm" : "verify", new { mfa_token = token, code = Totp.Compute(key, step) });
     }
+
+    /// <summary>
+    /// Passo do próximo código. Com o relógio parado, começa no anterior ao atual, e cabem três. Com o real, começa no atual,
+    /// que ainda serve se o passo virar antes de o servidor conferir, e cabem dois.
+    /// </summary>
+    public static long ProximoPasso(DateTimeOffset now, bool stopped, long lastStep) =>
+        Math.Max(now.ToUnixTimeSeconds() / 30 - (stopped ? 1 : 0), lastStep + 1);
 
     /// <summary>Um IP por pedido, para o limite por IP não misturar testes; <paramref name="ip"/> fixa o endereço.</summary>
     public static Task<HttpResponseMessage> PostAsync(HttpClient client, string route, object body, string? ip = null)
