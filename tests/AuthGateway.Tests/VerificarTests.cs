@@ -692,6 +692,7 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         Relogio.Advance(TimeSpan.FromMinutes(20));
         var (chegou, soltar) = Segurar(momento);
         using var fechar = new CancellationTokenSource();
+        Ponte.PrazoReal = true; // a desistência chega à chamada ao Identity
         var primeira = VerificarAsync(navegador, ct: fechar.Token);
         await chegou;
         var segunda = VerificarAsync(navegador);

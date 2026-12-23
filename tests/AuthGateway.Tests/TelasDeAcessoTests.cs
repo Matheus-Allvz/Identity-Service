@@ -241,6 +241,7 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         var (url, tela) = await AbrirCadastroAsync(navegador);
         var codigo = Codigo(Admin);
         using var fechar = new CancellationTokenSource();
+        Ponte.PrazoReal = true; // a desistência chega à chamada ao Identity
         Ponte.Depois = async rota =>
         {
             if (!rota.EndsWith("/mfa/confirm"))
@@ -754,6 +755,7 @@ public class TelasDeAcessoTests(TestcontainersFixture fixture) : TelasTests(fixt
         var login = Gateway.Services.GetRequiredService<PendingLogins>().Find(pedido)!;
         var codigo = Codigo(Admin);
         using var fechar = new CancellationTokenSource();
+        Ponte.PrazoReal = true; // a desistência chega à chamada ao Identity
         Ponte.Depois = async rota =>
         {
             if (!rota.EndsWith("/mfa/confirm"))

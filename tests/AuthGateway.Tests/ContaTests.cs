@@ -549,6 +549,7 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
         var (navegador, tela) = await AbrirTelaAsync(rota);
         var campos = await CertoAsync(rota);
         using var fechar = new CancellationTokenSource();
+        Ponte.PrazoReal = true; // a desistência chega à chamada ao Identity
         Ponte.Depois = async chamada =>
         {
             if (!chamada.EndsWith(Acao(rota)))

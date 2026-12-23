@@ -9,6 +9,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -49,7 +50,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     public virtual async Task InitializeAsync()
     {
         await fixture.CleanDatabaseAsync();
-        Redis = await ConnectionMultiplexer.ConnectAsync(fixture.GetRedisConnectionString() + ",allowAdmin=true");
+        Redis = await ConnectionMultiplexer.ConnectAsync(fixture.GetRedisConnectionString() + ",allowAdmin=true,syncTimeout=60000,asyncTimeout=60000");
         await Redis.GetServers()[0].FlushDatabaseAsync();
 
         Identity = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
@@ -100,6 +101,14 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
                 s.AddSingleton<IStartupFilter>(Desistencias);
                 s.AddSingleton<IGatewaySessions>(p => new SessoesComPausa(ActivatorUtilities.CreateInstance<GatewaySessions>(p), Pausa));
                 s.AddHttpClient(nameof(IIdentityClient)).ConfigurePrimaryHttpMessageHandler(() => Ponte);
+                s.AddTransient<IIdentityClient>(p => ActivatorUtilities.CreateInstance<IdentityClient>(p,
+                    new ClienteSemPressa(p.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IIdentityClient)), Ponte)));
+                if (redis == null)
+                {
+                    // O prazo de 1 s do gateway só vale nos testes que trazem o próprio Redis.
+                    s.AddSingleton<IConnectionMultiplexer>(Redis);
+                    s.AddDataProtection().PersistKeysToStackExchangeRedis(Redis, "gw:dataprotection");
+                }
             });
         });
         gateway.UseKestrel(o => o.Listen(escuta ?? IPAddress.Loopback, 0));
@@ -274,6 +283,12 @@ public sealed class PonteDoIdentity : DelegatingHandler
     public Func<string, bool> Fora { get; set; } = _ => false;
     public bool Lenta { get; set; }
 
+    /// <summary>
+    /// Os prazos do gateway, e a desistência de quem fecha a página, valem. Sem isto, só com <see cref="Lenta"/>: uma máquina
+    /// ocupada passa dos 2 s do EP-51 e derruba teste que não é de prazo.
+    /// </summary>
+    public bool PrazoReal { get; set; }
+
     /// <summary>Resposta dada no lugar da do Identity; nulo, segue para ele.</summary>
     public Func<string, HttpContent?> Corpo { get; set; } = _ => null;
 
@@ -314,6 +329,13 @@ public sealed class PonteDoIdentity : DelegatingHandler
             await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
         throw new HttpRequestException("Connection refused");
     }
+}
+
+/// <summary>Espera a resposta da ponte sem o prazo do gateway, salvo se o teste o mede. O corpo volta já lido.</summary>
+public sealed class ClienteSemPressa(HttpClient real, PonteDoIdentity ponte) : HttpClient
+{
+    public override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        real.SendAsync(request, ponte.Lenta || ponte.PrazoReal ? cancellationToken : CancellationToken.None);
 }
 
 /// <summary>Os e-mails que o Identity mandaria: endereço e código. Nada sai do processo.</summary>
