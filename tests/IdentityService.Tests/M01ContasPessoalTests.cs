@@ -1583,18 +1583,23 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
         var other = await InsertUserAsync("Outro", "outro@example.test", "SUSPENDED", "PLATFORM_ADMIN"); // não conta
         var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        // Com troca de senha pendente também não conta. A própria conta ninguém muda: só ele chega a pedir a do último.
+        var pending = await InsertUserAsync("Pendente", "pendente@example.test", role: "PLATFORM_ADMIN");
+        await ExecSqlAsync($"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = now() + interval '1 day' WHERE id = '{pending}'");
         await using var factory = CreateFactory();
-        var client = ClientFor(factory, admin);
+        var (client, pendingClient) = (ClientFor(factory, admin), ClientFor(factory, pending));
         var before = await ScalarAsync(AccountsAndSessions);
 
-        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
-
-        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
-        Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+        foreach (var (actor, status) in new[] { (pendingClient, "SUSPENDED"), (client, "SUSPENDED"), (client, "ACTIVE") })
+        {
+            var refused = await SetStatusAsync(actor, admin, status);
+            Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+            Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
+        }
 
         // Conta comum e reativação seguem livres; travado conta como ativo, e então dá para suspender.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "ACTIVE")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE")).StatusCode);
         await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{admin}'");
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
@@ -1616,9 +1621,11 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
             return Guid.Parse((await ReadAsync(created)).GetProperty("id").GetString()!);
         }
         var (first, second, third) = (await InviteAdminAsync("a@example.test"), await InviteAdminAsync("b@example.test"), await InviteAdminAsync("c@example.test"));
+        // Convidado não entra; a sessão direta no banco existe só para alguém pedir a suspensão do último, que não é ele mesmo.
+        var firstClient = ClientFor(factory, first);
         var before = await ScalarAsync(AccountsAndSessions);
 
-        var refused = await SetStatusAsync(client, admin, "SUSPENDED");
+        var refused = await SetStatusAsync(firstClient, admin, "SUSPENDED");
 
         Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-009"), (refused.StatusCode, await ErrorCodeAsync(refused)));
         Assert.Equal(before, await ScalarAsync(AccountsAndSessions));
@@ -1631,7 +1638,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         // Com a senha definida, o convidado passa a contar.
         var fourth = await InviteAdminAsync("d@example.test");
         await ExecSqlAsync($"UPDATE user_account SET must_change_password = false, temporary_password_expires_at = NULL WHERE id = '{fourth}'");
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, admin, "SUSPENDED")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(ClientFor(factory, fourth), admin, "SUSPENDED")).StatusCode);
     }
 
     /// <summary>

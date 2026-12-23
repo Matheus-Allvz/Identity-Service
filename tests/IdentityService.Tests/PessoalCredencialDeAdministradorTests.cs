@@ -178,6 +178,42 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
         Assert.NotEqual(antes, await EstadoAsync(alvo));
     }
 
+    // Rodada 3: as rotas que zeram a contagem recusam a própria conta. Se não, quem só tem a sessão erraria 4 vezes, zeraria e
+    // repetiria, sem nunca bloquear a origem.
+    [Theory(Timeout = 120000)]
+    [InlineData("POST", "unlock", null)]
+    [InlineData("PATCH", "status", """{"status":"ACTIVE","reason":"motivo do teste"}""")]
+    [InlineData("PATCH", "status", """{"status":"SUSPENDED","reason":"motivo do teste"}""")]
+    public async Task T014a_ZerarAPropriaContagem_409_EAOrigemTerminaBloqueada(string metodo, string rota, string? corpo)
+    {
+        const string atacante = "203.0.113.7";
+        var (id, token) = await AgenteAsync();
+        await AgenteAsync(); // outro administrador ativo: a recusa é por ser a própria conta, não por ser o último
+        var alvo = await CriarAsync("PLATFORM_ADMIN");
+        var codigosErrados = _factory.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        await codigosErrados.StringSetAsync($"mfa:wrong:{id}", 7, TimeSpan.FromHours(1));
+
+        for (var i = 1; i <= 8; i++)
+        {
+            Assert.StartsWith("401 ERR-AUTH-001 ", await AgirAsync(Temporaria, token, alvo, SenhaErrada, atacante));
+            if (i % 4 != 0) continue;
+            var request = new HttpRequestMessage(new HttpMethod(metodo), $"/api/v1/users/{id}/{rota}");
+            if (corpo != null) request.Content = new StringContent(corpo, Encoding.UTF8, "application/json");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await _client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("ERR-CTX-009", await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.StartsWith("401 ERR-AUTH-001 ", await AgirAsync(Temporaria, token, alvo, Senha, atacante));
+        Assert.Equal("5:ACTIVE", await SqlAsync($"SELECT failed_login_attempts || ':' || status FROM user_account WHERE id = '{id}'"));
+        Assert.Equal("7", (string?)await codigosErrados.StringGetAsync($"mfa:wrong:{id}"));
+        Assert.Equal("0", await SqlAsync("SELECT count(*) FROM auth_audit_log WHERE event_type IN ('USER_UNLOCKED', 'USER_STATUS_CHANGED')"));
+
+        // A sessão continua, e de outra origem a senha certa vale.
+        Assert.Equal("200", await AgirAsync(Temporaria, token, alvo, Senha, "198.51.100.20"));
+    }
+
     [Theory(Timeout = 120000)]
     [InlineData(Temporaria)]
     [InlineData(SegundoFatorDele)]

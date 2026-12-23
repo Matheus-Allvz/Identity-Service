@@ -987,7 +987,7 @@
         "tags": ["Governança"],
         "operationId": "unlockUser",
         "summary": "Desbloquear usuário",
-        "description": "Só `PLATFORM_ADMIN`. `LOCKED` vira `ACTIVE`; as falhas de login e os bloqueios de todas as origens, `locked_until` e os códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
+        "description": "Só `PLATFORM_ADMIN`, e não na própria conta (`409`): espere 15 minutos, entre por outra rede ou use o comando `recuperar-conta`. `LOCKED` vira `ACTIVE`; as falhas de login e os bloqueios de todas as origens, `locked_until` e os códigos errados do segundo fator são zerados; `SUSPENDED` continua `SUSPENDED`; conta excluída: 404. Não revoga sessões. Idempotente.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "responses": {
@@ -995,7 +995,8 @@
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão" },
-          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente ou excluída" }
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente ou excluída" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta" }
         }
       }
     },
@@ -1021,7 +1022,7 @@
         "tags": ["Governança"],
         "operationId": "setUserStatus",
         "summary": "Suspender ou reativar um utilizador",
-        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. O último `PLATFORM_ADMIN` ativo não pode ser suspenso. As duas mudanças zeram as falhas de login e os bloqueios de todas as origens; reativar zera também a contagem de códigos errados do segundo fator.",
+        "description": "Só `PLATFORM_ADMIN`. A suspensão revoga todas as sessões e derruba o access token do usuário na hora. Ninguém suspende nem reativa a própria conta, e o último `PLATFORM_ADMIN` ativo não pode ser suspenso (`409`). As duas mudanças zeram as falhas de login e os bloqueios de todas as origens; reativar zera também a contagem de códigos errados do segundo fator.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusChangeRequest" } } } },
@@ -1031,7 +1032,7 @@
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
-          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` último `PLATFORM_ADMIN` ativo" }
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` a própria conta ou o último `PLATFORM_ADMIN` ativo" }
         }
       }
     },

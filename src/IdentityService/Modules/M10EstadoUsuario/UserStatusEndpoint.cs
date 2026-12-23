@@ -42,6 +42,12 @@ public static class UserStatusEndpoint
 
         var targetStatus = Enum.Parse<UserStatus>(statusStr);
 
+        // As duas mudanças zeram a contagem de senhas erradas, e a própria conta não a zera (ADR-27 §2.5), como no destravamento.
+        if (targetUserId == authContext.UserId)
+        {
+            throw ProtectionRules.Refuse("self_target");
+        }
+
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
 
