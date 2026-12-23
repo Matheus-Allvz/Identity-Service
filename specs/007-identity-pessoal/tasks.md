@@ -248,6 +248,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
 - Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
 - Requisito: `CheckedAt` é a hora de início da chamada ao EP-51. Testar recusa com 401 e com 403.
+- Requisito: a tela "sem acesso" sai no domínio do projeto, então o estilo, os links e a CSP dela usam o endereço público do gateway.
+- Requisito: o portal e `/entrar` passam pela mesma conferência de 60 s do `/verificar`, para quem foi suspenso não seguir vendo a lista.
+- Requisito: todo bloco do Caddy que use `(login)` exige o certificado de cliente da Cloudflare; sem ele, um acesso direto chega sem `CF-Connecting-IP` e recebe `400`.
 - Gate: padrão.
 - Status: todo
 
@@ -261,6 +264,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
 - Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
 - Requisito: decidir pelo `code` do erro (ver T-012b); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: toda tela nova que recebe senha, código ou e-mail entra no limite de envios (`IsLogin`, em `Program.cs`).
 - Requisito: a tela impede o envio duplo do `confirm`, porque só a primeira resposta traz os códigos de recuperação.
 - Gate: padrão.
 - Status: todo
@@ -310,6 +314,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
   - um cliente bloqueado não barra outro.
 - Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
+- Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
