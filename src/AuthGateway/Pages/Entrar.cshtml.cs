@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.Primitives;
 
 namespace AuthGateway.Pages;
 
@@ -19,13 +20,14 @@ public class EntrarModel(
     public string? Email { get; private set; }
     public bool FaltaUmaEtapa { get; private set; }
 
-    private string? Voltar => Request.Query["voltar"];
+    private StringValues Voltar => Request.Query["voltar"];
     private IPAddress ClientIp => HttpContext.Connection.RemoteIpAddress!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct) =>
         SessionCookie.Read(Request) is { } cookie && await sessions.GetAsync(cookie, ct) is { } session ? Follow(session) : Page();
 
-    // Sem o cancelamento do pedido: quem fecha a aba no meio não deixa para trás uma sessão aberta no Identity.
+    // As chamadas não são canceladas se a pessoa fechar a página: a resposta do login traz os tokens, e sem eles não dá para
+    // encerrar a sessão que o Identity já abriu. Quem confere se ainda há alguém esperando é o OpenAsync.
     public async Task<IActionResult> OnPostAsync()
     {
         var valid = await antiforgery.IsRequestValidAsync(HttpContext);
@@ -74,6 +76,8 @@ public class EntrarModel(
         GatewaySession? previous = null;
         try
         {
+            // Página fechada no meio: ninguém receberia o cookie. O catch encerra a sessão do Identity, e a anterior continua.
+            HttpContext.RequestAborted.ThrowIfCancellationRequested();
             if (SessionCookie.Read(Request) is { } oldCookie)
             {
                 previous = await sessions.GetAsync(oldCookie, CancellationToken.None);
@@ -99,9 +103,13 @@ public class EntrarModel(
         return Follow(session);
     }
 
-    /// <summary>O destino pedido, se for de um projeto da pessoa; senão, o portal, com aviso se havia um pedido.</summary>
+    /// <summary>
+    /// O destino pedido, se for um só e de um projeto da pessoa; senão, o portal, com aviso se havia um pedido.
+    /// </summary>
     private RedirectResult Follow(GatewaySession session) =>
-        string.IsNullOrEmpty(Voltar) ? Redirect("/") : Redirect(ReturnUrl.Resolve(Voltar, session.Projects)?.AbsoluteUri ?? "/?aviso=endereco");
+        StringValues.IsNullOrEmpty(Voltar)
+            ? Redirect("/")
+            : Redirect(ReturnUrl.Resolve(Voltar.Count == 1 ? Voltar[0] : null, session.Projects)?.AbsoluteUri ?? "/?aviso=endereco");
 
     /// <summary>Uma resposta só para senha errada e conta inexistente, travada, bloqueada ou suspensa (AC-002.4).</summary>
     private PageResult RejectCredentials() =>

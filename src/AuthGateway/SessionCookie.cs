@@ -5,7 +5,13 @@ public static class SessionCookie
 {
     private const string Name = "__Secure-ma_sessao";
 
-    public static string? Read(HttpRequest request) => request.Cookies[Name];
+    /// <summary>
+    /// Lido do cabeçalho porque o <c>Request.Cookies</c> ignora maiúsculas: outro subdomínio plantaria <c>__secure-ma_sessao</c>,
+    /// que o navegador não protege, e ele tomaria o lugar do verdadeiro.
+    /// </summary>
+    public static string? Read(HttpRequest request) => request.Headers.Cookie
+        .SelectMany(header => (header ?? "").Split(';', StringSplitOptions.TrimEntries))
+        .FirstOrDefault(cookie => cookie.StartsWith(Name + "=", StringComparison.Ordinal))?[(Name.Length + 1)..];
 
     public static void Write(HttpResponse response, GatewaySettings settings, string value)
     {

@@ -34,7 +34,8 @@ public class Program
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IConnectionMultiplexer>(redis);
         builder.Services.AddSingleton<IGatewaySessions, GatewaySessions>();
-        builder.Services.AddHttpClient<IIdentityClient, IdentityClient>(c => (c.BaseAddress, c.Timeout) = (settings.IdentityUrl, Timeout.InfiniteTimeSpan))
+        builder.Services.AddHttpClient<IIdentityClient, IdentityClient>(c =>
+                (c.BaseAddress, c.Timeout, c.MaxResponseContentBufferSize) = (settings.IdentityUrl, Timeout.InfiniteTimeSpan, 1024 * 1024))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
             .RemoveAllLoggers(); // quatro linhas por chamada; o que interessa o IdentityClient registra
         // Nome fixo: por padrão ele sai da pasta do serviço, e mudá-la invalidaria os formulários abertos.

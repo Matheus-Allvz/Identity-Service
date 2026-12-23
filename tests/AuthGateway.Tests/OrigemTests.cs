@@ -1,3 +1,4 @@
+using System.Net;
 using IdentityService.Tests.Fixtures;
 using Xunit;
 
@@ -53,6 +54,14 @@ public class OrigemTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         var navegador = Abrir(gateway: gateway);
         Assert.Equal(400, (await navegador.GetAsync("/entrar")).Status);
         Assert.Equal(200, (await navegador.GetAsync("/health")).Status);
+    }
+
+    [Fact]
+    public async Task Rede_do_proxy_em_ipv4_vale_quando_a_escuta_e_em_ipv6()
+    {
+        // A conexão chega como ::ffff:127.0.0.1.
+        await using var gateway = SubirGateway(escuta: IPAddress.IPv6Any);
+        Assert.Equal(200, (await Abrir(gateway: gateway).GetAsync("/entrar")).Status);
     }
 
     [Fact]

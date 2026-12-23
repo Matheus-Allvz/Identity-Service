@@ -69,7 +69,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
         await Redis.DisposeAsync();
     }
 
-    protected WebApplicationFactory<Program> SubirGateway(string? redis = null, string trustedProxy = "127.0.0.1/32")
+    protected WebApplicationFactory<Program> SubirGateway(string? redis = null, string trustedProxy = "127.0.0.1/32", IPAddress? escuta = null)
     {
         var gateway = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -89,7 +89,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
                 s.AddHttpClient(nameof(IIdentityClient)).ConfigurePrimaryHttpMessageHandler(() => Ponte);
             });
         });
-        gateway.UseKestrel(o => o.Listen(IPAddress.Loopback, 0));
+        gateway.UseKestrel(o => o.Listen(escuta ?? IPAddress.Loopback, 0));
         gateway.StartServer();
         return gateway;
     }
@@ -100,7 +100,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
     protected static HttpClient Cliente(WebApplicationFactory<Program> gateway) =>
         new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
         {
-            BaseAddress = new Uri(gateway.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single())
+            BaseAddress = new Uri(gateway.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single().Replace("[::]", "127.0.0.1"))
         };
 
     protected async Task CriarContaAsync(Guid id, string email, Action<UserAccount>? ajuste = null)
@@ -198,7 +198,7 @@ public sealed partial class Navegador(HttpClient http, string ip)
     public async Task<Pagina> SairAsync() =>
         await PostAsync("/sair", new() { [Token] = LerToken(await GetAsync("/")) });
 
-    public async Task<Pagina> EnviarAsync(HttpRequestMessage pedido, params (string Nome, string Valor)[] cabecalhos)
+    public async Task<Pagina> EnviarAsync(HttpRequestMessage pedido, (string Nome, string Valor)[] cabecalhos, CancellationToken ct = default)
     {
         if (ip != "")
             pedido.Headers.TryAddWithoutValidation("X-Real-IP", ip);
@@ -207,7 +207,7 @@ public sealed partial class Navegador(HttpClient http, string ip)
         if (Cookies.Count > 0)
             pedido.Headers.Add("Cookie", string.Join("; ", Cookies.Select(c => $"{c.Key}={c.Value}")));
 
-        var resposta = await http.SendAsync(pedido);
+        var resposta = await http.SendAsync(pedido, ct);
         if (resposta.Headers.TryGetValues("Set-Cookie", out var novos))
         {
             foreach (var novo in novos)
@@ -233,10 +233,15 @@ public sealed class PonteDoIdentity : DelegatingHandler
     public Func<string, bool> Fora { get; set; } = _ => false;
     public bool Lenta { get; set; }
 
+    /// <summary>Resposta dada no lugar da do Identity; nulo, segue para ele.</summary>
+    public Func<string, HttpContent?> Corpo { get; set; } = _ => null;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var rota = request.RequestUri!.AbsolutePath;
         Pedidos.Enqueue((rota, request.Headers.TryGetValues("X-Forwarded-For", out var ips) ? ips.ToArray() : []));
+        if (Corpo(rota) is { } corpo)
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = corpo };
         if (!Fora(rota))
             return await base.SendAsync(request, cancellationToken);
         if (Lenta)

@@ -75,9 +75,9 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.DoesNotContain("Não foi possível abrir", (await navegador.GetAsync("/")).Html);
     }
 
-    private static async Task<(int, string?)> StatusEDestinoAsync(Navegador navegador, string url)
+    private static async Task<(int, string?)> StatusEDestinoAsync(Navegador navegador, string url, params (string, string)[] cabecalhos)
     {
-        var pagina = await navegador.GetAsync(url);
+        var pagina = await navegador.GetAsync(url, cabecalhos);
         return (pagina.Status, pagina.Destino);
     }
 
@@ -113,6 +113,17 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Equal(senhaErrada, await TelaAsync(Email, new string('a', 200)));
         Assert.Equal(senhaErrada, await TelaAsync("isto-nao-e-email", Senha));
         Assert.Empty(SessoesNoRedis());
+    }
+
+    [Fact]
+    public async Task Voltar_repetido_conta_como_invalido()
+    {
+        await CriarProjetoAsync("planner", "Planner", Planner);
+        var navegador = Abrir();
+        var url = $"/entrar?voltar={Uri.EscapeDataString(Destino)}&voltar={Uri.EscapeDataString(Destino)}";
+        var login = await navegador.PostAsync(url, Navegador.Campos(await navegador.GetAsync(url), Email, Senha));
+        Assert.Equal((302, "/?aviso=endereco"), (login.Status, login.Destino));
+        Assert.Equal((302, "/?aviso=endereco"), await StatusEDestinoAsync(navegador, url));
     }
 
     [Fact]
@@ -211,7 +222,115 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Equal(0, await SessoesNoIdentityAsync());
     }
 
+    [Theory]
+    [InlineData("/login")]
+    [InlineData("/me/projects")]
+    public async Task Fechar_a_pagina_no_meio_do_login_nao_deixa_sessao_aberta(string momento)
+    {
+        // Quem já tinha uma sessão continua com ela: o cookie novo nunca chegou.
+        var navegador = Abrir();
+        var formulario = Navegador.Campos(await navegador.GetAsync("/entrar"), Email, Senha);
+        await EnviarAsync(navegador, formulario);
+        var anterior = SessoesNoRedis();
+        Ponte.Pedidos.Clear();
+
+        using var fechar = new CancellationTokenSource();
+        Ponte.Fora = rota =>
+        {
+            if (rota.EndsWith(momento))
+            {
+                fechar.Cancel();
+                Thread.Sleep(500); // o tempo de o gateway perceber a conexão fechada
+            }
+
+            return false;
+        };
+        var pedido = new HttpRequestMessage(HttpMethod.Post, "/entrar") { Content = new FormUrlEncodedContent(formulario) };
+        pedido.Headers.Add("Origin", Publico);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => navegador.EnviarAsync(pedido, [], fechar.Token));
+
+        Assert.True(await EsperarAsync(async () => Ponte.Pedidos.Any(p => p.Rota.EndsWith("/logout")) && await SessoesNoIdentityAsync() == 1),
+            "a sessão aberta no Identity não foi encerrada");
+        Assert.Equal(anterior, SessoesNoRedis());
+        Assert.Equal(200, (await navegador.GetAsync("/")).Status);
+    }
+
+    private static async Task<bool> EsperarAsync(Func<Task<bool>> condicao)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            if (await condicao())
+                return true;
+            await Task.Delay(100);
+        }
+
+        return false;
+    }
+
+    /// <summary>Corpo sem fim conhecido, que conta o quanto foi lido.</summary>
+    private sealed class CorpoEnorme : Stream
+    {
+        public long Lidos { get; private set; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (Lidos >= 50_000_000)
+                return 0;
+            Array.Fill(buffer, (byte)' ', offset, count);
+            Lidos += count;
+            return count;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("/login")]
+    [InlineData("/me/projects")]
+    public async Task Resposta_ilegivel_do_identity_conta_como_fora_do_ar(string rota)
+    {
+        const string projetoNulo = """{"user":{"id":"7d3c5a52-6f0e-4a39-9a0e-0c1d2e3f4a5b","email":"a@exemplo.test","name":"A","platform_role":"NONE"},"projects":[null]}""";
+        var enorme = new CorpoEnorme();
+        var charset = new StringContent("{}");
+        charset.Headers.Remove("Content-Type");
+        charset.Headers.TryAddWithoutValidation("Content-Type", "application/json; charset=nao-existe");
+        foreach (var corpo in new HttpContent[] { charset, new StreamContent(enorme), new StringContent("<html>"), new StringContent("null"), new ByteArrayContent([0xff, 0xfe]), new StringContent(projetoNulo) })
+        {
+            Ponte.Corpo = r => r.EndsWith(rota) ? corpo : null;
+            var navegador = Abrir();
+            var tela = await navegador.EntrarAsync(Email, Senha);
+            Assert.Equal(503, tela.Status);
+            Assert.DoesNotContain(Navegador.Sessao, navegador.Cookies.Keys);
+        }
+
+        Assert.InRange(enorme.Lidos, 1, 2_000_000);
+        Assert.Empty(SessoesNoRedis());
+        Assert.Equal(0, await SessoesNoIdentityAsync());
+    }
+
     // ---- sessão ----
+
+    [Theory]
+    [InlineData("__secure-ma_sessao=plantado")]
+    [InlineData("__SECURE-MA_SESSAO=\"plantado")]
+    [InlineData("x__Secure-ma_sessao=plantado")]
+    public async Task Cookie_plantado_com_outra_grafia_nao_toma_o_lugar_do_verdadeiro(string plantado)
+    {
+        var navegador = Abrir();
+        await navegador.EntrarAsync(Email, Senha);
+        var verdadeiro = $"{Navegador.Sessao}={navegador.Cookies[Navegador.Sessao]}";
+        navegador.Cookies.Clear();
+        foreach (var cookies in new[] { $"{plantado}; {verdadeiro}", $"{verdadeiro}; {plantado}" })
+            Assert.Equal(200, (await navegador.GetAsync("/", ("Cookie", cookies))).Status);
+        Assert.Equal((302, "/entrar"), await StatusEDestinoAsync(navegador, "/", ("Cookie", plantado)));
+    }
 
     [Fact]
     public async Task Redis_guarda_so_o_hash_do_cookie()
@@ -369,6 +488,27 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Equal("ADMIN", Assert.Single(sessao.Projects).Role);
         Assert.Equal(Relogio.GetUtcNow(), sessao.CheckedAt);
         Assert.Equal(Relogio.GetUtcNow().AddMinutes(15), sessao.AccessExpiresAt);
+    }
+
+    [Fact]
+    public async Task Projeto_com_endereco_invalido_fica_fora_da_lista_sem_derrubar_os_outros()
+    {
+        string[] invalidos = ["\"/marca-relativa\"", "\"http://marca.exemplo.test\"", "\"javascript:alert('marca')\"", "\"https://\"", "\"\"", "null"];
+        var projetos = invalidos.Select((url, i) => $$"""{"slug":"ruim-{{i}}","name":"Ruim","url":{{url}},"icon":"","role":"USER"}""")
+            .Append($$"""{"slug":"planner","name":"Planner","url":"{{Planner}}","icon":"","role":"USER"}""");
+        var corpo = $$"""{"user":{"id":"{{UserId}}","email":"{{Email}}","name":"Pessoa Teste","platform_role":"NONE"},"projects":[{{string.Join(',', projetos)}}]}""";
+        Ponte.Corpo = rota => rota.EndsWith("/me/projects") ? new StringContent(corpo) : null;
+
+        var navegador = Abrir();
+        var login = await navegador.EntrarAsync(Email, Senha, Destino);
+        Assert.Equal((302, Destino), (login.Status, login.Destino));
+        var portal = await navegador.GetAsync("/");
+        Assert.Equal(200, portal.Status);
+        Assert.Contains("Planner", portal.Html);
+        Assert.DoesNotContain("Ruim", portal.Html);
+        for (var i = 0; i < invalidos.Length; i++)
+            Assert.Contains(Logs.Linhas, l => l.StartsWith("Warning") && l.Contains($"ruim-{i}"));
+        Assert.DoesNotContain(Logs.Linhas, l => l.Contains("marca"));
     }
 
     [Fact]

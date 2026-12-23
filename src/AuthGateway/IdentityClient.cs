@@ -51,7 +51,8 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     private sealed record TokenBody(string AccessToken, int ExpiresIn, string RefreshToken);
     private sealed record MfaBody(bool MfaRequired = false);
     private sealed record UserBody(Guid Id, string Email, string Name, string PlatformRole);
-    private sealed record ProjectsBody(UserBody User, List<ProjectView> Projects);
+    private sealed record ProjectsBody(UserBody User, List<ProjectBody> Projects);
+    private sealed record ProjectBody(string Slug, string Name, string Icon, string Role, string? Url = null);
     private sealed record ProblemBody(string? Code = null);
 
     public Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct)
@@ -65,7 +66,20 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
         SendAsync(HttpMethod.Get, "/api/v1/auth/me/projects", null, accessToken, clientIp, 2, json =>
         {
             var (user, projects) = Read<ProjectsBody>(json);
-            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", projects);
+            var valid = new List<ProjectView>();
+            foreach (var project in projects)
+            {
+                if (Uri.TryCreate(project.Url, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps)
+                {
+                    valid.Add(new(project.Slug, project.Name, url, project.Icon, project.Role));
+                }
+                else
+                {
+                    logger.LogWarning("Projeto {Slug} fora da lista: o endereço cadastrado não é https absoluto.", project.Slug);
+                }
+            }
+
+            return new Account(user.Id, user.Email, user.Name, user.PlatformRole == "PLATFORM_ADMIN", valid);
         }, ct);
 
     public Task<IdentityResult<SessionTokens>> RefreshAsync(string refreshToken, IPAddress clientIp, CancellationToken ct)
@@ -126,8 +140,9 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
             reason = $"respondeu {(int)response.StatusCode}";
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            // Qualquer falha: uma resposta que não dá para ler (corpo grande demais, charset ou JSON inválido) vale como nenhuma.
             // Só o tipo: a mensagem do JsonException pode citar o conteúdo.
             reason = ex.GetType().Name;
         }
