@@ -60,11 +60,13 @@ public static class LoginEndpoint
         httpContext.Response.Headers.Pragma = "no-cache";
 
         // ADR-27 §2.6: quem tem segundo fator, e o administrador, que é obrigado a ter, ainda não entrou. O contador de
-        // falhas continua como está e não há LOGIN_SUCCESS: senão a senha certa daria novas tentativas de código.
+        // falhas continua como está e não há LOGIN_SUCCESS: senão a senha certa daria novas tentativas de código. A senha certa
+        // fica na auditoria já aqui, porque não há como saber se a pessoa vai desistir.
         if (user.MfaEnabledAt != null || user.PlatformRole == PlatformRole.PLATFORM_ADMIN)
         {
             var token = await httpContext.RequestServices.GetRequiredService<MfaTokenStore>().IssueAsync(user);
-            await dbContext.SaveChangesAsync(cancellationToken); // a trava vencida que a senha certa desfez
+            auditLog.Append(AuditEventType.LOGIN_MFA_REQUIRED, user.Id, null, null, null);
+            await dbContext.SaveChangesAsync(cancellationToken); // com a trava vencida que a senha certa desfez
             await tx.CommitAsync(cancellationToken);
             return Results.Ok(new { mfa_required = true, mfa_token = token, enroll = user.MfaEnabledAt == null });
         }
