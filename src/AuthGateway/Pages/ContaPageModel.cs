@@ -25,6 +25,9 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
     /// <summary>Os códigos de recuperação recém-criados, mostrados só na resposta do envio.</summary>
     public IReadOnlyList<string>? CodigosDeRecuperacao { get; private set; }
 
+    /// <summary>A senha temporária recém-gerada para outra pessoa, mostrada só na resposta do envio.</summary>
+    public TemporaryPassword? SenhaTemporaria { get; private set; }
+
     /// <summary>O que dizer quando o Identity recusa por excesso de envios.</summary>
     protected virtual string LimitReached => "Muitos envios com código. Espere 15 minutos e tente de novo."
         + (Sessao.MfaEnabled ? " Se continuar, use um código de recuperação." : "");
@@ -101,10 +104,10 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
             }
         }
 
-        // Os códigos, só com a sessão de pé e para quem enviou a senha: ela está no próprio envio ou, no cadastro do aparelho,
-        // no cookie dado por ela. Para onde ir, também para o repetido do envio que encerrou a sessão; no painel, nenhum a
+        // Os códigos e a senha temporária, só com a sessão de pé e para quem enviou a senha: ela está no próprio envio ou, no cadastro
+        // do aparelho, no cookie dado por ela. A temporária de conta comum não pede senha, e o painel exige que ainda administre. Para onde ir, também para o repetido do envio que encerrou a sessão; no painel, nenhum a
         // encerra, e quem deixou de administrar recebe o 403.
-        bool MayRepeat(AccountChange change, ChangeAnswer first, bool entered) => first.RecoveryCodes == null
+        bool MayRepeat(AccountChange change, ChangeAnswer first, bool entered) => first is { RecoveryCodes: null, Password: null }
             ? entered || subject != AccountSubject.Panel
             : entered && changes.Find(cookie!, subject) == change && (subject != AccountSubject.Device || AccountChanges.HasCookie(Request, change));
     }
@@ -123,7 +126,7 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
             AccountChanges.GiveCookie(Response, change);
         }
 
-        CodigosDeRecuperacao = answer.RecoveryCodes;
+        (CodigosDeRecuperacao, SenhaTemporaria) = (answer.RecoveryCodes, answer.Password);
         return answer.Destination is { } destination ? Redirect(destination) : Page();
     }
 

@@ -10,23 +10,20 @@ using Xunit;
 
 namespace AuthGateway.Tests;
 
-/// <summary>O painel de pessoas, <c>/admin/pessoas</c>, e quem tem acesso a cada projeto (REQ-005).</summary>
-[Collection("SharedContainers")]
-public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixture)
+/// <summary>O que os testes do painel de pessoas têm em comum.</summary>
+public abstract class PessoasTests(TestcontainersFixture fixture) : TelasTests(fixture)
 {
-    private const string Lista = "/admin/pessoas", Nova = "/admin/pessoas/nova", Projetos = "/admin/projetos";
-    private const string Api = "/api/v1/users", ApiProjetos = "/api/v1/projects";
-    private const string Ana = "ana@example.test";
+    protected const string Lista = "/admin/pessoas", Nova = "/admin/pessoas/nova", Projetos = "/admin/projetos";
+    protected const string Api = "/api/v1/users", ApiProjetos = "/api/v1/projects";
+    protected const string Ana = "ana@example.test";
 
-    // ---- apoio ----
-
-    private static (string, string)[] Campos(string email = Ana, string nome = "Ana Ação", string papel = "comum", string? senha = null) =>
+    protected static (string, string)[] Campos(string email = Ana, string nome = "Ana Ação", string papel = "comum", string? senha = null) =>
         [("Email", email), ("Nome", nome), ("Papel", papel), .. senha == null ? Array.Empty<(string, string)>() : [("Senha", senha)]];
 
-    private static async Task<Pagina> ConvidarAsync(Navegador navegador, params (string, string)[] campos) =>
+    protected static async Task<Pagina> ConvidarAsync(Navegador navegador, params (string, string)[] campos) =>
         await navegador.PreencherAsync(Nova, await navegador.GetAsync(Nova), campos);
 
-    private async Task<string> CriarPessoaAsync(string email = Ana, string nome = "Ana Ação", Action<UserAccount>? ajuste = null)
+    protected async Task<string> CriarPessoaAsync(string email = Ana, string nome = "Ana Ação", Action<UserAccount>? ajuste = null)
     {
         var id = Guid.NewGuid();
         await CriarContaAsync(id, email, u =>
@@ -37,26 +34,26 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
         return $"{Lista}/{id}";
     }
 
-    private static void Convidada(UserAccount u) => (u.MustChangePassword, u.TemporaryPasswordExpiresAt) = (true, u.CreatedAt.AddHours(1));
+    protected static void Convidada(UserAccount u) => (u.MustChangePassword, u.TemporaryPasswordExpiresAt) = (true, u.CreatedAt.AddHours(1));
 
-    private static void Administradora(UserAccount u)
+    protected static void Administradora(UserAccount u)
     {
         Convidada(u);
         u.PlatformRole = PlatformRole.PLATFORM_ADMIN;
     }
 
-    private async Task<string> CriarProjetoSemAcessoAsync(string slug = "planner", string nome = "Planner", string endereco = Planner, bool ativo = true)
+    protected async Task<string> CriarProjetoSemAcessoAsync(string slug = "planner", string nome = "Planner", string endereco = Planner, bool ativo = true)
     {
         await CriarProjetoAsync(slug, nome, endereco, liberado: false, ativo: ativo);
         await using var db = Fixture.CreateDbContext();
         return $"{Projetos}/{(await db.Projects.SingleAsync(p => p.Slug == slug)).Id}";
     }
 
-    private static string Id(string url) => url.Split('/')[3];
+    protected static string Id(string url) => url.Split('/')[3];
 
-    private static string Remover(string pessoa, string projeto) => $"{pessoa}/projetos/{Id(projeto)}/remover";
+    protected static string Remover(string pessoa, string projeto) => $"{pessoa}/projetos/{Id(projeto)}/remover";
 
-    private async Task LiberarNoBancoAsync(string pessoa, string projeto, ProjectRole papel = ProjectRole.USER)
+    protected async Task LiberarNoBancoAsync(string pessoa, string projeto, ProjectRole papel = ProjectRole.USER)
     {
         await using var db = Fixture.CreateDbContext();
         db.ProjectAccesses.Add(new ProjectAccess
@@ -66,62 +63,67 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
         await db.SaveChangesAsync();
     }
 
-    private Task<int> TirarNoBancoAsync() => ContarAsync(db => db.ProjectAccesses.ExecuteDeleteAsync());
+    protected Task<int> TirarNoBancoAsync() => ContarAsync(db => db.ProjectAccesses.ExecuteDeleteAsync());
 
-    private Task<int> TrocarNoBancoAsync(ProjectRole papel) => ContarAsync(db => db.ProjectAccesses.ExecuteUpdateAsync(s => s.SetProperty(a => a.Role, papel)));
+    protected Task<int> TrocarNoBancoAsync(ProjectRole papel) => ContarAsync(db => db.ProjectAccesses.ExecuteUpdateAsync(s => s.SetProperty(a => a.Role, papel)));
 
-    private async Task<string> PapelAsync(string pessoa, string projeto)
+    protected async Task<string> PapelAsync(string pessoa, string projeto)
     {
         await using var db = Fixture.CreateDbContext();
         return (await db.ProjectAccesses.AsNoTracking().SingleOrDefaultAsync(a => a.UserId == Guid.Parse(Id(pessoa)) && a.ProjectId == Guid.Parse(Id(projeto))))?.Role.ToString() ?? "nenhum";
     }
 
-    private async Task<UserAccount?> LerAsync(string email = Ana)
+    protected async Task<UserAccount?> LerAsync(string email = Ana)
     {
         await using var db = Fixture.CreateDbContext();
         return await db.UserAccounts.AsNoTracking().SingleOrDefaultAsync(u => u.Email == email);
     }
 
-    private Task<int> MudarAsync(string pessoa, Action<UpdateSettersBuilder<UserAccount>> mudanca) =>
+    protected Task<int> MudarAsync(string pessoa, Action<UpdateSettersBuilder<UserAccount>> mudanca) =>
         ContarAsync(db => db.UserAccounts.Where(u => u.Id == Guid.Parse(Id(pessoa))).ExecuteUpdateAsync(mudanca));
 
-    private Task<int> EventosAsync(params AuditEventType[] tipos) => ContarAsync(db => db.AuthAuditLogs.CountAsync(e => tipos.Contains(e.EventType)));
+    protected Task<int> EventosAsync(params AuditEventType[] tipos) => ContarAsync(db => db.AuthAuditLogs.CountAsync(e => tipos.Contains(e.EventType)));
 
-    private static readonly AuditEventType[] DeAcesso =
+    protected static readonly AuditEventType[] DeAcesso =
         [AuditEventType.PROJECT_ACCESS_GRANTED, AuditEventType.PROJECT_ACCESS_ROLE_CHANGED, AuditEventType.PROJECT_ACCESS_REMOVED];
 
-    private static readonly AuditEventType[] Todos =
+    protected static readonly AuditEventType[] Todos =
         [.. DeAcesso, AuditEventType.USER_CREATED, AuditEventType.USER_UPDATED, AuditEventType.INVITE_SENT];
 
-    private static (string, string)[] Liberar(string alvo, string papel = "USER") => [("Acao", "liberar"), ("Alvo", Id(alvo)), ("Papel", papel)];
+    protected static (string, string)[] Liberar(string alvo, string papel = "USER") => [("Acao", "liberar"), ("Alvo", Id(alvo)), ("Papel", papel)];
 
     /// <summary>Os campos da linha deste alvo, como estão na tela, com o papel escolhido.</summary>
-    private static (string, string)[] Trocar(Pagina tela, string alvo, string papel)
+    protected static (string, string)[] Trocar(Pagina tela, string alvo, string papel)
     {
         var visto = Regex.Match(tela.Html, $"name=\"Alvo\" value=\"{Id(alvo)}\">\\s*<input type=\"hidden\" name=\"Visto\" value=\"([^\"]*)\"");
         Assert.True(visto.Success, "o acesso não está na tela");
         return [("Acao", "papel"), ("Alvo", Id(alvo)), ("Papel", papel), ("Visto", visto.Groups[1].Value)];
     }
 
-    private static Task<Pagina> RenomearAsync(Navegador navegador, string url, Pagina tela, string nome) =>
+    protected static Task<Pagina> RenomearAsync(Navegador navegador, string url, Pagina tela, string nome) =>
         navegador.PreencherAsync(url, tela, ("Nome", nome), ("Versao", Valor(tela, "Versao")));
 
-    private static Task<Pagina> ConfirmarAsync(Navegador navegador, string url, Pagina tela) =>
+    protected static Task<Pagina> ConfirmarAsync(Navegador navegador, string url, Pagina tela) =>
         navegador.PreencherAsync(url, tela, ("Visto", Valor(tela, "Visto")));
 
-    private static string Erro(Pagina tela) =>
+    protected static string Erro(Pagina tela) =>
         WebUtility.HtmlDecode(Assert.Single(Regex.Matches(tela.Html, "<p class=\"erro\"[^>]*>([^<]*)</p>")).Groups[1].Value);
 
-    private static string Escolhido(Pagina tela, string id) =>
+    protected static string Escolhido(Pagina tela, string id) =>
         Regex.Match(Regex.Match(tela.Html, $"<select id=\"{id}\".*?</select>", RegexOptions.Singleline).Value, "value=\"([^\"]*)\" selected").Groups[1].Value;
 
-    private static string[] Opcoes(Pagina tela, string id) =>
+    protected static string[] Opcoes(Pagina tela, string id) =>
         [.. Regex.Matches(Regex.Match(tela.Html, $"<select id=\"{id}\".*?</select>", RegexOptions.Singleline).Value, "<option[^>]*>([^<]*)<").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value))];
 
     /// <summary>O item da lista com este nome, sem as marcas.</summary>
-    private static string Item(Pagina tela, string nome) => Regex.Replace(WebUtility.HtmlDecode(Assert.Single(
+    protected static string Item(Pagina tela, string nome) => Regex.Replace(WebUtility.HtmlDecode(Assert.Single(
         Regex.Matches(tela.Html, "<li>.*?</li>", RegexOptions.Singleline), m => WebUtility.HtmlDecode(m.Value).Contains($">{nome}<")).Value), "(?:<[^>]+>|\\s)+", " ");
+}
 
+/// <summary>O painel de pessoas, <c>/admin/pessoas</c>, e quem tem acesso a cada projeto (REQ-005).</summary>
+[Collection("SharedContainers")]
+public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fixture)
+{
     // ---- convidar ----
 
     [Fact]
@@ -1209,8 +1211,6 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
         Assert.Matches("id=\"erro\" role=\"alert\" tabindex=\"-1\" autofocus", paginas[^1].Html);
         // O navegador corta em silêncio no maxlength: acima do limite do Identity, para o excesso virar erro no campo.
         Assert.Matches("<input id=\"nome\"[^>]* maxlength=\"200\"", paginas[1].Html);
-        // O que ainda não tem tela não aparece como botão.
-        Assert.DoesNotContain("Suspender", paginas[2].Texto);
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public abstract class AdminPageModel(IAntiforgery antiforgery, GatewaySettings s
     public const string Projects = "/admin/projetos";
     public const string People = "/admin/pessoas";
 
+    protected const string CheckFirst = " A mudança pode já ter valido: confira antes de repetir.";
     protected const string InvalidName = "Use de 2 a 160 caracteres, sem caracteres invisíveis.";
 
     private static readonly object NotAdminKey = new();
@@ -29,6 +30,9 @@ public abstract class AdminPageModel(IAntiforgery antiforgery, GatewaySettings s
     /// <summary>Todas as contas, menos as excluídas.</summary>
     public IReadOnlyList<Person> Pessoas { get; private set; } = [];
 
+    /// <summary>As contas excluídas que dá para restaurar, depois de <see cref="LoadDeletedAsync"/>.</summary>
+    public IReadOnlyList<DeletedPerson> Excluidas { get; private set; } = [];
+
     /// <summary>O login só volta a endereços fixos: a lista, e não a tela de um projeto ou de uma pessoa.</summary>
     protected override string LoginReturn => Path.StartsWith(People, StringComparison.Ordinal) ? People : Projects;
 
@@ -40,6 +44,8 @@ public abstract class AdminPageModel(IAntiforgery antiforgery, GatewaySettings s
 
     /// <summary>A impressão do que está salvo, para notar a mudança feita por outra pessoa enquanto a tela estava aberta.</summary>
     protected static string VersionOf<T>(T saved) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(saved)));
+
+    protected static string UrlOf(Person person, string? aviso = null) => $"{People}/{person.Id:D}" + (aviso == null ? "" : "?aviso=" + aviso);
 
     protected override Task<IActionResult?> EnterAsync() => EnterAsAdminAsync();
 
@@ -71,7 +77,15 @@ public abstract class AdminPageModel(IAntiforgery antiforgery, GatewaySettings s
         return answer.Value == null ? await WithoutListAsync(answer.Status) : null;
     }
 
-    private async Task<IActionResult> WithoutListAsync(IdentityStatus status)
+    /// <summary>Nulo: as contas estão em <see cref="Excluidas"/>. Senão, a resposta a dar.</summary>
+    protected async Task<IActionResult?> LoadDeletedAsync()
+    {
+        var answer = await Identity.ListDeletedPeopleAsync(Sessao, ClientIp, HttpContext.RequestAborted);
+        Excluidas = answer.Value ?? [];
+        return answer.Value == null ? await WithoutListAsync(answer.Status) : null;
+    }
+
+    protected async Task<IActionResult> WithoutListAsync(IdentityStatus status)
     {
         // Recusado: a sessão caiu, ou o papel mudou, depois de conferidos. Não pelo EnterAsync, que nas telas de um item volta aqui.
         var elsewhere = status == IdentityStatus.Refused ? await EnterAsAdminAsync() : null;

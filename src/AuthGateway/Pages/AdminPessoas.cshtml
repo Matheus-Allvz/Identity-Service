@@ -8,8 +8,13 @@
 <main class="quadro">
     <h1>Pessoas</h1>
     <partial name="_ErroGeral" />
-    <p>Quem tem conta no portal. Abra uma pessoa para liberar projetos ou reenviar o convite.</p>
+    @if (Model.Erro == null && Model.Aviso != null)
+    {
+        <p class="aviso" role="status">@Model.Aviso</p>
+    }
+    <p>Quem tem conta no portal. Abra uma pessoa para liberar projetos, reenviar o convite ou cuidar da conta dela.</p>
     <p><a class="botao" href="/admin/pessoas/nova">Convidar pessoa</a></p>
+    <p><a href="/admin/pessoas/excluidas">Contas excluídas</a></p>
     <form method="post" role="search" class="busca">
         <partial name="_Campo" model='Model.Campo("Busca", "Buscar por nome ou e-mail", "off", valor: Model.Busca) with { Obrigatorio = false, Maximo = 320 }' />
         <button type="submit" class="segundo">Buscar</button>

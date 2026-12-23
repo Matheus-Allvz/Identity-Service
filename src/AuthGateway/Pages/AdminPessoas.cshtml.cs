@@ -17,6 +17,9 @@ public class AdminPessoasModel(IAntiforgery antiforgery, GatewaySettings setting
     /// <summary>O que a pessoa procurou; vazio, a lista é a de todos, em páginas.</summary>
     public string Busca => Valor("Busca", "")!.Trim();
 
+    /// <summary>O aviso pedido no endereço, se for este: o texto nunca vem de fora.</summary>
+    public string? Aviso => Request.Query["aviso"] == "anonimizada" ? "Conta anonimizada. O nome e o e-mail foram apagados, e ela não volta." : null;
+
     public int Pagina { get; private set; } = 1;
     public int Paginas => Math.Max(1, (Pessoas.Count + PageSize - 1) / PageSize);
 

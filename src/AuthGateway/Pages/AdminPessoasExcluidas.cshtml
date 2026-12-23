@@ -1,0 +1,47 @@
+@page "/admin/pessoas/excluidas"
+@model AdminPessoasExcluidasModel
+@{
+    ViewData["Title"] = "Contas excluídas";
+}
+<partial name="_Barra" model="Model.Sessao" />
+<main class="quadro conta">
+    <p><a href="/admin/pessoas">Voltar para Pessoas</a></p>
+    <h1>Contas excluídas</h1>
+    @if (Model.Aviso != null)
+    {
+        <p class="aviso" role="status">@Model.Aviso</p>
+    }
+    @if (Model.Excluidas.Count == 0)
+    {
+        <p>Nenhuma conta excluída.</p>
+    }
+    else
+    {
+        <p>Restaurar devolve a conta com a mesma senha. Os acessos aos projetos não voltam: libere de novo na ficha.</p>
+        <ul class="sessoes">
+            @for (var i = 0; i < Model.Excluidas.Count; i++)
+            {
+                var pessoa = Model.Excluidas[i];
+                var restaurar = $"/admin/pessoas/{pessoa.Id}/restaurar";
+                <li>
+                    <div id="excluida-@i">
+                        <p class="nome">@pessoa.Name</p>
+                        <p class="endereco">@pessoa.Email</p>
+                        <p>@(pessoa.IsAdmin ? "Administra o portal" : "Conta comum") · Excluída em <time datetime="@pessoa.DeletedAt.ToString("O")">@ContaModel.Hora(pessoa.DeletedAt)</time></p>
+                    </div>
+                    @if (pessoa.IsAdmin)
+                    {
+                        <a href="@restaurar" aria-describedby="excluida-@i">Restaurar</a>
+                    }
+                    else
+                    {
+                        <form method="post" action="@restaurar" asp-antiforgery="true">
+                            <input type="hidden" name="Conta" value="@AdminPessoaAcaoModel.ContaVista(pessoa)">
+                            <button type="submit" class="segundo" aria-describedby="excluida-@i">Restaurar</button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</main>

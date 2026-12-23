@@ -65,6 +65,21 @@ public enum PersonStatus
 public sealed record Person(Guid Id, string Email, string Name, bool IsAdmin, PersonStatus Status, bool Pending, bool MfaEnabled,
     IReadOnlyDictionary<string, string> Access);
 
+/// <summary>Uma conta excluída que ainda dá para restaurar.</summary>
+public sealed record DeletedPerson(Guid Id, string Email, string Name, bool IsAdmin, DateTimeOffset DeletedAt);
+
+/// <summary>A senha que o administrador entrega à pessoa. O Identity só a mostra uma vez.</summary>
+public sealed record TemporaryPassword(string Value, DateTimeOffset ExpiresAt);
+
+/// <summary>Um registro da auditoria sobre a conta. Os tipos e os motivos são os do Identity.</summary>
+public sealed record AccountEvent(Guid Id, string Type, DateTimeOffset At, string? Ip, string? Reason);
+
+/// <param name="Complete">Falso: havia mais do que <see cref="MaxPages"/> páginas, e os mais antigos ficaram de fora.</param>
+public sealed record AccountHistory(IReadOnlyList<AccountEvent> Events, bool Complete)
+{
+    public const int MaxPages = 10;
+}
+
 /// <param name="InviteSent">Falso: o envio de e-mails está desligado no Identity.</param>
 public sealed record CreatedPerson(Guid Id, bool InviteSent);
 
@@ -153,6 +168,47 @@ public interface IIdentityClient
     /// <param name="ownPassword">A de quem está reenviando, só se a conta é de administrador.</param>
     Task<IdentityResult<string>> ResendInviteAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
 
+    // Sobre a conta de outra pessoa. ownPassword: a de quem age, só se a conta é de administrador; nas outras o Identity recusa o
+    // pedido com ela.
+
+    /// <summary>EP-54: as contas excluídas que dá para restaurar, em ordem de nome.</summary>
+    Task<IdentityResult<IReadOnlyList<DeletedPerson>>> ListDeletedPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-54: só para quem ainda não criou a própria senha.</summary>
+    Task<IdentityResult<TemporaryPassword>> CreateTemporaryPasswordAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-58: tira o segundo fator e encerra as sessões da conta.</summary>
+    Task<IdentityResult<string>> ResetMfaAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-34: o código vai para o endereço novo, e só a pessoa o confirma.</summary>
+    Task<IdentityResult<string>> RequestPersonEmailChangeAsync(GatewaySession session, Guid personId, string email, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-37.</summary>
+    Task<IdentityResult<string>> UnlockPersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>Suspende ou reativa a conta.</summary>
+    Task<IdentityResult<string>> SetPersonStatusAsync(GatewaySession session, Guid personId, bool active, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-40. Fica na auditoria quem olhou.</summary>
+    Task<IdentityResult<IReadOnlyList<OpenSession>>> GetPersonSessionsAsync(GatewaySession session, Guid personId, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-41.</summary>
+    /// <param name="sessionId">Nulo: todas.</param>
+    Task<IdentityResult<string>> RevokePersonSessionsAsync(GatewaySession session, Guid personId, Guid? sessionId, IPAddress clientIp);
+
+    /// <summary>EP-30.</summary>
+    Task<IdentityResult<string>> DeletePersonAsync(GatewaySession session, Guid personId, IPAddress clientIp);
+
+    /// <summary>EP-31.</summary>
+    Task<IdentityResult<string>> RestorePersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-47.</summary>
+    Task<IdentityResult<string>> AnonymizePersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
+
+    /// <summary>EP-39: o que aconteceu com a conta, do mais novo ao mais antigo.</summary>
+    /// <param name="types">Os tipos do Identity, separados por vírgula.</param>
+    Task<IdentityResult<AccountHistory>> GetHistoryAsync(GatewaySession session, Guid personId, string types, DateTimeOffset? from, IPAddress clientIp, CancellationToken ct);
+
     /// <summary>EP-53: libera o projeto ou troca o papel nele.</summary>
     Task<IdentityResult<string>> SetAccessAsync(GatewaySession session, Guid projectId, Guid personId, string role, IPAddress clientIp);
 
@@ -194,6 +250,11 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
     private sealed record PeopleBody(List<PersonBody> Items, int TotalPages);
     private sealed record PersonBody(Guid Id, string Email, string Name, string PlatformRole, string Status, bool PendingPasswordChange, bool MfaEnabled, List<AccessBody> Projects);
     private sealed record AccessBody(string Slug, string Role);
+    private sealed record DeletedPeopleBody(List<DeletedPersonBody> Items, int TotalPages);
+    private sealed record DeletedPersonBody(Guid Id, string Email, string Name, string PlatformRole, DateTimeOffset DeletedAt);
+    private sealed record TemporaryPasswordBody(string TemporaryPassword, DateTimeOffset TemporaryPasswordExpiresAt);
+    private sealed record HistoryBody(List<EventBody> Items, int TotalPages);
+    private sealed record EventBody(Guid EventId, string EventType, DateTimeOffset CreatedAt, Guid? UserId = null, string? IpAddress = null, JsonElement? Metadata = null);
     private sealed record CreatedBody(Guid Id, bool InviteSent);
     private sealed record ProblemBody(string? Code = null, string? Field = null);
 
@@ -264,8 +325,7 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
         (await SendAsync(HttpMethod.Post, "/api/v1/auth/logout", null, accessToken, clientIp, 5, _ => "", ct)).Status;
 
     public Task<IdentityResult<IReadOnlyList<OpenSession>>> GetSessionsAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct) =>
-        SendAsync<IReadOnlyList<OpenSession>>(HttpMethod.Get, Own(session, "sessions"), null, session.AccessToken, clientIp, 5,
-            json => [.. Read<SessionsBody>(json).Items.Select(s => new OpenSession(s.SessionId, s.CreatedAt, s.LastUsedAt, s.OriginIp, s.Current))], ct);
+        SendAsync(HttpMethod.Get, Own(session, "sessions"), null, session.AccessToken, clientIp, 5, ReadSessions, ct);
 
     public Task<IdentityResult<string>> RevokeSessionAsync(GatewaySession session, Guid sessionId, IPAddress clientIp) =>
         ActAsync(HttpMethod.Delete, Own(session, $"sessions/{sessionId:D}"), null, session, clientIp, _ => "");
@@ -318,24 +378,61 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
 
     // ponytail: lê a lista inteira, de 100 em 100, também para a ficha de uma pessoa, porque o Identity não tem rota por id. Com
     // centenas de contas, criá-la. A busca é feita aqui, e não no ?q=: o nome ou o e-mail iria para o log de pedidos do Identity.
-    public async Task<IdentityResult<IReadOnlyList<Person>>> ListPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct)
+    public async Task<IdentityResult<IReadOnlyList<Person>>> ListPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct) =>
+        Only(await ReadPagesAsync(Users + "?", session, clientIp, ReadPeople, int.MaxValue, ct));
+
+    public async Task<IdentityResult<IReadOnlyList<DeletedPerson>>> ListDeletedPeopleAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct) =>
+        Only(await ReadPagesAsync(Users + "?deleted=true&", session, clientIp, json =>
+        {
+            var body = Read<DeletedPeopleBody>(json);
+            return new Slice<DeletedPerson>([.. body.Items.Select(p => new DeletedPerson(p.Id, p.Email, p.Name, p.PlatformRole == Administrator, p.DeletedAt))], body.TotalPages);
+        }, int.MaxValue, ct));
+
+    /// <summary>Uma página do Identity, ou várias já juntas, e quantas ele tem ao todo.</summary>
+    private sealed record Slice<T>(IReadOnlyList<T> Items, int Pages);
+
+    private static IdentityResult<IReadOnlyList<T>> Only<T>(IdentityResult<Slice<T>> answer) =>
+        new(answer.Status, answer.Value?.Items, answer.Code, answer.CorrelationId);
+
+    /// <param name="path">Já com o <c>?</c> ou o <c>&amp;</c> no fim.</param>
+    private async Task<IdentityResult<Slice<T>>> ReadPagesAsync<T>(
+        string path, GatewaySession session, IPAddress clientIp, Func<string, Slice<T>> read, int limit, CancellationToken ct)
     {
-        var people = new List<Person>();
+        var all = new List<T>();
         for (var page = 1; ; page++)
         {
-            var answer = await SendAsync(HttpMethod.Get, $"{Users}?page_size=100&page={page}", null, session.AccessToken, clientIp, 5, ReadPeople, ct);
+            var answer = await SendAsync(HttpMethod.Get, $"{path}page_size=100&page={page}", null, session.AccessToken, clientIp, 5, read, ct);
             if (answer.Value is not { } found)
             {
-                return new(answer.Status, Code: answer.Code, CorrelationId: answer.CorrelationId);
+                return answer;
             }
 
-            people.AddRange(found.People);
-            if (page >= found.Pages)
+            all.AddRange(found.Items);
+            if (page >= found.Pages || page == limit)
             {
-                return new(IdentityStatus.Ok, people);
+                return new(IdentityStatus.Ok, new(all, found.Pages));
             }
         }
     }
+
+    public async Task<IdentityResult<AccountHistory>> GetHistoryAsync(
+        GatewaySession session, Guid personId, string types, DateTimeOffset? from, IPAddress clientIp, CancellationToken ct)
+    {
+        var since = from == null ? "" : $"from={from.Value.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}&";
+        var answer = await ReadPagesAsync($"{Users}/{personId:D}/audit-events?event_type={types}&{since}", session, clientIp, json =>
+        {
+            var body = Read<HistoryBody>(json);
+            // A rota traz também o que a pessoa fez em outras contas.
+            return new Slice<AccountEvent>([.. body.Items.Where(e => e.UserId == personId)
+                .Select(e => new AccountEvent(e.EventId, e.EventType, e.CreatedAt, e.IpAddress, ReadReason(e.Metadata)))], body.TotalPages);
+        }, AccountHistory.MaxPages, ct);
+        // Um evento novo entre duas páginas repete na seguinte o último da anterior.
+        return new(answer.Status, answer.Value is not { } found ? null : new AccountHistory([.. found.Items.DistinctBy(e => e.Id)], found.Pages <= AccountHistory.MaxPages),
+            answer.Code, answer.CorrelationId);
+    }
+
+    private static string? ReadReason(JsonElement? metadata) =>
+        metadata is { ValueKind: JsonValueKind.Object } values && values.TryGetProperty("reason", out var reason) ? reason.GetString() : null;
 
     public Task<IdentityResult<CreatedPerson>> CreatePersonAsync(
         GatewaySession session, string email, string name, bool admin, string? ownPassword, IPAddress clientIp)
@@ -355,6 +452,49 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
     public Task<IdentityResult<string>> ResendInviteAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
         ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/invite", WithPassword(ownPassword), session, clientIp, _ => "");
 
+    public Task<IdentityResult<TemporaryPassword>> CreateTemporaryPasswordAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/temporary-password", WithPassword(ownPassword), session, clientIp, json =>
+        {
+            var (password, expiresAt) = Read<TemporaryPasswordBody>(json);
+            return new TemporaryPassword(password, expiresAt);
+        });
+
+    public Task<IdentityResult<string>> ResetMfaAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, $"{Users}/{personId:D}/mfa", WithPassword(ownPassword), session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> RequestPersonEmailChangeAsync(GatewaySession session, Guid personId, string email, string? ownPassword, IPAddress clientIp)
+    {
+        var body = WithPassword(ownPassword);
+        body["new_email"] = email;
+        return ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/email-change", body, session, clientIp, _ => "");
+    }
+
+    public Task<IdentityResult<string>> UnlockPersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/unlock", WithPassword(ownPassword), session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> SetPersonStatusAsync(GatewaySession session, Guid personId, bool active, string? ownPassword, IPAddress clientIp)
+    {
+        var body = WithPassword(ownPassword);
+        // O motivo é obrigatório e fica na auditoria: diz de onde veio, sem texto livre, que poderia levar dado pessoal.
+        (body["status"], body["reason"]) = (active ? Active : "SUSPENDED", "Pelo painel do portal");
+        return ActAsync(HttpMethod.Patch, $"{Users}/{personId:D}/status", body, session, clientIp, _ => "");
+    }
+
+    public Task<IdentityResult<IReadOnlyList<OpenSession>>> GetPersonSessionsAsync(GatewaySession session, Guid personId, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, $"{Users}/{personId:D}/sessions", null, session.AccessToken, clientIp, 5, ReadSessions, ct);
+
+    public Task<IdentityResult<string>> RevokePersonSessionsAsync(GatewaySession session, Guid personId, Guid? sessionId, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, $"{Users}/{personId:D}/sessions" + (sessionId == null ? "" : $"/{sessionId:D}"), null, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> DeletePersonAsync(GatewaySession session, Guid personId, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Delete, $"{Users}/{personId:D}", null, session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> RestorePersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/restore", WithPassword(ownPassword), session, clientIp, _ => "");
+
+    public Task<IdentityResult<string>> AnonymizePersonAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, $"{Users}/{personId:D}/anonymize", WithPassword(ownPassword), session, clientIp, _ => "");
+
     public Task<IdentityResult<string>> SetAccessAsync(GatewaySession session, Guid projectId, Guid personId, string role, IPAddress clientIp) =>
         ActAsync(HttpMethod.Put, Access(projectId, personId), new { role }, session, clientIp, _ => "");
 
@@ -368,10 +508,8 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
 
     private static Dictionary<string, string> WithPassword(string? ownPassword) => ownPassword == null ? [] : new() { ["current_password"] = ownPassword };
 
-    private sealed record PeoplePage(List<Person> People, int Pages);
-
     // Situação que esta versão não conhece lança, e a resposta vale como nenhuma.
-    private static PeoplePage ReadPeople(string json)
+    private static Slice<Person> ReadPeople(string json)
     {
         var body = Read<PeopleBody>(json);
         return new([.. body.Items.Select(p => new Person(p.Id, p.Email, p.Name, p.PlatformRole == Administrator, Enum.Parse<PersonStatus>(p.Status, ignoreCase: true),
@@ -386,6 +524,9 @@ public sealed class IdentityClient(HttpClient http, GatewaySettings settings, Ti
 
     private Task<IdentityResult<T>> ActAsync<T>(HttpMethod method, string path, object? body, GatewaySession session, IPAddress clientIp, Func<string, T> read)
         where T : class => SendAsync(method, path, body, session.AccessToken, clientIp, 10, read, CancellationToken.None);
+
+    private static IReadOnlyList<OpenSession> ReadSessions(string json) =>
+        [.. Read<SessionsBody>(json).Items.Select(s => new OpenSession(s.SessionId, s.CreatedAt, s.LastUsedAt, s.OriginIp, s.Current))];
 
     private static AdminProject ReadProject(string json) => ToProject(Read<AdminProjectBody>(json));
 

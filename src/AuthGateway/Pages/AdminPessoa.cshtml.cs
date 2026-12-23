@@ -4,7 +4,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AuthGateway.Pages;
 
-/// <summary>A ficha de uma pessoa: nome, projetos liberados e reenvio do convite (EP-33, EP-53 e EP-54).</summary>
+/// <summary>
+/// A ficha de uma pessoa: nome, projetos liberados e reenvio do convite (EP-33, EP-53 e EP-54). O resto que se faz com a conta tem
+/// tela própria (<see cref="AdminPessoaAcaoModel"/>).
+/// </summary>
 public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier, AccountChanges changes,
     IIdentityClient identity) : AdminAcessoPageModel(antiforgery, settings, verifier, changes, identity)
 {
@@ -22,6 +25,9 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
     /// <summary>Como em <see cref="AdminProjetoModel.Versao"/>.</summary>
     public string? Versao => Pessoa == null || !NomeMudou ? Valor("Versao", Pessoa == null ? null : VersionOf(Pessoa.Name)) : VersionOf(Pessoa.Name);
 
+    /// <summary>A conta é de quem está olhando: o que se faz com ela fica em <c>/conta</c>.</summary>
+    public bool Propria => Id == Sessao.UserId;
+
     public bool PodeReenviar => Pessoa is { Pending: true, Status: not PersonStatus.Suspended };
 
     public override IReadOnlyList<Acesso> Acessos => Pessoa == null ? [] :
@@ -35,11 +41,11 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
     public string? Aviso => Request.Query["aviso"].ToString() switch
     {
         "convidada" => "Conta criada e convite enviado." + (Pessoa!.IsAdmin ? "" : " Agora libere os projetos que ela pode abrir."),
-        "sem-convite" => "Conta criada, mas o convite não saiu: o envio de e-mails está desligado no servidor. Depois de ligá-lo, reenvie o convite nesta tela. Sem ele, use uma senha temporária, como explica o README.",
+        "sem-convite" => "Conta criada, mas o convite não saiu: o envio de e-mails está desligado no servidor. Depois de ligá-lo, reenvie o convite nesta tela. Sem ele, gere uma senha temporária, também nesta tela.",
         "ja-criada" => "Esta conta já estava criada com estes dados, e não dá para saber se o convite chegou a sair. Se a pessoa não o recebeu, reenvie nesta tela.",
         "convite" => "Convite enviado. Se havia um código anterior, ele deixou de valer.",
         "salvo" => "Nome salvo. Os projetos o recebem em até um minuto.",
-        var aviso => AvisoDeAcesso(aviso)
+        var aviso => AvisoDeAcesso(aviso) ?? AdminPessoaAcaoModel.AvisoDaAcao(aviso)
     };
 
     protected override async Task<IActionResult?> EnterAsync() =>

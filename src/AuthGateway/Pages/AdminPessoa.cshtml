@@ -71,7 +71,6 @@
             }
             <p>Papel no portal: <strong>@(pessoa.IsAdmin ? "Administra o portal" : "Conta comum")</strong></p>
             <p>Segundo fator: <strong>@(pessoa.MfaEnabled ? "ligado" : "desligado")</strong></p>
-            @* T-016b: aqui entram suspender, reativar, destravar, senha temporária, sessões, segundo fator, e-mail e exclusão. *@
             @if (Model.PodeReenviar)
             {
                 <h3>Convite</h3>
@@ -84,6 +83,33 @@
                     }
                     <button type="submit" class="segundo">Reenviar convite</button>
                 </form>
+            }
+            @if (Model.Propria)
+            {
+                <p>Esta é a sua conta. O e-mail, o segundo fator e as sessões ficam em <a href="/conta">Minha conta</a>. Suspender, excluir ou anonimizar, só outro administrador faz.</p>
+            }
+            else
+            {
+                <h3>O que fazer com a conta</h3>
+                <ul class="opcoes">
+                    @foreach (var (nome, acao) in AdminPessoaAcaoModel.ParaOferecer(pessoa))
+                    {
+                        <li>
+                            @if (acao.Direta && !pessoa.IsAdmin)
+                            {
+                                <form method="post" action="/admin/pessoas/@pessoa.Id/@nome" asp-antiforgery="true">
+                                    <input type="hidden" name="Conta" value="@AdminPessoaAcaoModel.ContaVista(pessoa)">
+                                    <button type="submit" class="segundo" aria-describedby="acao-@nome">@acao.Botao</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <a href="/admin/pessoas/@pessoa.Id/@nome" aria-describedby="acao-@nome">@acao.Botao</a>
+                            }
+                            <p class="dica" id="acao-@nome">@acao.Resumo</p>
+                        </li>
+                    }
+                </ul>
             }
         </section>
     }

@@ -15,7 +15,6 @@ public sealed record Acesso(Guid Alvo, string Nome, string Tela, string Detalhe,
 public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier,
     AccountChanges changes, IIdentityClient identity) : AdminPageModel(antiforgery, settings, verifier, changes, identity)
 {
-    protected const string CheckFirst = " A mudança pode já ter valido: confira antes de repetir.";
     protected const string Grant = "liberar", ChangeRole = "papel";
     protected static readonly string[] AccessFields = ["Alvo", "Papel", "Visto"];
 
@@ -55,8 +54,6 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
     public string Visto(Acesso acesso) => Enviado(acesso) && !AcessoMudou ? Valor("Visto", acesso.Papel)! : acesso.Papel;
 
     private bool Enviado(Acesso acesso) => Valor("Acao", null) == ChangeRole && Valor("Alvo", null) == acesso.Alvo.ToString();
-
-    protected static string UrlOf(Person person, string? aviso = null) => $"{People}/{person.Id:D}" + (aviso == null ? "" : "?aviso=" + aviso);
 
     protected static string UrlOf(AdminProject project, string? aviso = null) => $"{Projects}/{project.Id:D}" + (aviso == null ? "" : "?aviso=" + aviso);
 

@@ -10,13 +10,16 @@ public enum AccountSubject
 {
     Device,
     RecoveryCodes,
+
+    /// <summary>A senha temporária que o painel gerou para outra pessoa.</summary>
+    TemporaryPassword,
     Disable,
     Email,
     Panel
 }
 
-/// <summary>O que um envio aceito deu: outra tela ou os códigos de recuperação, que o Identity só mostra uma vez.</summary>
-public sealed record ChangeAnswer(string? Destination, IReadOnlyList<string>? RecoveryCodes = null);
+/// <summary>O que um envio aceito deu: outra tela ou o que o Identity só mostra uma vez, os códigos de recuperação ou a senha temporária.</summary>
+public sealed record ChangeAnswer(string? Destination, IReadOnlyList<string>? RecoveryCodes = null, TemporaryPassword? Password = null);
 
 /// <summary>O que uma sessão está mudando na própria conta.</summary>
 public sealed class AccountChange : ShortLived
@@ -124,12 +127,13 @@ public sealed class AccountChanges(TimeProvider time) : ShortMemory<(string Cook
     }
 
     /// <summary>
-    /// A sessão acabou, ou o segundo fator foi desligado: esquece o segredo e os códigos dela. Os outros assuntos só guardam para
+    /// A sessão acabou, ou o segundo fator foi desligado: esquece o segredo, os códigos e a senha temporária dela. Os outros assuntos só guardam para
     /// onde ir, e o envio repetido do que encerrou a sessão ainda precisa disso.
     /// </summary>
     public void Drop(string cookie)
     {
         Remove((cookie, AccountSubject.Device));
         Remove((cookie, AccountSubject.RecoveryCodes));
+        Remove((cookie, AccountSubject.TemporaryPassword));
     }
 }

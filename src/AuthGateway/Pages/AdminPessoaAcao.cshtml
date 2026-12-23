@@ -1,0 +1,51 @@
+@page "/admin/pessoas/{id:guid}/{acao}"
+@model AdminPessoaAcaoModel
+@{
+    Layout = "_Porta";
+    // Sem o nome no título, que fica no histórico do navegador.
+    ViewData["Title"] = Model.SenhaTemporaria != null ? "Senha temporária gerada" : Model.Erro == null ? Model.Acao.Titulo.TrimEnd('?') : "Erro: " + Model.Acao.Titulo.TrimEnd('?');
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+@if (Model.SenhaTemporaria is { } senha)
+{
+    <h1>Entregue esta senha</h1>
+    <p class="chave"><code id="temporaria">@senha.Value</code></p>
+    <p><strong>Ela não aparece de novo.</strong> Vale até <time datetime="@senha.ExpiresAt.ToString("O")">@ContaModel.Hora(senha.ExpiresAt)</time>, no horário de Brasília.</p>
+    @if (Model.Alvo is { } dono)
+    {
+        <p class="valor">É de <strong>@dono.Nome</strong> (@dono.Email). Entregue por telefone ou pessoalmente, e peça para criar a senha definitiva em <strong>@Model.EnderecoDaTroca</strong>.</p>
+    }
+    <p><a class="botao" href="@Model.Ficha">Já entreguei, voltar para a ficha</a></p>
+    return;
+}
+<h1>@Model.Acao.Titulo</h1>
+@if (Model.Alvo is { } alvo)
+{
+    <p class="valor"><strong>@alvo.Nome</strong> (@alvo.Email)@(alvo.Administra ? ", que administra o portal" : "")</p>
+}
+<partial name="_ErroGeral" />
+@if (!Model.Encerrada)
+{
+    <p>@Model.Acao.Consequencia</p>
+    <form method="post">
+        <input type="hidden" name="Conta" value="@Model.Conta">
+        @if (Model.Nome == AdminPessoaAcaoModel.Temporary)
+        {
+            <input type="hidden" name="Visto" value="@Model.Visto">
+        }
+        @if (Model.Nome == AdminPessoaAcaoModel.ChangeEmail)
+        {
+            <partial name="_Campo" model='Model.Campo("Email", "E-mail novo", "off", "email", "email", Model.Email, foco: true)' />
+        }
+        else if (Model.Nome == AdminPessoaAcaoModel.Anonymize)
+        {
+            <partial name="_Campo" model='Model.Campo("Email", "E-mail da conta", "off", "email", "email", Model.Email, "Digite o e-mail acima para confirmar.")' />
+        }
+        @if (Model.PedeSenha)
+        {
+            <partial name="_Campo" model='Model.Campo("Senha", "Sua senha", "current-password", "password", dica: "Esta conta é de administrador: confirme com a senha com que você entra.")' />
+        }
+        <button type="submit">@Model.Acao.Botao</button>
+    </form>
+}
+<p class="saida"><a href="@Model.Volta">@(Model.Encerrada ? "Voltar" : "Cancelar")</a></p>
