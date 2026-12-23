@@ -867,18 +867,15 @@ public class VerificarTests(TestcontainersFixture fixture) : GatewayTests(fixtur
         var navegador = Abrir(gateway: gateway);
         await navegador.EntrarAsync(Email, Senha);
 
-        // Conexão derrubada, e Redis parado por menos que o prazo.
+        // Conexão derrubada, e Redis parado por menos que o prazo. Quem conta a pausa é o Redis: a do Docker varia com a carga.
         for (var i = 0; i < 5; i++)
         {
             await redis.ExecAsync(["redis-cli", "CLIENT", "KILL", "TYPE", "normal"]);
             Assert.Equal(200, (await VerificarAsync(navegador)).Status);
         }
 
-        await redis.PauseAsync();
-        var durante = VerificarAsync(navegador);
-        await Task.Delay(300);
-        await redis.UnpauseAsync();
-        Assert.Equal(200, (await durante).Status);
+        await redis.ExecAsync(["redis-cli", "CLIENT", "PAUSE", "500", "ALL"]);
+        Assert.Equal(200, (await VerificarAsync(navegador)).Status);
 
         // Sem resposta (parado) e sem conexão (desligado).
         foreach (var derrubar in new Func<Task>[] { () => redis.PauseAsync(), async () => { await redis.UnpauseAsync(); await redis.StopAsync(); } })
