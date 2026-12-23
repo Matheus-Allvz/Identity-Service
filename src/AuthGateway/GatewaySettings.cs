@@ -64,8 +64,8 @@ public sealed record GatewaySettings(Uri IdentityUrl, ConfigurationOptions Redis
         // Redis fora na subida: o gateway sobe, responde 503 e se recupera sozinho.
         options.AbortOnConnectFail = false;
         // Todo acesso espera o Redis: fora, ele falha em cerca de 1 s, e não nos 5 s do padrão. Os comandos esperam na fila uma
-        // conexão nova até esse prazo, então uma oscilação curta não aparece. O prazo só é conferido a cada batida.
-        options.AsyncTimeout = Math.Min(options.AsyncTimeout, 1000);
+        // conexão nova até esse prazo, que vale também para os assíncronos, então uma oscilação curta não aparece. O prazo só é
+        // conferido a cada batida.
         options.SyncTimeout = Math.Min(options.SyncTimeout, 1000);
         options.HeartbeatInterval = TimeSpan.FromMilliseconds(250);
         return options;
