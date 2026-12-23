@@ -108,12 +108,35 @@ public class M02AccessRevokerTests
         Assert.Equal(consumed ? [(UserCodeFamily.EmailChange, user)] : [], codes.Consumed);
     }
 
+    // O Redis pode cair depois da denylist, na leitura ou na remoção do pedido: a operação falha, em vez de deixá-lo valendo.
+    [Theory]
+    [InlineData(nameof(IUserCodeStore.ReadAsync))]
+    [InlineData(nameof(IUserCodeStore.ConsumeAsync))]
+    public async Task T014a_FalhaDoRedisNaLimpezaDoPedido_SobeParaATransacaoDesfazer(string failAt)
+    {
+        var deny = new FakeDenylist();
+        var user = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AccessRevoker(new FakeStore(), deny, new FakeCodes { FailAt = failAt }).RevokeAsync(RevocationOperation.UserEverywhere, user));
+
+        Assert.Equal([user], deny.Blocked);
+    }
+
     private sealed class FakeCodes : IUserCodeStore
     {
         public List<(UserCodeFamily, Guid)> Consumed { get; } = [];
+        public string? FailAt { get; init; }
 
-        public Task<StoredUserCode?> ReadAsync(UserCodeFamily family, Guid userId) => Task.FromResult<StoredUserCode?>(StoredUserCode.Create("hash", "carga"));
-        public Task<bool> ConsumeAsync(UserCodeFamily family, Guid userId, StoredUserCode expected) { Consumed.Add((family, userId)); return Task.FromResult(true); }
+        public Task<StoredUserCode?> ReadAsync(UserCodeFamily family, Guid userId) => FailAt == nameof(ReadAsync)
+            ? throw new InvalidOperationException("redis")
+            : Task.FromResult<StoredUserCode?>(StoredUserCode.Create("hash", "carga"));
+        public Task<bool> ConsumeAsync(UserCodeFamily family, Guid userId, StoredUserCode expected)
+        {
+            if (FailAt == nameof(ConsumeAsync)) throw new InvalidOperationException("redis");
+            Consumed.Add((family, userId));
+            return Task.FromResult(true);
+        }
         public Task StoreAsync(UserCodeFamily family, Guid userId, StoredUserCode value, TimeSpan ttl) => throw new NotSupportedException();
         public Task<(PasswordResetAttempt Result, long Attempt)> RegisterAttemptAsync(UserCodeFamily family, Guid userId, int maxAttempts) => throw new NotSupportedException();
         public Task<long> RegisterRequestAsync(UserCodeFamily family, Guid userId, TimeSpan window) => throw new NotSupportedException();
