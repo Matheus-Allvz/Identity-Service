@@ -308,14 +308,15 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 
 ### T-015 — Projetos
 - What: `/admin/projetos` lista, cria, edita, suspende e reativa. Mostra o trecho de Caddy pronto para copiar, com o `slug`.
+- Where: `src/AuthGateway/Pages/Admin*`, `_CamposProjeto.cshtml`, `CaddySite.cs`, `IdentityClient.cs` e `Program.cs`; no Identity, `StrictJson.cs`, `ApiErrorException.cs` e as rotas que validam campo.
 - Satisfies: AC-005.1 (tela), AC-005.4.
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
-- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
-- Requisito: reavaliar para o painel o limite de 20 envios por minuto por origem. Todo formulário de página conta nele, e quem administra pode enviar muitos em seguida.
+- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`; `M04ProjetosTests.cs` — `T015_...`.
+- Decidido: os envios ao painel com sessão de administrador têm 60 por minuto por origem, separados dos 20 do login; os sem ela contam nos 20. O teto de 300 soma todos.
 - Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-016 — Pessoas e acessos
 - What: `/admin/pessoas` com lista, convite, reenvio, senha temporária (mostrada uma vez), suspensão, sessões e segundo fator. Liberação por pessoa e por projeto, com papel.

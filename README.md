@@ -48,9 +48,9 @@ portal.localhost {
 
 `{remote_host}` serve só na máquina local. No servidor, o valor vem do `CF-Connecting-IP` (ADR-27 §2.7 e §2.8). O login à espera do segundo fator fica só na memória: reiniciar o gateway no meio leva a pessoa de volta ao login.
 
-## Cadastrar projetos e pessoas antes do painel
+## Cadastrar projetos e pessoas
 
-Enquanto o painel não existe, o administrador usa a API interna do Identity, na própria máquina. Ele entra antes pelo portal, para cadastrar o segundo fator. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
+Os projetos têm tela: quem administra abre `Projetos`, no topo do portal, e copia de lá o trecho do Caddy. As pessoas e os acessos ainda não têm, e por enquanto o administrador usa a API interna do Identity, na própria máquina. Ele entra antes pelo portal, para cadastrar o segundo fator. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
 
 ```
 API=http://127.0.0.1:8080/api/v1
