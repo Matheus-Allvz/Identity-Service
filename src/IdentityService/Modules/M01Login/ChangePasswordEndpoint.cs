@@ -57,7 +57,8 @@ public static class ChangePasswordEndpoint
         // (a senha está certa; o EP-16 não pode virar caminho de bloqueio).
         if (newHash == null || !HasPendingChange(user, now))
         {
-            throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
+            throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken,
+                reason: user.MustChangePassword ? CredentialCheck.TemporaryExpiredReason : null);
         }
 
         // Passo 11: a conta está travada e o hash é o mesmo que foi conferido.

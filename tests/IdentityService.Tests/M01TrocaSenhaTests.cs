@@ -403,10 +403,11 @@ public class M01TrocaSenhaTests
         Assert.Equal("ERR-AUTH-004", await CodeAsync(suspended));
 
         await using var db = _fixture.CreateDbContext();
-        // A senha certa na conta suspensa é a única com motivo.
+        // Só a senha certa tem motivo: na conta suspensa e na senha temporária vencida.
         var failures = await db.AuthAuditLogs.AsNoTracking().Where(l => l.EventType == AuditEventType.LOGIN_FAILED).Select(l => l.Metadata).ToListAsync();
         Assert.Single(failures, m => m == "{\"reason\": \"account_suspended\"}");
-        Assert.Single(failures, m => m != "{}");
+        Assert.Single(failures, m => m == "{\"reason\": \"temporary_password_expired\"}");
+        Assert.Equal(2, failures.Count(m => m != "{}"));
     }
 
     [Fact(Timeout = 120000)]
@@ -497,7 +498,7 @@ public class M01TrocaSenhaTests
     }
 
     [Fact(Timeout = 120000)]
-    public async Task NEW08_LoginFailed_MetadataContinuaVazio()
+    public async Task NEW08_LoginFailed_SoASenhaCertaTemMotivo()
     {
         await _fixture.CleanDatabaseAsync();
         await using var app = CreateTestApp();
@@ -513,8 +514,8 @@ public class M01TrocaSenhaTests
         await using var db = _fixture.CreateDbContext();
         var failed = await db.AuthAuditLogs.AsNoTracking()
             .Where(l => l.UserId == userId && l.EventType == AuditEventType.LOGIN_FAILED).ToListAsync();
-        Assert.Equal(3, failed.Count);
-        Assert.All(failed, l => Assert.Equal("{}", l.Metadata));
+        Assert.Equal(["{\"reason\": \"temporary_password\"}", "{\"reason\": \"temporary_password_expired\"}", "{}"],
+            failed.Select(l => l.Metadata).Order(StringComparer.Ordinal));
     }
 
     private static IConfiguration Config(string? ttl)

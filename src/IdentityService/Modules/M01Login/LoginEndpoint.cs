@@ -43,14 +43,14 @@ public static class LoginEndpoint
             if (user.TemporaryPasswordExpiresAt is not { } expiresAt || expiresAt <= now)
             {
                 // Senha temporária vencida: a senha está certa, então o contador não é incrementado.
-                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken);
+                throw await CredentialCheck.RejectAsync(user.Id, dbContext, auditLog, cancellationToken, reason: CredentialCheck.TemporaryExpiredReason);
             }
 
             // Senha temporária válida: a senha provou-se certa (contagem zerada como ao entrar), mas não há sessão.
             LoginThrottle.Forget(user, authContext.IpAddress, now);
             user.LockedUntil = null;
             user.UpdatedAt = now;
-            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, null);
+            auditLog.Append(AuditEventType.LOGIN_FAILED, user.Id, null, null, new { reason = CredentialCheck.TemporaryReason });
             await dbContext.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             throw new ApiErrorException("ERR-AUTH-011", "Troca de palavra-passe obrigatória");

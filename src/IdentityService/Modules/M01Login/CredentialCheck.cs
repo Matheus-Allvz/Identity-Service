@@ -16,8 +16,10 @@ namespace IdentityService.Modules.M01Login;
 /// </summary>
 public static class CredentialCheck
 {
-    /// <summary>O <c>reason</c> do <c>LOGIN_FAILED</c> da senha certa em conta suspensa; a senha errada não tem motivo.</summary>
+    // O reason do LOGIN_FAILED em que a senha estava certa; a senha errada não tem motivo.
     private const string SuspendedReason = "account_suspended";
+    public const string TemporaryReason = "temporary_password";
+    public const string TemporaryExpiredReason = "temporary_password_expired";
 
     /// <summary>
     /// A conta como foi lida antes do Argon2, sem rastreamento, se a senha confere com o hash lido, o IP de quem tenta e onde a
@@ -129,14 +131,24 @@ public static class CredentialCheck
     }
 
     /// <summary>Audita a recusa que não conta falha, grava e devolve o <c>ERR-AUTH-001</c> a lançar.</summary>
+    /// <param name="reason">Só com a senha certa: por que ela não bastou.</param>
     public static async Task<ApiErrorException> RejectAsync(
         Guid? userId,
         IdentityDbContext dbContext,
         IAuditLog auditLog,
         CancellationToken cancellationToken,
-        string? place = null)
+        string? place = null,
+        string? reason = null)
     {
-        AuditFailure(userId, auditLog, place);
+        if (reason == null)
+        {
+            AuditFailure(userId, auditLog, place);
+        }
+        else
+        {
+            auditLog.Append(AuditEventType.LOGIN_FAILED, userId, null, null, new { reason });
+        }
+
         await SaveAsync(dbContext, cancellationToken);
         return Invalid();
     }

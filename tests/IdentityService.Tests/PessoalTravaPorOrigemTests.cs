@@ -535,6 +535,24 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         Assert.Equal([null, null, "account_suspended", "account_suspended"], itens.Select(i => (string?)i!["metadata"]!["reason"]).Order());
     }
 
+    /// <summary>Quem tem a senha temporária de outra pessoa não pode parecer, na auditoria, quem errou a senha.</summary>
+    [Theory(Timeout = 60000)]
+    [InlineData(72, "403 ERR-AUTH-011", "temporary_password", "0:ACTIVE")] // zera a contagem, como ao entrar
+    [InlineData(-1, Recusado, "temporary_password_expired", "2:ACTIVE")]
+    public async Task Senha_temporaria_certa_fica_na_auditoria_com_o_motivo_sem_mudar_a_resposta(int horas, string resposta, string motivo, string conta)
+    {
+        var comMotivo = $"event_type = 'LOGIN_FAILED' AND metadata = '{{\"reason\": \"{motivo}\"}}'";
+        await SqlAsync($"UPDATE user_account SET must_change_password = true, temporary_password_expires_at = '{_time.GetUtcNow().AddHours(horas):O}' WHERE id = '{_userId}'");
+        await ErrarAsync(Atacante, 2);
+        Assert.Equal("0", await EventosAsync("event_type = 'LOGIN_FAILED' AND metadata ? 'reason'"));
+
+        Assert.Equal(resposta, await EntrarAsync(Titular));
+
+        Assert.Equal("1", await EventosAsync(comMotivo + $" AND ip_address = '{Titular}'"));
+        Assert.Equal("3", await EventosAsync("event_type = 'LOGIN_FAILED'"));
+        Assert.Equal(conta, await ContaAsync());
+    }
+
     [Fact(Timeout = 60000)]
     public async Task T014d_teto_da_conta_suspensa_recusa_todas_as_origens_por_15_minutos_sem_travar_nem_reativar()
     {
