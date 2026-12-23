@@ -36,9 +36,9 @@ Cada um tem teste na tarefa indicada.
 F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
-F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012a → T-014a ;  T-012b, T-014a → T-014b
+F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012a → T-014a ;  T-012b, T-014a → T-014b → T-014c
 F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
-F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
+F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 ```
 
 ---
@@ -257,7 +257,7 @@ F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
 ### T-014a — O que a tela "minha conta" exige do Identity
 - What: a troca do próprio e-mail pede a senha atual; a exportação de dados (EP-45) mostra o IP só dos eventos da própria pessoa ou sem ator, e inclui os acessos atuais (projeto, papel e data).
 - Where: `RequestEmailChangeEndpoint.cs`, `ConfirmEmailChangeEndpoint.cs`, `OwnerPassword.cs`, `AccessRevoker.cs` e `UserDataExportEndpoint.cs`.
-- Satisfies: requisitos prévios da T-014b `[e2e]`.
+- Satisfies: requisitos prévios da T-014c `[e2e]`.
 - Depends on: T-011, T-012a
 - Done when: a senha errada na troca conta como no login e não diz se o e-mail está em uso; um pedido feito antes de trocar a senha, revogar todas as sessões ou suspender a conta não se confirma; a exportação não traz o IP de quem administra nem quem deu o acesso.
 - Tests: `M01PedirTrocaEmailTests.cs`, `M01ConfirmarTrocaEmailTests.cs`, `M00ExportarDadosTests.cs` e `M02AccessRevokerTests.cs` — `T014a_...`.
@@ -265,15 +265,29 @@ F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
 - Status: done
 
 ### T-014b — Demais telas de acesso
-- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
-- Where: `src/AuthGateway/Pages/`.
-- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas do REQ-006.
-- Depends on: T-011, T-012b, T-014a
+- What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir` e `/convite`.
+- Where: `src/AuthGateway/Pages/`, `PendingLogins.cs` e `BrowserSession.cs`.
+- Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas de acesso do REQ-006.
+- Depends on: T-011, T-012b
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
-- Requisito: decidir pelo `code` do erro (ver T-012b); errar a senha ou o código em `/conta` não desloga a pessoa.
-- Requisito: toda tela nova que recebe senha, código ou e-mail entra no limite de envios (`IsLogin`, em `Program.cs`).
+- Requisito: decidir pelo `code` do erro (ver T-012b).
+- Requisito: toda tela nova que recebe senha, código ou e-mail entra no limite de envios (`IsForm`, em `Program.cs`, que vale para todo envio de página).
 - Requisito: a tela impede o envio duplo do `confirm`, porque só a primeira resposta traz os códigos de recuperação.
+- Decidido: o `change-password` só aceita conta com senha temporária. Quem quer trocar uma senha comum usa o código por e-mail, e `/trocar-senha` aponta para `/esqueci`.
+- Gate: padrão.
+- Status: done
+
+### T-014c — Minha conta
+- What: `/conta`, com as sessões abertas da pessoa (ver e encerrar), o segundo fator (cadastrar, trocar o aparelho, gerar novos códigos de recuperação e desligar, para quem pode) e a troca do próprio e-mail, com a senha atual e o código enviado ao endereço novo.
+- Where: `src/AuthGateway/Pages/`.
+- Satisfies: telas do REQ-006 para quem já entrou.
+- Depends on: T-014a, T-014b
+- Done when: a pessoa encerra outra sessão, cadastra e troca o segundo fator e muda o próprio e-mail sem sair do portal; a tela funciona sem JavaScript, no teclado e em 375 px de largura.
+- Tests: `ContaTests.cs` — `AC_006_...`, `Errar_a_senha_ou_o_codigo_em_conta_nao_desloga`.
+- Requisito: decidir pelo `code` do erro (ver T-012b); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: o que recebe senha, código ou e-mail entra no limite de envios (`IsForm`, em `Program.cs`).
+- Requisito: a tela impede o envio duplo onde só a primeira resposta traz os códigos de recuperação, como na T-014b.
 - Gate: padrão.
 - Status: todo
 
@@ -313,7 +327,7 @@ F6: T-014b, T-016 → T-017 → T-018 → T-019 → T-020
 ### T-017 — Subir ao lado do atual
 - What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
-- Depends on: T-014b, T-016
+- Depends on: T-014c, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
 - Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o IP do cliente:
   - pela Cloudflare, chega ao gateway o IP real em `X-Real-IP`, e ao Identity o mesmo valor, único, em `X-Forwarded-For`;
