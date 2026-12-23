@@ -31,17 +31,20 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
 
     protected string Cookie => SessionCookie.Read(Request)!;
 
+    /// <summary>Para onde o login volta: um dos <see cref="AccessPageModel.AccountPaths"/>.</summary>
+    protected virtual string LoginReturn => Path;
+
     // Da rota, e não do endereço, que tem mais de uma grafia.
     private string Path => "/" + PageContext.ActionDescriptor.AttributeRouteInfo!.Template;
 
     /// <summary>Nulo: a pessoa pode seguir. Senão, o login, com volta para cá, ou o erro do Identity fora.</summary>
-    protected async Task<IActionResult?> EnterAsync()
+    protected virtual async Task<IActionResult?> EnterAsync()
     {
         var sent = HttpMethods.IsPost(Request.Method);
         var (session, unavailable) = await verifier.VerifyAsync(HttpContext, always: true);
         if (session == null && !unavailable)
         {
-            return Redirect($"/entrar?{(sent ? "aviso=sessao-terminada&" : "")}voltar={Uri.EscapeDataString(Path)}");
+            return Redirect($"/entrar?{(sent ? "aviso=sessao-terminada&" : "")}voltar={Uri.EscapeDataString(LoginReturn)}");
         }
 
         Sessao = session!;
@@ -77,8 +80,8 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
             try
             {
                 // O token do formulário muda a cada vez que a tela abre: quem volta a ela e pede outro código não é envio repetido.
-                var print = AccountChanges.Fingerprint([Path, form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
-                if (change.Repeated(print) is { } first && (first.RecoveryCodes == null || elsewhere == null && MaySeeCodes(change)))
+                var print = AccountChanges.Fingerprint([Path, RouteData.Values["id"]?.ToString(), form["__RequestVerificationToken"], .. fields.Select(f => (string?)form[f])]);
+                if (change.Repeated(print) is { } first && MayRepeat(change, first, elsewhere == null))
                 {
                     return Deliver(change, first);
                 }
@@ -99,9 +102,11 @@ public abstract class ContaPageModel(IAntiforgery antiforgery, GatewaySettings s
         }
 
         // Os códigos, só com a sessão de pé e para quem enviou a senha: ela está no próprio envio ou, no cadastro do aparelho,
-        // no cookie dado por ela. Para onde ir, também para o repetido do envio que encerrou a sessão.
-        bool MaySeeCodes(AccountChange change) =>
-            changes.Find(cookie!, subject) == change && (subject != AccountSubject.Device || AccountChanges.HasCookie(Request, change));
+        // no cookie dado por ela. Para onde ir, também para o repetido do envio que encerrou a sessão; no painel, nenhum a
+        // encerra, e quem deixou de administrar recebe o 403.
+        bool MayRepeat(AccountChange change, ChangeAnswer first, bool entered) => first.RecoveryCodes == null
+            ? entered || subject != AccountSubject.Project
+            : entered && changes.Find(cookie!, subject) == change && (subject != AccountSubject.Device || AccountChanges.HasCookie(Request, change));
     }
 
     protected IActionResult Accept(AccountChange change, byte[] print, ChangeAnswer answer, DateTimeOffset? expiresAt = null)

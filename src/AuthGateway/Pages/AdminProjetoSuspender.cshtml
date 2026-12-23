@@ -1,0 +1,14 @@
+@page "/admin/projetos/{id:guid}/suspender"
+@model AdminProjetoSuspenderModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Suspender o projeto" : "Erro ao suspender o projeto";
+}
+<h1 class="valor">Suspender @(Model.Projeto?.Data.Name ?? "o projeto")?</h1>
+<p>Em até um minuto, ninguém mais entra nele, nem você. Uma conexão contínua já aberta, como a de um painel ao vivo, pode durar até uma hora.</p>
+<p>Os acessos liberados ficam guardados, e reativar devolve tudo como estava.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <button type="submit">Suspender</button>
+</form>
+<p class="saida"><a href="/admin/projetos/@Model.Id">Cancelar</a></p>

@@ -5,13 +5,14 @@ using System.Text.Json;
 
 namespace AuthGateway;
 
-/// <summary>No que uma tela da conta mexe: envios do mesmo assunto entram um por vez.</summary>
+/// <summary>No que uma tela da conta ou do painel mexe: envios do mesmo assunto entram um por vez.</summary>
 public enum AccountSubject
 {
     Device,
     RecoveryCodes,
     Disable,
-    Email
+    Email,
+    Project
 }
 
 /// <summary>O que um envio aceito deu: outra tela ou os códigos de recuperação, que o Identity só mostra uma vez.</summary>

@@ -385,6 +385,30 @@ code {
     overflow-wrap: anywhere;
 }
 
+/* Painel */
+.quadro .botao {
+    display: inline-block;
+}
+
+.campos {
+    max-width: 27rem;
+}
+
+pre {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--linha);
+    border-radius: 4px;
+    background: var(--campo);
+    tab-size: 4;
+}
+
+/* Um clique marca o trecho inteiro: sem JavaScript, não há botão de copiar. */
+pre code {
+    user-select: all;
+}
+
 .opcoes,
 .sessoes {
     margin: 0 0 1rem;

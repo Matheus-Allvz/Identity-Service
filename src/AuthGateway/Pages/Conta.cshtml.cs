@@ -55,7 +55,7 @@ public class ContaModel(IAntiforgery antiforgery, GatewaySettings settings, Sess
 
             var answer = await Identity.RevokeSessionAsync(Sessao, id, ClientIp);
             // Desconhecida: caiu entre a lista e o pedido.
-            if (answer.Status != IdentityStatus.Ok && answer.Code != IdentityClient.UnknownSession)
+            if (answer.Status != IdentityStatus.Ok && answer.Code != IdentityClient.NotFound)
             {
                 return await RefuseAsync(answer.Status, answer.Code);
             }

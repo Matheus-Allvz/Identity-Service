@@ -2,8 +2,10 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IdentityService.Modules.M01Login.SegundoFator;
+using IdentityService.Modules.M11Esquema.Persistence;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace AuthGateway.Tests;
@@ -79,6 +81,28 @@ public abstract class TelasTests(TestcontainersFixture fixture) : GatewayTests(f
         Ponte.Pedidos.Clear();
         return codigos;
     }
+
+    protected static void ErroNoCampo(Pagina tela, string campo)
+    {
+        Assert.Contains("role=\"alert\"", tela.Texto);
+        Assert.Contains("<title>Erro", tela.Texto);
+        var comErro = Assert.Single(Regex.Matches(tela.Texto, "<input[^>]*aria-invalid=\"true\"[^>]*>")).Value;
+        Assert.Contains($" id=\"{campo}\"", comErro);
+        Assert.Contains("autofocus", comErro);
+        Assert.Single(Regex.Matches(tela.Texto, "\\sautofocus"));
+    }
+
+    protected Task RevogarTudoAsync() => ContarAsync(db => db.RefreshTokens.ExecuteUpdateAsync(
+        s => s.SetProperty(r => r.Status, RefreshTokenStatus.REVOKED).SetProperty(r => r.RevokedAt, Relogio.GetUtcNow())));
+
+    protected async Task<int> ContarAsync(Func<IdentityDbContext, Task<int>> consulta)
+    {
+        await using var db = Fixture.CreateDbContext();
+        return await consulta(db);
+    }
+
+    /// <summary>O mesmo navegador em outra aba, para dois pedidos ao mesmo tempo.</summary>
+    protected Navegador OutraAba(Navegador navegador, string ip = "198.51.100.20") => new(Cliente(Gateway), ip) { Cookies = new(navegador.Cookies) };
 
     protected static (int, string?) StatusEDestino(Pagina pagina) => (pagina.Status, pagina.Destino);
 

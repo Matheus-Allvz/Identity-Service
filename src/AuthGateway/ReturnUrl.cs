@@ -11,8 +11,12 @@ public static class ReturnUrl
         Uri.TryCreate(raw, UriKind.Absolute, out var url)
         && url.Scheme == Uri.UriSchemeHttps
         && url.UserInfo.Length == 0
-        && $".{url.IdnHost}".EndsWith($".{cookieDomain}", StringComparison.OrdinalIgnoreCase)
+        && IsInDomain(url, cookieDomain)
         && projects.Any(p => p.Url.Host.Equals(url.Host, StringComparison.OrdinalIgnoreCase) && p.Url.Port == url.Port)
             ? url
             : null;
+
+    /// <summary>O host é o domínio do cookie ou está abaixo dele.</summary>
+    public static bool IsInDomain(Uri url, string cookieDomain) =>
+        $".{url.IdnHost}".EndsWith($".{cookieDomain}", StringComparison.OrdinalIgnoreCase);
 }

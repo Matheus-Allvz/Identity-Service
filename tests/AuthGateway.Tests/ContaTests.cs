@@ -104,34 +104,12 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
     private static string[] Itens(Pagina tela) =>
         Regex.Matches(tela.Texto, "<li>.*?</li>", RegexOptions.Singleline).Select(m => m.Value).Where(i => i.Contains("name=\"Sessao\"")).ToArray();
 
-    private static void ErroNoCampo(Pagina tela, string campo)
-    {
-        Assert.Contains("role=\"alert\"", tela.Texto);
-        Assert.Contains("<title>Erro", tela.Texto);
-        var comErro = Assert.Single(Regex.Matches(tela.Texto, "<input[^>]*aria-invalid=\"true\"[^>]*>")).Value;
-        Assert.Contains($" id=\"{campo}\"", comErro);
-        Assert.Contains("autofocus", comErro);
-        Assert.Single(Regex.Matches(tela.Texto, "\\sautofocus"));
-    }
-
-    private Task RevogarTudoAsync() => ContarAsync(db => db.RefreshTokens.ExecuteUpdateAsync(
-        s => s.SetProperty(r => r.Status, RefreshTokenStatus.REVOKED).SetProperty(r => r.RevokedAt, Relogio.GetUtcNow())));
-
-    private async Task<int> ContarAsync(Func<IdentityDbContext, Task<int>> consulta)
-    {
-        await using var db = Fixture.CreateDbContext();
-        return await consulta(db);
-    }
-
     private async Task<bool> TemSegundoFatorAsync(string email = Email) =>
         await ContarAsync(db => db.UserAccounts.CountAsync(u => u.Email == email && u.MfaEnabledAt != null)) == 1;
 
     private Task<Pagina> VerificarAsync(Navegador navegador) => navegador.EnviarAsync(
         new HttpRequestMessage(HttpMethod.Get, "/verificar?projeto=planner") { Headers = { Host = "planner.exemplo.test" } },
         [("X-Forwarded-Method", "POST"), ("X-Forwarded-Host", "planner.exemplo.test"), ("X-Forwarded-Uri", "/")]);
-
-    /// <summary>O mesmo navegador em outra aba, para dois pedidos ao mesmo tempo.</summary>
-    private Navegador OutraAba(Navegador navegador, string ip = "198.51.100.20") => new(Cliente(Gateway), ip) { Cookies = new(navegador.Cookies) };
 
     /// <summary>Dois envios iguais; a resposta do primeiro só sai do Identity depois de o segundo chegar ao gateway.</summary>
     private async Task<Pagina[]> EnviarDuasVezesAsync(Navegador navegador, string rota, Pagina tela, params (string, string)[] campos)

@@ -1,0 +1,30 @@
+@page "/admin/projetos"
+@model AdminProjetosModel
+@{
+    ViewData["Title"] = "Projetos";
+}
+<partial name="_Barra" model="Model.Sessao" />
+<main class="quadro">
+    <h1>Projetos</h1>
+    <p>Cada sistema que fica atrás do login. Abra um para editar, suspender ou ver o trecho do Caddy.</p>
+    <p><a class="botao" href="/admin/projetos/novo">Novo projeto</a></p>
+    @if (Model.Projetos.Count == 0)
+    {
+        <p>Nenhum projeto cadastrado ainda.</p>
+    }
+    else
+    {
+        <ul class="projetos">
+            @foreach (var projeto in Model.Projetos)
+            {
+                <li>
+                    <a href="/admin/projetos/@projeto.Id">
+                        <span class="icone" aria-hidden="true">@IndexModel.Icone(projeto.Data.Icon, projeto.Data.Name)</span>
+                        <span class="nome">@projeto.Data.Name</span>
+                        <span class="endereco">@if (!projeto.Active) {<strong>Suspenso</strong><text> · </text>}@projeto.Slug · @projeto.Data.Url</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+</main>

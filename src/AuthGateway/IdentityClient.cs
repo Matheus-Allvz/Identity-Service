@@ -18,7 +18,9 @@ public enum IdentityStatus
 /// <param name="Value">Preenchido se e só se <c>Ok</c>.</param>
 /// <param name="Code">O <c>code</c> do erro, quando o Identity mandou um.</param>
 /// <param name="CorrelationId">O identificador da chamada, o mesmo do log e da auditoria do Identity.</param>
-public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null, Guid CorrelationId = default) where T : class;
+/// <param name="Field">O campo do corpo que falhou, quando o Identity o diz. Só para comparar com os nomes conhecidos.</param>
+public sealed record IdentityResult<T>(IdentityStatus Status, T? Value = null, string? Code = null, Guid CorrelationId = default, string? Field = null)
+    where T : class;
 
 public sealed record SessionTokens(string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken);
 
@@ -41,6 +43,12 @@ public sealed record Account(Guid UserId, string Email, string Name, bool IsAdmi
 /// <param name="LastUsedAt">A última renovação do token de acesso, que dura 15 minutos.</param>
 /// <param name="OriginIp">De onde a pessoa entrou.</param>
 public sealed record OpenSession(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt, string? OriginIp, bool Current);
+
+/// <summary>O que se edita em um projeto.</summary>
+public sealed record ProjectData(string Name, string Url, string Icon, int SortOrder);
+
+/// <summary>Um projeto como o painel o vê, ativo ou suspenso.</summary>
+public sealed record AdminProject(Guid Id, string Slug, ProjectData Data, bool Active);
 
 /// <summary>As rotas do Identity que o gateway usa. O IP do cliente é obrigatório: é por ele que o Identity conta as tentativas.</summary>
 public interface IIdentityClient
@@ -98,6 +106,20 @@ public interface IIdentityClient
 
     /// <summary>EP-35: troca o e-mail e encerra todas as sessões da conta.</summary>
     Task<IdentityResult<string>> ConfirmEmailChangeAsync(GatewaySession session, string code, IPAddress clientIp);
+
+    // As do painel: o Identity só atende administrador.
+
+    /// <summary>EP-52: todos os projetos, inclusive os suspensos.</summary>
+    Task<IdentityResult<IReadOnlyList<AdminProject>>> ListProjectsAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct);
+
+    /// <summary>EP-52.</summary>
+    Task<IdentityResult<AdminProject>> CreateProjectAsync(GatewaySession session, string slug, ProjectData data, IPAddress clientIp);
+
+    /// <summary>EP-52: manda só o que difere de <paramref name="current"/>, para não desfazer o que outra pessoa mudou no resto.</summary>
+    Task<IdentityResult<AdminProject>> UpdateProjectAsync(GatewaySession session, AdminProject current, ProjectData data, IPAddress clientIp);
+
+    /// <summary>EP-52: suspende ou reativa.</summary>
+    Task<IdentityResult<AdminProject>> SetProjectStatusAsync(GatewaySession session, Guid projectId, bool active, IPAddress clientIp);
 }
 
 public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<IdentityClient> logger) : IIdentityClient
@@ -109,7 +131,7 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     public const string PasswordChangeRequired = "ERR-AUTH-011";
     public const string WrongCode = "ERR-AUTH-012";
     public const string AlreadyInUse = "ERR-CTX-005";
-    public const string UnknownSession = "ERR-CTX-008";
+    public const string NotFound = "ERR-CTX-008";
     public const string ProtectedAccount = "ERR-CTX-009";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -128,7 +150,8 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     private sealed record ProjectBody(string Slug, string Name, string Icon, string Role, string? Url = null);
     private sealed record SessionsBody(List<SessionBody> Items);
     private sealed record SessionBody(Guid SessionId, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt, bool Current, string? OriginIp = null);
-    private sealed record ProblemBody(string? Code = null);
+    private sealed record AdminProjectBody(Guid Id, string Slug, string Name, string Url, string Icon, int SortOrder, string Status);
+    private sealed record ProblemBody(string? Code = null, string? Field = null);
 
     public Task<IdentityResult<LoginAnswer>> LoginAsync(string email, string password, IPAddress clientIp, CancellationToken ct)
     {
@@ -221,12 +244,46 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
     public Task<IdentityResult<string>> ConfirmEmailChangeAsync(GatewaySession session, string code, IPAddress clientIp) =>
         ActAsync(HttpMethod.Post, Own(session, "email-change/confirm"), new { code }, session, clientIp, _ => "");
 
+    public Task<IdentityResult<IReadOnlyList<AdminProject>>> ListProjectsAsync(GatewaySession session, IPAddress clientIp, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<AdminProject>>(HttpMethod.Get, Projects, null, session.AccessToken, clientIp, 5,
+            json => [.. Read<List<AdminProjectBody>>(json).Select(ToProject)], ct);
+
+    public Task<IdentityResult<AdminProject>> CreateProjectAsync(GatewaySession session, string slug, ProjectData data, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Post, Projects, new { slug, name = data.Name, url = data.Url, icon = data.Icon, sort_order = data.SortOrder }, session, clientIp, ReadProject);
+
+    public Task<IdentityResult<AdminProject>> UpdateProjectAsync(GatewaySession session, AdminProject current, ProjectData data, IPAddress clientIp)
+    {
+        var changes = new Dictionary<string, object>();
+        void Add<TValue>(string name, TValue before, TValue after) where TValue : notnull
+        {
+            if (!before.Equals(after))
+            {
+                changes[name] = after;
+            }
+        }
+
+        Add("name", current.Data.Name, data.Name);
+        Add("url", current.Data.Url, data.Url);
+        Add("icon", current.Data.Icon, data.Icon);
+        Add("sort_order", current.Data.SortOrder, data.SortOrder);
+        return ActAsync(HttpMethod.Patch, $"{Projects}/{current.Id:D}", changes, session, clientIp, ReadProject);
+    }
+
+    public Task<IdentityResult<AdminProject>> SetProjectStatusAsync(GatewaySession session, Guid projectId, bool active, IPAddress clientIp) =>
+        ActAsync(HttpMethod.Patch, $"{Projects}/{projectId:D}", new { status = active ? Active : "SUSPENDED" }, session, clientIp, ReadProject);
+
+    private const string Projects = "/api/v1/projects";
+    private const string Active = "ACTIVE";
     private const string OwnMfa = "/api/v1/auth/me/mfa";
 
     private static string Own(GatewaySession session, string path) => $"/api/v1/users/{session.UserId:D}/{path}";
 
     private Task<IdentityResult<T>> ActAsync<T>(HttpMethod method, string path, object? body, GatewaySession session, IPAddress clientIp, Func<string, T> read)
         where T : class => SendAsync(method, path, body, session.AccessToken, clientIp, 10, read, CancellationToken.None);
+
+    private static AdminProject ReadProject(string json) => ToProject(Read<AdminProjectBody>(json));
+
+    private static AdminProject ToProject(AdminProjectBody p) => new(p.Id, p.Slug, new(p.Name, p.Url, p.Icon, p.SortOrder), p.Status == Active);
 
     private static MfaEnrollment ReadEnrollment(string json)
     {
@@ -245,15 +302,15 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
     private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw new JsonException();
 
-    private static string? ReadCode(string json)
+    private static ProblemBody ReadProblem(string json)
     {
         try
         {
-            return Read<ProblemBody>(json).Code;
+            return Read<ProblemBody>(json);
         }
         catch (JsonException)
         {
-            return null;
+            return new();
         }
     }
 
@@ -291,12 +348,12 @@ public sealed class IdentityClient(HttpClient http, TimeProvider time, ILogger<I
 
             // 401 e 403 recusam com qualquer corpo. No resto quem decide é o code: um 404 de endereço errado não é recusa.
             var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
-            code = ReadCode(json);
+            (code, var field) = ReadProblem(json);
             if (refused || response.StatusCode < HttpStatusCode.InternalServerError && code != null
                 && (code.StartsWith("ERR-AUTH-", StringComparison.Ordinal) || code.StartsWith("ERR-VAL-", StringComparison.Ordinal)
-                    || code is AlreadyInUse or UnknownSession or ProtectedAccount))
+                    || code is AlreadyInUse or NotFound or ProtectedAccount))
             {
-                return new(IdentityStatus.Refused, Code: code, CorrelationId: correlationId);
+                return new(IdentityStatus.Refused, Code: code, CorrelationId: correlationId, Field: field);
             }
 
             reason = $"respondeu {(int)response.StatusCode}";

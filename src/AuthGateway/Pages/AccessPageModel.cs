@@ -11,7 +11,13 @@ namespace AuthGateway.Pages;
 /// <param name="Dica">A regra do campo, sempre visível.</param>
 /// <param name="Erro">O erro deste campo, mostrado ao lado dele.</param>
 public sealed record Campo(string Id, string Nome, string Rotulo, string Autocomplete, string Tipo, string Teclado,
-    string? Valor, string? Dica, string? Erro, bool Foco);
+    string? Valor, string? Dica, string? Erro, bool Foco)
+{
+    /// <summary>Quantos caracteres o navegador deixa digitar.</summary>
+    public int Maximo { get; init; } = Tipo == "email" ? 320 : 128;
+
+    public bool Obrigatorio { get; init; } = true;
+}
 
 /// <summary>
 /// O que as telas de acesso têm em comum: o endereço de volta, que segue de uma para a outra, e a recusa na própria tela. A
@@ -23,9 +29,10 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     public static readonly string[] Paths =
         ["/entrar", "/entrar/codigo", "/entrar/configurar", "/trocar-senha", "/esqueci", "/redefinir", "/convite"];
 
-    /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login.</summary>
+    /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login. Do painel, só as de endereço fixo.</summary>
     public static readonly string[] AccountPaths =
-        ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo"];
+        ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo",
+            AdminPageModel.Projects];
 
     protected const string Unavailable = "O login está fora do ar. O problema não é o que você digitou. Tente de novo em alguns minutos.";
     protected const string WrongCode = "Código incorreto, vencido ou já usado. Confira e tente de novo.";

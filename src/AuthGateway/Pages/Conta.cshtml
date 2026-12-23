@@ -3,7 +3,7 @@
 @{
     ViewData["Title"] = Model.Erro == null ? "Minha conta" : "Erro em Minha conta";
 }
-<partial name="_Barra" model="Model.Sessao.Name" />
+<partial name="_Barra" model="Model.Sessao" />
 <main class="quadro conta">
     <h1>Minha conta</h1>
     @if (Model.Erro != null)

@@ -8,6 +8,7 @@
         401 => ("Sua sessão terminou", "O projeto não recebeu este pedido. Entre de novo pelo portal e repita o que estava fazendo."),
         403 when Model.DeOutroLugar => ("Envio recusado", "O pedido não partiu de uma página deste projeto. Abra o projeto de novo e repita."),
         403 when Model.NoProjeto => ("Sem acesso", "Sua conta não tem acesso a este projeto. Se precisar dele, fale com quem administra o portal."),
+        403 when Model.SoAdministrador => ("Sem acesso", "Esta tela é só para quem administra o portal."),
         403 => ("Envio recusado", "O pedido não partiu de uma página do portal. Abra o portal e tente de novo."),
         404 or 405 => ("Página não encontrada", "Confira o endereço ou volte ao portal."),
         429 => ("Muitas tentativas", "Espere um minuto e tente de novo."),
