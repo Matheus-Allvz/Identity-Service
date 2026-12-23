@@ -25,10 +25,10 @@
 
 Cada um tem teste na tarefa indicada.
 1. Enviar formulário de um projeto com a sessão vencida: resposta `401`, nunca redirecionamento que descarte os dados em silêncio (T-013).
-2. Reiniciar o gateway não desloga ninguém (T-012).
-3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012).
+2. Reiniciar o gateway não desloga ninguém (T-012b).
+3. Endereço de volta com consulta (`?a=1&b=2`) chega inteiro ao projeto (T-012b).
 4. `slug` errado no Caddy: `403` e aviso no log, não `500` nem acesso liberado (T-013).
-5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012).
+5. Tela de login aberta há horas: o envio mostra "tente de novo", não uma página de erro (T-012b).
 
 ## Ordem
 
@@ -36,7 +36,7 @@ Cada um tem teste na tarefa indicada.
 F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
-F4: T-009 → T-012 → T-013 ;  T-011, T-012 → T-014
+F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012b → T-014
 F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
 F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 ```
@@ -209,7 +209,17 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 
 ## F4 — Gateway
 
-### T-012 — Projeto, sessão, login, portal e saída
+### T-012a — Trava por origem no Identity
+- What: a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada. Regra na ADR-27 §2.5: 5 falhas da mesma origem em 15 minutos bloqueiam a origem para a conta; 50 somadas travam a conta.
+- Where: `src/IdentityService/Modules/M01Login/LoginThrottle.cs` e quem conta ou zera falhas; coluna `login_failures` na `PersonalInitial`.
+- Satisfies: AC-002.4 (mesma resposta) e AC-002.8 `[e2e]`.
+- Depends on: T-011
+- Done when: com a origem de um atacante bloqueada, o dono entra de outra; uma origem só nunca trava a conta; cada forma de zerar solta tudo.
+- Tests: `PessoalTravaPorOrigemTests.cs` — `AC_002_8_...`, `AC_002_4_...`; `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs` — `AC_002_8_...`.
+- Gate: padrão.
+- Status: done
+
+### T-012b — Projeto, sessão, login, portal e saída
 - What: criar `src/AuthGateway` (Razor Pages) e `tests/AuthGateway.Tests`. Telas `/entrar`, `/` e `POST /sair`; sessão da ADR-27 §2.7; antiforgery, conferência de `Origin`, `RateLimiter` e CSP sem script embutido.
 - Interfaces:
   - `record GatewaySession(Guid UserId, string Email, string Name, bool IsAdmin, string AccessToken, DateTimeOffset AccessExpiresAt, string RefreshToken, IReadOnlyList<ProjectView> Projects, DateTimeOffset CheckedAt, DateTimeOffset CreatedAt)`
@@ -218,10 +228,9 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
   - `interface IIdentityClient`, um método por rota usada; resultado distingue **recusado**, **indisponível** e **ok**
   - `static Uri? ReturnUrl.Resolve(string? raw, IReadOnlyList<ProjectView> projects)` — só `https`, com host igual ao de um projeto da lista
 - Satisfies: AC-002.1 a AC-002.4 e AC-002.6 `[e2e]`, AC-003.1 (tela).
-- Depends on: T-009
+- Depends on: T-009, T-012a
 - Done when: os testes rodam contra o Identity real em processo, com Postgres e Redis em contêiner; as chaves de proteção de dados do ASP.NET ficam no Redis.
 - Tests: `LoginTests.cs` — `AC_002_1_...` a `AC_002_4_...`, `AC_002_6_...`; `ReturnUrlTests.cs` `[unit]` com `//mal.com`, `https://projeto.com.mal.com`, `https://projeto.com@mal.com`, `javascript:`, e `https://projeto/x?a=1&b=2` devolvido inteiro; `Sessao_sobrevive_ao_reinicio_do_gateway`; `Formulario_vencido_mostra_tente_de_novo`; `Post_de_outro_subdominio_e_recusado`; `Redis_guarda_so_o_hash_do_cookie`.
-- Requisito (decidir aqui): a contagem de senhas erradas leva em conta a origem da tentativa, para o titular manter sempre um caminho de entrada.
 - Requisito: o Identity recebe um valor só em `X-Forwarded-For`, definido pelo gateway, com teste.
 - Requisito: a cota de 20 pedidos por IP do segundo fator vale para o IP que o gateway repassar; os testes contra o Identity real variam o IP.
 - Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
@@ -232,7 +241,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - What: implementar os 6 passos da ADR-27 §2.7. Conferência única por sessão em memória, esperada pelas outras requisições. `GET` que aceita HTML recebe `302`; **qualquer outro método** recebe `401`. Nome em `X-Auth-User` vai codificado de modo seguro para cabeçalho. `/verificar` responde `404` quando o `Host` é o endereço público.
 - Where: `src/AuthGateway/Verificacao/`.
 - Satisfies: AC-003.2 a AC-003.6, AC-004.1, AC-007.1 e AC-007.2 `[e2e]`.
-- Depends on: T-012
+- Depends on: T-012b
 - Done when: 50 requisições paralelas após a validade geram **uma** chamada ao EP-51 e no máximo um refresh; nenhuma passa com permissão já removida.
 - Tests: `VerificarTests.cs` — `AC_003_2_...` a `AC_003_6_...`, `[Theory] AC_004_1_corte_vale_apos_60s`, `AC_007_1_identity_fora_por_59min_libera`, `AC_007_2_identity_fora_por_61min_da_503`, `AC_007_2_redis_fora_da_503`, `Post_sem_sessao_recebe_401`, `Slug_desconhecido_da_403_e_registra_aviso`, `Nome_com_acento_e_quebra_de_linha_nao_quebra_cabecalho`.
 - Requisito: `CheckedAt` é a hora de início da chamada ao EP-51. Testar recusa com 401 e com 403.
@@ -243,12 +252,12 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
 - Where: `src/AuthGateway/Pages/`.
 - Satisfies: AC-002.5, AC-002.7 `[e2e]`; telas do REQ-006.
-- Depends on: T-011, T-012
+- Depends on: T-011, T-012b
 - Done when: um administrador novo vai do login à sessão configurando o segundo fator; um convidado vai do convite ao portal; as telas funcionam sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `TelasDeAcessoTests.cs` — `AC_002_5_...`, `AC_002_7_convite_...`, `AC_002_7_redefinicao_...`, `AC_006_1_tela_...`; `Esqueci_mostra_a_mesma_mensagem_para_email_inexistente`.
 - Requisito, antes desta tarefa: a exportação de dados, que hoje mostra o IP do administrador nos eventos que ele gerou, traz o IP só dos eventos da própria pessoa ou sem ator, e a troca de e-mail pelo titular pede a senha atual.
 - Requisito prévio: a exportação de dados do titular (EP-45) inclui os acessos atuais (projeto, papel e data).
-- Requisito: decidir pelo `code` do erro (ver T-012); errar a senha ou o código em `/conta` não desloga a pessoa.
+- Requisito: decidir pelo `code` do erro (ver T-012b); errar a senha ou o código em `/conta` não desloga a pessoa.
 - Requisito: a tela impede o envio duplo do `confirm`, porque só a primeira resposta traz os códigos de recuperação.
 - Gate: padrão.
 - Status: todo
@@ -290,7 +299,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
 - Depends on: T-014, T-016
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
-- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012 está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
+- Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual inclui o valor único de `X-Forwarded-For`.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
@@ -445,3 +454,6 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-011 | Nenhum removido. `SegundoFatorLoginTests.cs`: `AC_006_1_enroll_repetido_ou_simultaneo_devolve_o_mesmo_segredo` baixa o prazo do token para 2 minutos antes do `enroll` | Com o prazo cheio, não provava que o `enroll` não o estende |
 | T-011, rodada 1 | Nenhum removido. `M05AcessosTests.cs` e `M01ContasPessoalTests.cs` esperam `mfa_enabled` no contrato exato; `M01ExcluirUsuarioTests.cs`, as chaves `mfa:device*` entre as apagadas | Acréscimo, nada saiu |
 | F3, revisão final | Nenhum removido. `SegundoFatorGestaoTests.cs`: `Excluir_e_anonimizar_apagam_o_cadastro_pendente` confere também `mfa:wrong`, e o teste do `recuperar-conta`, a contagem zerada. `Fixtures/SegundoFator.cs`: com o relógio real, o código começa no passo atual | Acréscimo, e fim da falha na virada dos 30 segundos |
+| T-012a | Nenhuma asserção removida: a 5ª falha deixa de travar a conta, e a 50ª trava. `M01LoginTests.cs`: `CA_01_4_Borda_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_Borda_BloqueioDaContaApos50TentativasFalhadas`, com 49 e 50 falhas anteriores; `F01AceitacaoTests.cs`: `CA_01_4_BloqueioDaContaApos5TentativasFalhadasConsecutivas` virou `CA_01_4_BloqueioDaContaApos50TentativasFalhadas`; `PessoalRevogacaoTests.cs`: `Quinta_senha_errada_nao_trava_conta_suspensa_ou_excluida_no_meio` virou `Quinquagesima_senha_errada_...` | Trava por origem (ADR-27 §2.5) |
+| T-012a | Nenhum removido. Partem de 45 ou 49 falhas de outras origens, postas por `SeedLoginFailuresAsync`: `M01TrocaSenhaTests.cs` (`CA_NEW08_12_...`, que ganha o bloqueio só da origem), `M01ContasPessoalTests.cs` (`AC_005_2_convite_ContaTravada_...`), `PessoalRevogacaoTests.cs` (`AC_002_8_trava_...` e `Senhas_erradas_simultaneas_...`), `SegundoFatorLoginTests.cs` (`Ciclo_de_senha_certa_...`, `Parar_no_quarto_codigo_...` e `Travas_sucessivas_...`) e `SegundoFatorGestaoTests.cs` (`Senha_errada_conta_...` e `Codigo_errado_soma_...`). Em `Senhas_erradas_simultaneas_...`, a falha que trava também bloqueia a origem e passa a somar um `LOGIN_FAILED` | Trava por origem (ADR-27 §2.5) |
+| T-012a | Só montagem: `M01TrocaSenhaTests.cs` (`CA_NEW08_10_...`) põe as 2 falhas anteriores pela contagem nova, não por `UPDATE` em `failed_login_attempts` | A coluna virou resumo da contagem |

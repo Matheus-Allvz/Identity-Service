@@ -56,7 +56,7 @@ Tags: `[e2e]` = teste automatizado com serviço, Postgres e Redis reais em cont�
 - `AC-002.5` `[e2e]` — QUANDO a conta tem senha temporária válida ENTÃO o gateway DEVE exigir a troca antes de criar a sessão.
 - `AC-002.6` `[e2e]` — QUANDO a pessoa sai ENTÃO a sessão DEVE deixar de valer em todos os projetos.
 - `AC-002.7` `[e2e]` — A pessoa DEVE conseguir aceitar convite e redefinir a senha pelas telas do gateway.
-- `AC-002.8` `[e2e]` — QUANDO alguém erra a senha de uma conta até travá-la ENTÃO as sessões já abertas dessa conta NÃO DEVEM cair; só novos logins ficam bloqueados por 15 minutos.
+- `AC-002.8` `[e2e]` — QUANDO alguém erra a senha de uma conta 5 vezes em 15 minutos, da mesma origem, ENTÃO só aquela origem DEVE ficar sem entrar nessa conta por 15 minutos, e o dono continua entrando de outra; QUANDO as falhas de todas as origens somam 50 em 15 minutos ENTÃO a conta DEVE travar para novos logins por 15 minutos. Nos dois casos as sessões já abertas NÃO DEVEM cair.
 - `AC-002.9` `[manual]` — QUANDO o projeto aceita identidade por cabeçalho ou permite desligar o login próprio ENTÃO a pessoa NÃO DEVE ver um segundo login.
 
 ### REQ-003 (P0): Ver e abrir só o que foi liberado
@@ -133,7 +133,7 @@ Cadastro aberto, login com Google ou GitHub, OIDC para sistemas de terceiros, pe
 - D-43: endereço do novo gateway é `portal.matheus-alves.dev`; o `auth.` passa a redirecionar para ele no fim.
 - D-44: os dois usuários do gateway antigo recebem convite; as senhas não são migradas.
 - D-45: personificação de usuário (entrar como outra pessoa) sai do produto.
-- D-46: errar a senha trava só novos logins, sem derrubar sessões abertas. Do jeito atual, qualquer pessoa que soubesse o e-mail do administrador o tiraria de todos os projetos.
+- D-46: errar a senha trava só novos logins, sem derrubar sessões abertas, e a trava vale por origem: 5 falhas em 15 minutos bloqueiam a origem, e só 50 somadas travam a conta. Do jeito atual, qualquer pessoa que soubesse o e-mail do administrador o tiraria de todos os projetos.
 - D-47: no Grafana, a conta é criada no primeiro acesso como leitor, e o dono é promovido a administrador uma vez, à mão.
 - D-48: no Uptime Kuma, o login próprio é desligado depois da migração, porque ele não aceita identidade externa. Quem tiver acesso ao projeto Kuma administra o Kuma.
 
