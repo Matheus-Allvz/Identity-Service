@@ -447,4 +447,21 @@ public sealed class PessoalCredencialDeAdministradorTests(TestcontainersFixture 
 
         Assert.Equal(Enumerable.Repeat(false, hashes), hasher.HashComTrava);
     }
+
+    // Rodada 5: se a inexistente respondesse antes dos hashes, o tempo diria qual conta comum excluída existe.
+    [Fact(Timeout = 120000)]
+    public async Task T014a_ReenvioDeConvite_ContaInexistenteCustaOMesmoQueAExcluida()
+    {
+        var hasher = new HasherQueOlhaATrava(fixture.GetConnectionString());
+        await using var factory = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IPasswordHasher>(hasher)));
+        _client = factory.CreateClient();
+        var (_, token) = await AgenteAsync();
+
+        foreach (var alvo in new[] { await CriarAsync("NONE", "DELETED"), Guid.NewGuid() })
+        {
+            Assert.StartsWith("404 ERR-CTX-008 ", await AgirAsync(Convite, token, alvo));
+            Assert.Equal(2, hasher.HashComTrava.Count);
+            hasher.HashComTrava.Clear();
+        }
+    }
 }

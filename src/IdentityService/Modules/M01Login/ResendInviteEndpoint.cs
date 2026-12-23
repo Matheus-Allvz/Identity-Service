@@ -46,11 +46,6 @@ public static class ResendInviteEndpoint
         var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: []);
         var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
 
-        if (!await dbContext.UserAccounts.AsNoTracking().AnyAsync(u => u.Id == targetUserId, cancellationToken))
-        {
-            throw NotFound();
-        }
-
         // Envio desligado → 503 antes de mudar qualquer coisa (ADR-22).
         var services = httpContext.RequestServices;
         var mail = services.GetService<ITransactionalMail>();
@@ -62,7 +57,8 @@ public static class ResendInviteEndpoint
         var ttl = services.GetRequiredService<UserCodeTtls>().Invite;
         var inviteExpiresAt = timeProvider.GetUtcNow().Add(ttl);
 
-        // Os dois Argon2 antes da transação: a trava da plataforma, se for pega, não espera por eles.
+        // Os dois Argon2 antes da transação: a trava da plataforma, se for pega, não espera por eles. E antes de saber se a
+        // conta existe: a inexistente custa o mesmo que a excluída.
         var password = provisioner.GenerateTemporaryPassword();
         var code = AccountInvite.NewCode(services);
 
