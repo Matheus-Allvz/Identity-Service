@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login, o portal e a saída. As demais telas, a verificação que o Caddy chama, o painel e a implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login, o portal, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. As demais telas, o painel e a implantação ainda vão ser feitos.
 
 A configuração está em [`.env.example`](.env.example). `MFA_ENCRYPTION_KEY`, a chave que cifra o segundo fator, é obrigatória: 32 bytes em base64, por exemplo de `openssl rand -base64 32`. Com o serviço no ar, o contrato da API fica em `/swagger` e `/openapi.json`.
 

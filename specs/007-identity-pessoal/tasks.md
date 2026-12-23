@@ -252,7 +252,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: o portal e `/entrar` passam pela mesma conferência de 60 s do `/verificar`, para quem foi suspenso não seguir vendo a lista.
 - Requisito: todo bloco do Caddy que use `(login)` exige o certificado de cliente da Cloudflare; sem ele, um acesso direto chega sem `CF-Connecting-IP` e recebe `400`.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-014 — Demais telas de acesso
 - What: `/entrar/codigo`, `/entrar/configurar` (QR em SVG gerado no servidor com `QRCoder`, e a chave em texto para digitar), `/trocar-senha`, `/esqueci`, `/redefinir`, `/convite` e `/conta`.
@@ -327,6 +327,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Satisfies: AC-008.1, AC-003.6 `[manual]` na VPS.
 - Depends on: T-017
 - Done when: o Planner abre pelo portal; `X-Auth-Email` forjado não passa; um eco temporário não recebe o cookie; voltar ao gateway antigo e retornar foi feito uma vez; os demais sites respondem como antes.
+- Requisito: a Cloudflare não guarda em cache as respostas dos projetos protegidos, porque um arquivo em cache sairia sem passar pelo login. Conferir com um arquivo estático, sem sessão.
 - Status: todo
 
 ### T-019 — Grafana, Kuma e Forca
@@ -473,3 +474,5 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 | T-012a | Só montagem: `M01TrocaSenhaTests.cs` (`CA_NEW08_10_...`) põe as 2 falhas anteriores pela contagem nova, não por `UPDATE` em `failed_login_attempts` | A coluna virou resumo da contagem |
 | T-012a, rodada 1 | Nenhum removido. A origem IPv6 passa de /64 a /48: em `PessoalTravaPorOrigemTests.cs`, `..._ou_o_prefixo_64_...` virou `..._ou_o_prefixo_48_...`, com dois /64 do mesmo /48 agora na mesma origem. `SegundoFatorLoginTests.cs`: `Acima_da_cota_por_IP_...` confere a chave da origem, e `AC_002_8_codigos_errados_bloqueiam_a_origem_...` chega à 5ª falha com 4 senhas e 5 códigos errados, não com 25 códigos. `Fixtures/SegundoFator.cs`: `NovoIp` sorteia na faixa 3fff::/20 | A cota do segundo fator vale por origem, e 25 códigos da mesma origem passam dos 20 pedidos |
 | T-012a, ajuste final | Nenhum removido. `PasswordResetLimitesTests.cs`: `NewIp` dá um IP válido, de origem nova; `SegundoFatorLoginTests.cs`: `Cota_das_outras_rotas_...` lê a chave da origem | Os limites da redefinição e do convite contam por origem, e texto que não é IP cai todo na "desconhecida" |
+| T-012b, correção | `LoginTests.cs`: `Cookie_plantado_com_outra_grafia_...` perde os casos `x__Secure-ma_sessao` e `__SECURE-MA_SESSAO="...`, e fica só `__secure-ma_sessao`. `Cookie_plantado_com_o_nome_exato_...` é novo | Os dois casos passavam também no código antigo e não provavam a correção |
+| T-013 | Nenhum removido. `LoginTests.cs`: `AC_002_6_sair_encerra_...` abre o portal antes de adiantar o relógio e confere a renovação na saída; `GatewaySessionsTests.cs` confere também o retorno de `SaveAsync` | O portal agora renova o token, e a saída com o token vencido deixaria de ser testada |
