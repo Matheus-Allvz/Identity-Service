@@ -60,6 +60,7 @@ public abstract class GatewayTests(TestcontainersFixture fixture) : IAsyncLifeti
             builder.UseSetting(PasswordResetSettings.EnabledVariable, "true");
             builder.UseSetting(PasswordResetSettings.ApiKeyVariable, "re_teste_" + Guid.NewGuid().ToString("N"));
             builder.UseSetting(PasswordResetSettings.EmailFromVariable, "Remetente Teste <nao-responda@example.test>");
+            builder.UseSetting(PasswordResetSettings.PortalUrlVariable, "https://portal.exemplo.test");
             builder.ConfigureTestServices(s =>
             {
                 s.AddSingleton<IPasswordResetMailer>(Correio);
