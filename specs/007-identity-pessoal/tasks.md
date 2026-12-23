@@ -280,8 +280,8 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 
 ### T-014c — Minha conta
 - What: `/conta`, com as sessões abertas da pessoa (ver e encerrar), o segundo fator (cadastrar, trocar o aparelho, gerar novos códigos de recuperação e desligar, para quem pode) e a troca do próprio e-mail, com a senha atual e o código enviado ao endereço novo.
-- Where: `src/AuthGateway/Pages/`.
-- Satisfies: telas do REQ-006 para quem já entrou.
+- Where: `src/AuthGateway/Pages/Conta*`, `AccountChanges.cs` e `ShortMemory.cs`.
+- Satisfies: AC-006.5, AC-006.6 (telas), para quem já entrou.
 - Depends on: T-014a, T-014b
 - Done when: a pessoa encerra outra sessão, cadastra e troca o segundo fator e muda o próprio e-mail sem sair do portal; a tela funciona sem JavaScript, no teclado e em 375 px de largura.
 - Tests: `ContaTests.cs` — `AC_006_...`, `Errar_a_senha_ou_o_codigo_em_conta_nao_desloga`.
@@ -289,7 +289,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: o que recebe senha, código ou e-mail entra no limite de envios (`IsForm`, em `Program.cs`).
 - Requisito: a tela impede o envio duplo onde só a primeira resposta traz os códigos de recuperação, como na T-014b.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -301,6 +301,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
 - Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
+- Requisito: reavaliar para o painel o limite de 20 envios por minuto por origem. Todo formulário de página conta nele, e quem administra pode enviar muitos em seguida.
 - Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
 - Status: todo
