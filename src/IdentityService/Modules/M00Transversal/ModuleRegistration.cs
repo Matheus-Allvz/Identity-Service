@@ -27,6 +27,7 @@ public static class ModuleRegistration
         }
 
         services.AddScoped<IDenylist, DenylistService>();
+        services.AddHashLimit();
 
         services.AddIdentityTelemetry(configuration);
         services.AddObservability(configuration);
@@ -46,6 +47,8 @@ public static class ModuleRegistration
         app.UseMiddleware<CorrelationAndIpMiddleware>();
         app.UseMiddleware<TransportValidationMiddleware>();
         app.UseMiddleware<AuthContextMiddleware>();
+        // Depois de ler o corpo e conferir o token: cliente lento ou sem sessão não ocupa vaga.
+        app.UseRateLimiter();
         return app;
     }
 

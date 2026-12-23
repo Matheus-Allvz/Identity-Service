@@ -209,6 +209,30 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Empty(SessoesNoRedis());
     }
 
+    /// <summary>A recusa da fila de senhas do Identity é a mesma tela de fora do ar, no login e nas outras telas de senha.</summary>
+    [Theory]
+    [InlineData("/entrar", "/login")]
+    [InlineData("/redefinir", "/password-reset/confirm")]
+    [InlineData("/convite", "/invite/accept")]
+    [InlineData("/trocar-senha", "/change-password")]
+    public async Task Fila_de_senhas_cheia_no_identity_mostra_fora_do_ar_sem_culpar_a_senha(string rota, string chamada)
+    {
+        Ponte.Resposta = r => !r.EndsWith(chamada) ? null : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        {
+            Headers = { { "Retry-After", "5" } },
+            Content = new StringContent("{\"code\":\"ERR-SYS-002\"}", System.Text.Encoding.UTF8, "application/problem+json")
+        };
+        var navegador = Abrir();
+        var tela = await navegador.PreencherAsync(rota, await navegador.GetAsync(rota),
+            ("Email", Email), ("Senha", Senha), ("Codigo", "ABCD-2345"), ("Atual", Senha), ("Nova", "OutraSegura456#"));
+        Assert.Equal(1, Ponte.Chamadas(chamada));
+        Assert.Equal(503, tela.Status);
+        Assert.Contains("fora do ar", tela.Texto);
+        Assert.DoesNotContain(Recusa, tela.Html);
+        Assert.DoesNotContain("incorret", tela.Texto);
+        Assert.Empty(SessoesNoRedis());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -37,8 +38,8 @@ public static class PasswordResetRegistration
         }
 
         app.MapPost(RequestPasswordResetEndpoint.Path, RequestPasswordResetEndpoint.HandleAsync).AllowAnonymous();
-        app.MapPost(ConfirmPasswordResetEndpoint.Path, ConfirmPasswordResetEndpoint.HandleAsync).AllowAnonymous();
-        app.MapPost(AcceptInviteEndpoint.Path, AcceptInviteEndpoint.HandleAsync).AllowAnonymous();
+        app.MapPost(ConfirmPasswordResetEndpoint.Path, ConfirmPasswordResetEndpoint.HandleAsync).AllowAnonymous().LimitHashing();
+        app.MapPost(AcceptInviteEndpoint.Path, AcceptInviteEndpoint.HandleAsync).AllowAnonymous().LimitHashing();
         return app;
     }
 }

@@ -1,3 +1,4 @@
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
@@ -66,12 +67,12 @@ public static class ModuleRegistration
 
     public static IEndpointRouteBuilder MapM01Login(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/auth/login", LoginEndpoint.HandleAsync);
-        app.MapPost("/api/v1/auth/change-password", ChangePasswordEndpoint.HandleAsync).AllowAnonymous();
+        app.MapPost("/api/v1/auth/login", LoginEndpoint.HandleAsync).LimitHashing();
+        app.MapPost("/api/v1/auth/change-password", ChangePasswordEndpoint.HandleAsync).AllowAnonymous().LimitHashing();
         app.MapGet("/api/v1/auth/me", MeEndpoint.Handle);
         app.MapPatch(DeleteUserEndpoint.Path, UpdateUserEndpoint.HandleAsync);
-        app.MapPost(RequestEmailChangeEndpoint.Path, RequestEmailChangeEndpoint.HandleAsync);
-        app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync);
+        app.MapPost(RequestEmailChangeEndpoint.Path, RequestEmailChangeEndpoint.HandleAsync).LimitHashing();
+        app.MapPost(ConfirmEmailChangeEndpoint.Path, ConfirmEmailChangeEndpoint.HandleAsync).LimitHashing();
         app.MapPost(AnonymizationRequestEndpoint.Path, AnonymizationRequestEndpoint.HandleAsync);
         app.MapPasswordReset();
         app.MapSecondFactorLogin();
@@ -79,14 +80,14 @@ public static class ModuleRegistration
 
         var admin = app.MapAdministration();
         admin.MapGet(CreateUserEndpoint.Path, ListUsersEndpoint.HandleAsync);
-        admin.MapPost(CreateUserEndpoint.Path, CreateUserEndpoint.HandleAsync);
-        admin.MapPost(ResendInviteEndpoint.Path, ResendInviteEndpoint.HandleAsync);
-        admin.MapPost(ReissueTemporaryPasswordEndpoint.Path, ReissueTemporaryPasswordEndpoint.HandleAsync);
+        admin.MapPost(CreateUserEndpoint.Path, CreateUserEndpoint.HandleAsync).LimitHashing();
+        admin.MapPost(ResendInviteEndpoint.Path, ResendInviteEndpoint.HandleAsync).LimitHashing();
+        admin.MapPost(ReissueTemporaryPasswordEndpoint.Path, ReissueTemporaryPasswordEndpoint.HandleAsync).LimitHashing();
         admin.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
-        admin.MapDelete(ResetSecondFactorEndpoint.Path, ResetSecondFactorEndpoint.HandleAsync);
-        admin.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
-        admin.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
-        admin.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync);
+        admin.MapDelete(ResetSecondFactorEndpoint.Path, ResetSecondFactorEndpoint.HandleAsync).LimitHashing();
+        admin.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync).LimitHashing();
+        admin.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync).LimitHashing();
+        admin.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync).LimitHashing();
         return app;
     }
 }

@@ -124,10 +124,10 @@ public static class SecondFactorRoutes
     /// <summary>Gestão pela própria pessoa, com a sessão aberta.</summary>
     public static IEndpointRouteBuilder MapSecondFactorManagement(this IEndpointRouteBuilder app)
     {
-        app.MapPost(SecondFactorManagement.Path + "/enroll", SecondFactorManagement.EnrollAsync);
+        app.MapPost(SecondFactorManagement.Path + "/enroll", SecondFactorManagement.EnrollAsync).LimitHashing();
         app.MapPost(SecondFactorManagement.Path + "/confirm", SecondFactorManagement.ConfirmAsync);
-        app.MapPost(SecondFactorManagement.Path + "/recovery-codes", SecondFactorManagement.NewCodesAsync);
-        app.MapDelete(SecondFactorManagement.Path, SecondFactorManagement.DisableAsync);
+        app.MapPost(SecondFactorManagement.Path + "/recovery-codes", SecondFactorManagement.NewCodesAsync).LimitHashing();
+        app.MapDelete(SecondFactorManagement.Path, SecondFactorManagement.DisableAsync).LimitHashing();
         return app;
     }
 }
