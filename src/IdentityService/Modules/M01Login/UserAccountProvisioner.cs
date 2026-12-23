@@ -57,10 +57,14 @@ public class UserAccountProvisioner : IUserAccountProvisioner
         return new CreatedUserAccount(userId, password, expiresAt);
     }
 
-    public async Task<ReissueResult> ReissueTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken = default)
+    public GeneratedPassword GenerateTemporaryPassword()
     {
         var password = _generator.Generate(CredentialModeTemporaryPassword);
-        var hash = _passwordHasher.HashPassword(password);
+        return new GeneratedPassword(password, _passwordHasher.HashPassword(password));
+    }
+
+    public async Task<ReissueResult> ReissueTemporaryPasswordAsync(Guid userId, GeneratedPassword password, CancellationToken cancellationToken = default)
+    {
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now.Add(_ttl.Value);
 
@@ -69,7 +73,7 @@ public class UserAccountProvisioner : IUserAccountProvisioner
             .Where(u => u.Id == userId && u.MustChangePassword)
             .Where(AccountStatusRule.CanBeReactivatedFilter(ReactivationPath.TemporaryPasswordReissue))
             .ExecuteUpdateAsync(s => s
-                .SetProperty(u => u.PasswordHash, hash)
+                .SetProperty(u => u.PasswordHash, password.Hash)
                 .SetProperty(u => u.TemporaryPasswordExpiresAt, expiresAt)
                 .SetProperty(u => u.FailedLoginAttempts, 0)
                 .SetProperty(u => u.LoginFailures, (string?)null)
@@ -80,7 +84,7 @@ public class UserAccountProvisioner : IUserAccountProvisioner
 
         if (updated == 1)
         {
-            return new ReissueResult(ReissueOutcome.Ok, password, expiresAt);
+            return new ReissueResult(ReissueOutcome.Ok, password.Password, expiresAt);
         }
 
         var current = await _dbContext.UserAccounts

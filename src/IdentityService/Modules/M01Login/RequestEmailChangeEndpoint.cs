@@ -2,6 +2,7 @@ using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login.Interface;
 using IdentityService.Modules.M01Login.PasswordReset;
 using IdentityService.Modules.M01Login.PasswordReset.Mail;
 using IdentityService.Modules.M01Login.UserCodes;
@@ -38,7 +39,7 @@ public static class RequestEmailChangeEndpoint
         IAuthContext authContext,
         OwnerPassword ownerPassword,
         IUserCodeStore codeStore,
-        UserCodes.UserCodes userCodes,
+        IPasswordHasher passwordHasher,
         UserCodeTtls ttls,
         ITransactionalMail mail,
         IAuditLog auditLog,
@@ -63,6 +64,8 @@ public static class RequestEmailChangeEndpoint
         }
 
         var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
+        var code = PasswordResetCode.Generate();
+        var codeHash = passwordHasher.HashPassword(code); // Argon2: antes da transação, que pode pegar a trava da plataforma
 
         // Com a conta travada até o fim: quem revoga as sessões apaga o pedido sob a mesma trava, e este não nasce no meio.
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
@@ -91,8 +94,7 @@ public static class RequestEmailChangeEndpoint
         }
 
         // Pedido novo substitui o anterior; no Redis só o hash do código, a impressão da senha de agora e o novo e-mail.
-        var code = PasswordResetCode.Generate();
-        await codeStore.StoreAsync(UserCodeFamily.EmailChange, targetUserId, userCodes.Protect(code, $"{PasswordResetCode.Fingerprint(user.PasswordHash)}|{newEmail}"), ttls.EmailChange);
+        await codeStore.StoreAsync(UserCodeFamily.EmailChange, targetUserId, StoredUserCode.Create(codeHash, $"{PasswordResetCode.Fingerprint(user.PasswordHash)}|{newEmail}"), ttls.EmailChange);
 
         // Para o novo endereço (AC-007.3); fila cheia → 503 antes da auditoria.
         mail.EnqueueCodeOrFail(MailMessageKind.EmailChangeCode, newEmail, PasswordResetCode.Format(code), ttls.EmailChange);

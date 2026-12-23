@@ -42,11 +42,12 @@ public static class ReissueTemporaryPasswordEndpoint
 
         var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: []);
         var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
+        var password = provisioner.GenerateTemporaryPassword(); // Argon2: antes da transação, que pode pegar a trava da plataforma
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         await ownerPassword.ConfirmForAsync(attempt, targetUserId, cancellationToken);
 
-        var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, cancellationToken);
+        var result = await provisioner.ReissueTemporaryPasswordAsync(targetUserId, password, cancellationToken);
         switch (result.Outcome)
         {
             case ReissueOutcome.NotPending:

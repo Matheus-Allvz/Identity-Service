@@ -410,13 +410,13 @@ public class M01ContaExcluidaAutenticacaoTests
         using var scope = amb.Factory.Services.CreateScope();
         var provisioner = scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>();
 
-        var resultado = await provisioner.ReissueTemporaryPasswordAsync(excluida.Id);
+        var resultado = await provisioner.ReissueTemporaryPasswordAsync(excluida.Id, provisioner.GenerateTemporaryPassword());
         Assert.Equal(ReissueOutcome.NotFound, resultado.Outcome);
         Assert.Null(resultado.TemporaryPassword);
         ContinuaExcluida(await EstadoAsync(excluida.Id), 0, antes.Hash);
 
         // A classificação da suspensa continua a de antes.
-        Assert.Equal(ReissueOutcome.Suspended, (await provisioner.ReissueTemporaryPasswordAsync(suspensa.Id)).Outcome);
+        Assert.Equal(ReissueOutcome.Suspended, (await provisioner.ReissueTemporaryPasswordAsync(suspensa.Id, provisioner.GenerateTemporaryPassword())).Outcome);
     }
 
     // ---- AC-005.11: esqueci-senha ----

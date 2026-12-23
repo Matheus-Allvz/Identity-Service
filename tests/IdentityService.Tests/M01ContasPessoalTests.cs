@@ -969,7 +969,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         async Task<ReissueResult> CallAsync(Guid id)
         {
             using var scope = app.Services.CreateScope();
-            return await scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>().ReissueTemporaryPasswordAsync(id);
+            var provisioner = scope.ServiceProvider.GetRequiredService<IUserAccountProvisioner>();
+            return await provisioner.ReissueTemporaryPasswordAsync(id, provisioner.GenerateTemporaryPassword());
         }
 
         // Ok: LOCKED pendente volta a ACTIVE, com novo hash e nova validade.
@@ -1568,8 +1569,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
     // ---- Último administrador (T-009) ----
 
-    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status) =>
-        client.PatchAsync($"{UsersPath}/{userId}/status", Json(new { status, reason = "Teste do último administrador" }));
+    private static Task<HttpResponseMessage> SetStatusAsync(HttpClient client, Guid userId, string status, string? password = null) =>
+        client.PatchAsync($"{UsersPath}/{userId}/status", password == null
+            ? Json(new { status, reason = "Teste do último administrador" })
+            : Json(new { status, reason = "Teste do último administrador", current_password = password }));
 
     private const string AccountsAndSessions =
         "SELECT concat_ws('|', (SELECT string_agg(t::text, ',' ORDER BY id) FROM user_account t), (SELECT string_agg(t::text, ',' ORDER BY id) FROM refresh_token t), " +
@@ -1599,8 +1602,8 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
         // Conta comum e reativação seguem livres; travado conta como ativo, e então dá para suspender.
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, common, "SUSPENDED")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(pendingClient, admin, "ACTIVE", SeedPassword)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "ACTIVE", SeedPassword)).StatusCode);
         await ExecSqlAsync($"UPDATE user_account SET status = 'LOCKED', locked_until = now() + interval '15 minutes' WHERE id = '{admin}'");
         Assert.Equal(HttpStatusCode.OK, (await SetStatusAsync(client, other, "SUSPENDED")).StatusCode);
     }

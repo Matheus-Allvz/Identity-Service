@@ -225,7 +225,7 @@ public class M01EditarNomeTests
         var code = PasswordResetCode.Generate();
         var novoEmail = $"a|b.{Guid.NewGuid():N}@example.test";
 
-        var stored = codes.Protect(code, novoEmail);
+        var stored = StoredUserCode.Create(new PasswordHasher().HashPassword(code), novoEmail);
         await store.StoreAsync(UserCodeFamily.EmailChange, userId, stored, TimeSpan.FromMinutes(30));
 
         var raw = (string)(await db.StringGetAsync($"email-change:code:{userId:D}"))!;
@@ -240,7 +240,7 @@ public class M01EditarNomeTests
 
         // Família de convite separada; tentativas acima do máximo apagam o código; consumo é de uso único.
         Assert.Null(await store.ReadAsync(UserCodeFamily.Invite, userId));
-        await store.StoreAsync(UserCodeFamily.Invite, userId, codes.Protect(code, "fp"), TimeSpan.FromHours(72));
+        await store.StoreAsync(UserCodeFamily.Invite, userId, StoredUserCode.Create(new PasswordHasher().HashPassword(code), "fp"), TimeSpan.FromHours(72));
         Assert.Equal((PasswordResetAttempt.Allowed, 1), await store.RegisterAttemptAsync(UserCodeFamily.Invite, userId, 1));
         Assert.Equal(PasswordResetAttempt.Exceeded, (await store.RegisterAttemptAsync(UserCodeFamily.Invite, userId, 1)).Result);
         Assert.Null(await store.ReadAsync(UserCodeFamily.Invite, userId));

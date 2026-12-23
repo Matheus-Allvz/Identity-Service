@@ -5,6 +5,9 @@ namespace IdentityService.Modules.M01Login.Interface;
 /// <summary>Resultado da criação de conta (IF-02.2). A senha em claro existe só em memória.</summary>
 public sealed record CreatedUserAccount(Guid UserId, string TemporaryPassword, DateTimeOffset TemporaryPasswordExpiresAt);
 
+/// <summary>Senha gerada, em claro só em memória, e o hash a gravar.</summary>
+public sealed record GeneratedPassword(string Password, string Hash);
+
 public enum ReissueOutcome
 {
     Ok,
@@ -26,9 +29,12 @@ public interface IUserAccountProvisioner
     /// <param name="platformRole">Papel de plataforma da conta (EP-54).</param>
     CreatedUserAccount CreateUserAccount(string normalizedEmail, string trimmedName, string credentialMode, PlatformRole platformRole = PlatformRole.NONE);
 
+    /// <summary>Senha temporária nova e o hash dela (Argon2id: calcule antes da transação que segure trava disputada).</summary>
+    GeneratedPassword GenerateTemporaryPassword();
+
     /// <summary>
     /// IF-02.3: reemite a senha temporária por atualização condicional (compare-and-set), na transação do chamador.
     /// Fora de <see cref="ReissueOutcome.Ok"/> nada muda.
     /// </summary>
-    Task<ReissueResult> ReissueTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<ReissueResult> ReissueTemporaryPasswordAsync(Guid userId, GeneratedPassword password, CancellationToken cancellationToken = default);
 }

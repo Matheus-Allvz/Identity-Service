@@ -33,7 +33,7 @@ public sealed record StoredUserCode(string Value)
     public static StoredUserCode Create(string codeHash, string payload) => new($"{codeHash}|{payload}");
 }
 
-/// <summary>Hash e conferência do código com o <see cref="IPasswordHasher"/>: o código em claro nunca vai ao Redis.</summary>
+/// <summary>Conferência do código com o <see cref="IPasswordHasher"/>: o código em claro nunca vai ao Redis.</summary>
 public sealed class UserCodes
 {
     private readonly IPasswordHasher _hasher;
@@ -42,8 +42,6 @@ public sealed class UserCodes
     {
         _hasher = hasher;
     }
-
-    public StoredUserCode Protect(string code, string payload) => StoredUserCode.Create(_hasher.HashPassword(code), payload);
 
     public bool Matches(StoredUserCode stored, string normalizedCode) => _hasher.VerifyPassword(normalizedCode, stored.Hash);
 

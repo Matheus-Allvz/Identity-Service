@@ -15,7 +15,7 @@ namespace IdentityService.Modules.M01Login;
 
 /// <summary>
 /// A senha de quem está com a sessão aberta, pedida de novo no que essa sessão, roubada, não pode fazer sozinha: mexer no
-/// segundo fator ou no e-mail da própria conta, criar administrador e mexer na credencial de outro. É a conferência do login
+/// segundo fator ou no e-mail da própria conta, criar administrador e dar, devolver ou facilitar o acesso de outro. É a conferência do login
 /// (<see cref="CredentialCheck"/>), com a mesma contagem de falhas, sobre a conta e a sessão do token.
 /// </summary>
 public sealed class OwnerPassword(
@@ -47,7 +47,7 @@ public sealed class OwnerPassword(
     }
 
     /// <summary>
-    /// Para mexer na credencial de <paramref name="targetUserId"/>: a senha é pedida se a conta é a de quem age ou a de um
+    /// Para dar, devolver ou facilitar o acesso de <paramref name="targetUserId"/>: a senha é pedida se a conta é a de quem age ou a de um
     /// administrador, em qualquer estado (ADR-27 §2.4). Ver <see cref="VerifyIfAsync"/>.
     /// </summary>
     public async Task<CredentialCheck.Attempt?> VerifyForAsync(Guid targetUserId, JsonElement body, string place, CancellationToken cancellationToken) =>

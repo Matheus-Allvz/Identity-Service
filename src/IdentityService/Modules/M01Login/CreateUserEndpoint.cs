@@ -102,7 +102,7 @@ public static class CreateUserEndpoint
 
         if (inviteSent)
         {
-            await AccountInvite.SendAsync(services, mail!, created.UserId, email, account.PasswordHash, inviteTtl);
+            await AccountInvite.SendAsync(services, mail!, AccountInvite.NewCode(services), created.UserId, email, account.PasswordHash, inviteTtl);
         }
 
         await tx.CommitAsync(cancellationToken);

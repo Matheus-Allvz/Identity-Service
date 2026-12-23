@@ -428,7 +428,7 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
                 return password;
             case "convite":
                 await _factory.Services.GetRequiredService<IUserCodeStore>().StoreAsync(
-                    UserCodeFamily.Invite, _userId, new UserCodes(new PasswordHasher()).Protect(code, PasswordResetCode.Fingerprint(hash)), TimeSpan.FromMinutes(30));
+                    UserCodeFamily.Invite, _userId, StoredUserCode.Create(new PasswordHasher().HashPassword(code), PasswordResetCode.Fingerprint(hash)), TimeSpan.FromMinutes(30));
                 Assert.Equal("204", await ReadAsync(SendAsync("POST /api/v1/auth/invite/accept", body, SegundoFator.NovoIp())));
                 return password;
             default:

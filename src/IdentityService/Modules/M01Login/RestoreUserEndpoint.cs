@@ -1,4 +1,4 @@
-using System.Text.Json;
+using IdentityService.Modules.M00Transversal;
 using IdentityService.Modules.M00Transversal.Audit;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
@@ -12,12 +12,16 @@ using Microsoft.AspNetCore.Http;
 namespace IdentityService.Modules.M01Login;
 
 /// <summary>
-/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN, corpo
-/// vazio (ou <c>{}</c>). A conta volta ao status de antes da exclusão; a gravação é da C2. Não revoga nem cria sessão.
+/// EP-31 (REQ-005, ADR-26): <c>POST /api/v1/users/{user_id}/restore</c>. Só PLATFORM_ADMIN. Sem corpo
+/// (ou <c>{}</c>), salvo na conta de um administrador, que pede a senha de quem restaura (ADR-27 §2.4). A conta volta ao status de antes da exclusão; a gravação é da C2. Não revoga nem cria sessão.
 /// </summary>
 public static class RestoreUserEndpoint
 {
     public const string Path = "/api/v1/users/{user_id}/restore";
+    private static readonly HashSet<string> AllowedKeys = new(StringComparer.Ordinal) { "current_password" };
+
+    // Distingue na auditoria a senha errada daqui da errada no login.
+    private const string Place = "user_restore";
 
     public static async Task<IResult> HandleAsync(
         string user_id,
@@ -27,6 +31,7 @@ public static class RestoreUserEndpoint
         IUserAccountLifecycleWriter lifecycleWriter,
         IAuditLog auditLog,
         TimeProvider timeProvider,
+        OwnerPassword ownerPassword,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(user_id, "D", out var targetUserId))
@@ -34,9 +39,11 @@ public static class RestoreUserEndpoint
             throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
-        await EnsureEmptyBodyAsync(httpContext.Request, cancellationToken);
+        var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: [], optional: true);
+        var attempt = await ownerPassword.VerifyForAsync(targetUserId, body, Place, cancellationToken);
 
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        await ownerPassword.ConfirmForAsync(attempt, targetUserId, cancellationToken);
 
         // Mesma trava da exclusão: serializa exclusão e restauração da mesma conta (sem auditoria dobrada).
         await PlatformAdminProtection.LockPlatformAsync(dbContext, cancellationToken);
@@ -80,29 +87,4 @@ public static class RestoreUserEndpoint
         platform_role = user.PlatformRole.ToString(),
         restored_at = restoredAt?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
     };
-
-    /// <summary>Corpo vazio ou <c>{}</c>; qualquer outra coisa → <c>400 ERR-VAL-001</c>.</summary>
-    private static async Task EnsureEmptyBodyAsync(HttpRequest request, CancellationToken cancellationToken)
-    {
-        using var reader = new StreamReader(request.Body, leaveOpen: true);
-        var jsonText = await reader.ReadToEndAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(jsonText))
-        {
-            return;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonText);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.EnumerateObject().Any())
-            {
-                return;
-            }
-        }
-        catch (JsonException)
-        {
-        }
-
-        throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-    }
 }
