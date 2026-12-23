@@ -238,7 +238,7 @@ F6: T-014, T-016 → T-017 → T-018 → T-019 → T-020
 - Requisito: a cota de 20 pedidos por origem do segundo fator (IPv4, ou prefixo /48 do IPv6) vale para o IP que o gateway repassar; os testes contra o Identity real variam a origem.
 - Requisito: decidir pelo `code` do erro, não só pelo status. Na gestão do segundo fator, um `401` pode ser senha errada (`ERR-AUTH-001`) ou código errado (`ERR-AUTH-012`) e não desloga a pessoa.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ### T-013 — `/verificar`
 - What: implementar os 6 passos da ADR-27 §2.7. Conferência única por sessão em memória, esperada pelas outras requisições. `GET` que aceita HTML recebe `302`; **qualquer outro método** recebe `401`. Nome em `X-Auth-User` vai codificado de modo seguro para cabeçalho. `/verificar` responde `404` quando o `Host` é o endereço público.

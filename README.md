@@ -4,9 +4,40 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. Gateway com as telas, painel e implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login, o portal e a saída. As demais telas, a verificação que o Caddy chama, o painel e a implantação ainda vão ser feitos.
 
 A configuração está em [`.env.example`](.env.example). `MFA_ENCRYPTION_KEY`, a chave que cifra o segundo fator, é obrigatória: 32 bytes em base64, por exemplo de `openssl rand -base64 32`. Com o serviço no ar, o contrato da API fica em `/swagger` e `/openapi.json`.
+
+## Rodar o gateway localmente
+
+O gateway guarda a sessão do navegador no Redis e fala com o Identity, que precisa estar no ar. Todas as variáveis são obrigatórias, e o serviço não sobe se faltar alguma:
+
+| Variável | Valor |
+|---|---|
+| `IDENTITY_URL` | Endereço interno do Identity |
+| `REDIS_CONNECTION_STRING` | No formato do StackExchange.Redis; pode ser o mesmo Redis do Identity |
+| `PUBLIC_URL` | Endereço do portal no navegador, em `https` |
+| `COOKIE_DOMAIN` | Domínio que o portal e os projetos têm em comum |
+| `TRUSTED_PROXY` | Rede de onde o proxy conecta, como `127.0.0.1/32` |
+
+```
+IDENTITY_URL=http://127.0.0.1:8080 REDIS_CONNECTION_STRING=127.0.0.1:6379 \
+PUBLIC_URL=https://portal.localhost COOKIE_DOMAIN=portal.localhost TRUSTED_PROXY=127.0.0.1/32 \
+ASPNETCORE_URLS=http://127.0.0.1:8100 dotnet run --project src/AuthGateway
+```
+
+Ele só atende atrás de um proxy com TLS que informe o IP do cliente em `X-Real-IP`; aberto direto, responde `400`. Com o Caddy:
+
+```
+portal.localhost {
+	tls internal
+	reverse_proxy 127.0.0.1:8100 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+```
+
+`{remote_host}` serve só na máquina local. No servidor, o valor vem do `CF-Connecting-IP` (ADR-27 §2.7 e §2.8). Por enquanto só entra quem não tem segundo fator nem senha temporária; o administrador, que é obrigado a ter segundo fator, ainda não entra pelo gateway.
 
 ## Recuperar uma conta pelo servidor
 
