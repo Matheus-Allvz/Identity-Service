@@ -12,6 +12,7 @@ public class M02AccessRevokerTests
     [InlineData(RevocationOperation.UserEverywhere, false, true)]
     [InlineData(RevocationOperation.OwnFamily, true, false)]
     [InlineData(RevocationOperation.FamilyByAdmin, true, false)]
+    [InlineData(RevocationOperation.OtherFamilies, false, false)]
     public void Matriz_DizOQueCadaOperacaoRevoga(RevocationOperation op, bool singleFamily, bool denylist)
     {
         var rule = RevocationMatrix.For(op);
@@ -59,6 +60,19 @@ public class M02AccessRevokerTests
     }
 
     [Fact]
+    public async Task OtherFamilies_RevogaTudoMenosAInformada_SemDenylist()
+    {
+        var store = new FakeStore();
+        var deny = new FakeDenylist();
+        var family = Guid.NewGuid();
+
+        await new AccessRevoker(store, deny).RevokeAsync(RevocationOperation.OtherFamilies, Guid.NewGuid(), familyId: family);
+
+        Assert.Equal([$"user menos {family}"], store.Calls);
+        Assert.Empty(deny.Blocked);
+    }
+
+    [Fact]
     public async Task FalhaDoRedis_SobeParaATransacaoDesfazer()
     {
         var deny = new FakeDenylist { Fail = true };
@@ -73,6 +87,7 @@ public class M02AccessRevokerTests
         var r = new AccessRevoker(new FakeStore(), new FakeDenylist());
         await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.OwnFamily, Guid.NewGuid()));
         await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.FamilyByAdmin, Guid.NewGuid()));
+        await Assert.ThrowsAsync<ArgumentException>(() => r.RevokeAsync(RevocationOperation.OtherFamilies, Guid.NewGuid()));
     }
 
     private sealed class FakeStore : ISessionStore
@@ -80,7 +95,7 @@ public class M02AccessRevokerTests
         public List<string> Calls { get; } = [];
 
         public Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken cancellationToken = default) { Calls.Add("family"); return Task.FromResult(3); }
-        public Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default) { Calls.Add("user"); return Task.FromResult(2); }
+        public Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default, Guid? keepFamilyId = null) { Calls.Add(keepFamilyId is null ? "user" : $"user menos {keepFamilyId}"); return Task.FromResult(2); }
         public Task<NewSession> CreateFamilyAsync(Guid userId, string? originIp, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

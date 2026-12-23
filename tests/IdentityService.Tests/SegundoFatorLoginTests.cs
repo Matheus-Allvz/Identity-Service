@@ -222,12 +222,13 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
     {
         var conta = await CriarAsync();
         var token = await SenhaAsync(conta);
+        await _redis.GetDatabase().KeyExpireAsync($"mfa:token:{Hash(token)}", TimeSpan.FromMinutes(2)); // o token já não é novo
 
         var simultaneous = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => MfaAsync("enroll", new { mfa_token = token })));
         Assert.All(simultaneous, r => Assert.Equal(HttpStatusCode.OK, r.Status));
         var enroll = Assert.Single(simultaneous.Select(r => r.Text).Distinct());
         Assert.Equal(enroll, (await MfaAsync("enroll", new { mfa_token = token })).Text);
-        await AssertPrazoAsync($"mfa:token:{Hash(token)}", TimeSpan.FromMinutes(5)); // o enroll não tira nem estende o prazo
+        await AssertPrazoAsync($"mfa:token:{Hash(token)}", TimeSpan.FromMinutes(2)); // o enroll não tira nem estende o prazo
 
         // O QR lido na primeira resposta continua valendo.
         var secret = SegundoFator.FromBase32(simultaneous[0].Get("secret_base32"));

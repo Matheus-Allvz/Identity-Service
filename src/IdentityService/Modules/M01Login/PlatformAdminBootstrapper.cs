@@ -107,9 +107,10 @@ public static class PlatformAdminBootstrapper
         return await db.UserAccounts.AsNoTracking().AnyAsync(u => u.PlatformRole == PlatformRole.PLATFORM_ADMIN, cancellationToken);
     }
 
-    private static void ConfigureStartupContext(IServiceProvider provider)
+    /// <summary>Também usado pelo comando <see cref="RecoverAccountCommand"/>.</summary>
+    internal static void ConfigureStartupContext(IServiceProvider provider)
     {
-        // Não há pedido HTTP na subida: a correlação e o IP da auditoria vêm daqui.
+        // Não há pedido HTTP: a correlação e o IP da auditoria vêm daqui.
         var authContext = (AuthContext)provider.GetRequiredService<IAuthContext>();
         authContext.CorrelationId = Guid.CreateVersion7();
         authContext.IpAddress = "0.0.0.0";

@@ -12,7 +12,13 @@ public enum RevocationOperation
     OwnFamily,
 
     /// <summary>EP-41 por admin: só a família, sem denylist. Separada da anterior pela métrica.</summary>
-    FamilyByAdmin
+    FamilyByAdmin,
+
+    /// <summary>
+    /// A pessoa mexe no próprio segundo fator (EP-55 autenticado, EP-58): todas as famílias menos a informada, que é a
+    /// sessão atual. Sem denylist, que derrubaria também o token dela.
+    /// </summary>
+    OtherFamilies
 }
 
 /// <summary>O que uma operação revoga: escopo do refresh e se grava <c>denylist:user</c>.</summary>
@@ -26,6 +32,7 @@ public static class RevocationMatrix
         RevocationOperation.UserEverywhere => new(false, true),
         RevocationOperation.OwnFamily => new(true, false),
         RevocationOperation.FamilyByAdmin => new(true, false),
+        RevocationOperation.OtherFamilies => new(false, false),
         _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, null)
     };
 }
@@ -41,7 +48,7 @@ public interface IAccessRevoker
     /// Revoga conforme a matriz da operação e devolve o número de <b>famílias</b> (sessões) revogadas, não de linhas
     /// de refresh: é o valor de <c>sessions_revoked</c> da auditoria. Em operação de uma família devolve 1 se havia algo a revogar, senão 0.
     /// </summary>
-    /// <param name="familyId">Obrigatório nas operações de uma família.</param>
+    /// <param name="familyId">Obrigatório nas operações de uma família e em <c>OtherFamilies</c>, onde é a que fica.</param>
     Task<int> RevokeAsync(
         RevocationOperation operation,
         Guid userId,

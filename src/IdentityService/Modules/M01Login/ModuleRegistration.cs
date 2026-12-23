@@ -41,7 +41,10 @@ public static class ModuleRegistration
         services.AddSingleton<UserCodes.UserCodes>();
         services.AddScoped<LoginSession>();
         services.AddSingleton<MfaTokenStore>();
+        services.AddScoped<SecondFactor>();
+        services.AddScoped<SecondFactorReset>();
         services.AddScoped<SecondFactorLogin>();
+        services.AddScoped<SecondFactorManagement>();
         return services;
     }
 
@@ -71,6 +74,7 @@ public static class ModuleRegistration
         app.MapPost(AnonymizationRequestEndpoint.Path, AnonymizationRequestEndpoint.HandleAsync);
         app.MapPasswordReset();
         app.MapSecondFactorLogin();
+        app.MapSecondFactorManagement();
 
         var admin = app.MapAdministration();
         admin.MapGet(CreateUserEndpoint.Path, ListUsersEndpoint.HandleAsync);
@@ -78,6 +82,7 @@ public static class ModuleRegistration
         admin.MapPost(ResendInviteEndpoint.Path, ResendInviteEndpoint.HandleAsync);
         admin.MapPost(ReissueTemporaryPasswordEndpoint.Path, ReissueTemporaryPasswordEndpoint.HandleAsync);
         admin.MapDelete(DeleteUserEndpoint.Path, DeleteUserEndpoint.HandleAsync);
+        admin.MapDelete(ResetSecondFactorEndpoint.Path, ResetSecondFactorEndpoint.HandleAsync);
         admin.MapPost(UnlockUserEndpoint.Path, UnlockUserEndpoint.HandleAsync);
         admin.MapPost(RestoreUserEndpoint.Path, RestoreUserEndpoint.HandleAsync);
         admin.MapPost(AnonymizeUserEndpoint.Path, AnonymizeUserEndpoint.HandleAsync);

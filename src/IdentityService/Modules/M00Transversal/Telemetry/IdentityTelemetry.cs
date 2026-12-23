@@ -54,7 +54,7 @@ public static class IdentityTelemetry
     private static readonly Counter<long> ProtectionRefusedCounter =
         Meter.CreateCounter<long>("identity.protection_refused", description: "Operações recusadas por regra de proteção (ERR-CTX-009), por regra");
 
-    // reason: operação de revogação (user_everywhere, own_family, family_by_admin); só conta se revogou algo
+    // reason: operação de revogação (user_everywhere, own_family, family_by_admin, other_families); só conta se revogou algo
     public static void SessionsRevoked(string reason, int families)
     {
         if (families > 0)
@@ -74,7 +74,7 @@ public static class IdentityTelemetry
     public static void MailQueueFull(string kind) =>
         MailQueueFullCounter.Add(1, new KeyValuePair<string, object?>("kind", kind));
 
-    // rule: last_platform_admin | self_target | anonymized_account
+    // rule: last_platform_admin | self_target | anonymized_account | admin_second_factor
     public static void ProtectionRefused(string rule) =>
         ProtectionRefusedCounter.Add(1, new KeyValuePair<string, object?>("rule", rule));
 

@@ -22,6 +22,14 @@ if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.HashPasswordC
     return;
 }
 
+// Subcomando da imagem (ADR-27 §2.6): zera o segundo fator, destrava a conta e revoga as sessões, sem subir o servidor.
+if (args.Length > 0 && args[0] == IdentityService.Modules.M01Login.RecoverAccountCommand.Name)
+{
+    Environment.Exit(await IdentityService.Modules.M01Login.RecoverAccountCommand.RunAsync(
+        args[1..], WebApplication.CreateBuilder().Configuration, Console.Out, Console.Error));
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // PRS-54: Decodificação Latin-1 para headers em Kestrel

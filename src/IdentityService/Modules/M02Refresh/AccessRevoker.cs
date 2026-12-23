@@ -23,14 +23,15 @@ public class AccessRevoker : IAccessRevoker
     {
         var rule = RevocationMatrix.For(operation);
 
-        if (rule.RefreshSingleFamily && familyId is null)
+        var keepsFamily = operation == RevocationOperation.OtherFamilies;
+        if ((rule.RefreshSingleFamily || keepsFamily) && familyId is null)
         {
-            throw new ArgumentException("familyId é obrigatório para revogar uma família.", nameof(familyId));
+            throw new ArgumentException("familyId é obrigatório para revogar ou preservar uma família.", nameof(familyId));
         }
 
         var families = rule.RefreshSingleFamily
             ? Math.Min(1, await _sessionStore.RevokeFamilyAsync(familyId!.Value, cancellationToken))
-            : await _sessionStore.RevokeByUserAsync(userId, cancellationToken);
+            : await _sessionStore.RevokeByUserAsync(userId, cancellationToken, keepsFamily ? familyId : null);
 
         if (rule.WritesDenylist)
         {
@@ -42,6 +43,7 @@ public class AccessRevoker : IAccessRevoker
         {
             RevocationOperation.UserEverywhere => "user_everywhere",
             RevocationOperation.OwnFamily => "own_family",
+            RevocationOperation.OtherFamilies => "other_families",
             _ => "family_by_admin"
         }, families);
 

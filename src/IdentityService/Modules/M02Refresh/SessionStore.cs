@@ -72,12 +72,16 @@ public class SessionStore : ISessionStore
                 cancellationToken);
     }
 
-    public async Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    public async Task<int> RevokeByUserAsync(Guid userId, CancellationToken cancellationToken = default, Guid? keepFamilyId = null)
     {
         await _dbContext.LockUserAccountAsync(userId, cancellationToken);
         var now = _timeProvider.GetUtcNow();
         var live = _dbContext.RefreshTokens
             .Where(r => r.UserId == userId && (r.Status == RefreshTokenStatus.ACTIVE || r.Status == RefreshTokenStatus.CONSUMED));
+        if (keepFamilyId is { } keep)
+        {
+            live = live.Where(r => r.FamilyId != keep);
+        }
 
         // Conta famílias (sessões), não linhas: uma família que girou N vezes tem N+1 linhas.
         var families = await live.Select(r => r.FamilyId).Distinct().CountAsync(cancellationToken);

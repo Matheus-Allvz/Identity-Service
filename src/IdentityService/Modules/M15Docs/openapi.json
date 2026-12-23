@@ -4,7 +4,7 @@
     "title": "Identity-Service API",
     "version": "1.1.0",
     "summary": "Autenticação, sessão e contas dos projetos pessoais.",
-    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token, depois do segundo fator se a conta o tem ou é `PLATFORM_ADMIN`; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity recusam na hora, inclusive na revogação de uma única sessão; só `GET /api/v1/auth/me` e `POST /api/v1/auth/logout` ainda aceitam o token dessa sessão até ele expirar.\n\nToda rota com token também pode responder `403 ERR-AUTH-004` (as sessões da conta foram revogadas depois da emissão do token, por exemplo por suspensão) e `503 ERR-SYS-002` (banco ou Redis indisponível), mesmo quando a rota não os lista.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo (convite ou troca de senha pendente não conta), a auto-exclusão e a restauração de conta anonimizada; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (29):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`, `PROJECT_ACCESS_GRANTED`, `PROJECT_ACCESS_ROLE_CHANGED`, `PROJECT_ACCESS_REMOVED`, `MFA_ENABLED`."
+    "description": "Emissor de tokens JWT **RS256**. Erros seguem a RFC 9457 (`application/problem+json`) com o campo `code` (`ERR-*`) para decisão programática e `correlation_id` para rastreio.\n\nFluxo típico: `POST /api/v1/auth/login` devolve o access token e o refresh token, depois do segundo fator se a conta o tem ou é `PLATFORM_ADMIN`; os serviços validam o access token offline com as chaves de `GET /.well-known/jwks.json`. As rotas autenticadas são de dois tipos: de administração, só para `PLATFORM_ADMIN`, e do titular da conta.\n\n**Limite do token validado offline:** um serviço que valida o access token só pela assinatura não vê a revogação: depois de uma suspensão, exclusão, troca de e-mail ou revogação de sessão o token continua aceito por esse serviço até expirar (**no máximo 15 minutos**). Os endpoints do Identity recusam na hora, inclusive na revogação de uma única sessão; só `GET /api/v1/auth/me` e `POST /api/v1/auth/logout` ainda aceitam o token dessa sessão até ele expirar.\n\nToda rota com token também pode responder `403 ERR-AUTH-004` (as sessões da conta foram revogadas depois da emissão do token, por exemplo por suspensão) e `503 ERR-SYS-002` (banco ou Redis indisponível), mesmo quando a rota não os lista.\n\n**Códigos comuns da gestão de usuários:** `ERR-CTX-009` (409) protege o último `PLATFORM_ADMIN` ativo (convite ou troca de senha pendente não conta), a auto-exclusão, a restauração de conta anonimizada e o segundo fator do administrador; `ERR-REQ-005` (429) é o limite de pedidos; `ERR-SYS-002` (503) é dependência indisponível (Redis, fila de e-mail ou envio desligado), com a operação desfeita. **Tipos de auditoria (32):** `LOGIN_SUCCESS`, `LOGIN_FAILED`, `USER_LOCKED`, `TOKEN_REFRESHED`, `TOKEN_REUSE_DETECTED`, `LOGOUT`, `USER_STATUS_CHANGED`, `USER_CREATED`, `PASSWORD_CHANGED`, `TEMP_PASSWORD_REISSUED`, `USER_DELETED`, `USER_RESTORED`, `USER_UPDATED`, `EMAIL_CHANGE_REQUESTED`, `USER_UNLOCKED`, `SESSION_REVOKED`, `SESSIONS_LISTED`, `INVITE_SENT`, `INVITE_ACCEPTED`, `ANONYMIZATION_REQUESTED`, `USER_ANONYMIZED`, `DATA_EXPORTED`, `PROJECT_CREATED`, `PROJECT_UPDATED`, `PROJECT_STATUS_CHANGED`, `PROJECT_ACCESS_GRANTED`, `PROJECT_ACCESS_ROLE_CHANGED`, `PROJECT_ACCESS_REMOVED`, `MFA_ENABLED`, `MFA_DEVICE_CHANGED`, `MFA_DISABLED`, `MFA_RECOVERY_CODES_GENERATED`."
   },
   "servers": [
     { "url": "http://localhost:8080", "description": "Local" }
@@ -56,7 +56,7 @@
           "200": { "description": "Segredo a cadastrar no aplicativo autenticador", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["secret_base32", "otpauth_uri"], "properties": { "secret_base32": { "type": "string" }, "otpauth_uri": { "type": "string" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
-          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; o `mfa_token` não é gasto" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
@@ -76,7 +76,7 @@
           "200": { "description": "Autenticado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LoginResponse" }, { "type": "object", "required": ["recovery_codes"], "properties": { "recovery_codes": { "type": "array", "minItems": 10, "maxItems": 10, "items": { "type": "string" } } } }] } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
-          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; o `mfa_token` não é gasto" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
@@ -96,7 +96,7 @@
           "200": { "description": "Autenticado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` segundo fator inválido ou expirado (resposta única)" },
-          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as três rotas de `/api/v1/auth/mfa`; o `mfa_token` não é gasto" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator; o `mfa_token` não é gasto" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
@@ -112,6 +112,90 @@
           "200": { "description": "Claims do token", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MeResponse" } } } },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002` token ausente, inválido, expirado ou revogado" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-004` utilizador suspenso" }
+        }
+      }
+    },
+    "/api/v1/auth/me/mfa/enroll": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "enrollMySecondFactor",
+        "summary": "Ligar o segundo fator ou trocar de aparelho (EP-55)",
+        "description": "Com a sessão aberta. Pede a senha e, se a conta já tem segundo fator, também `code`: o código do aplicativo ou um de recuperação, que fica gasto. Devolve o segredo do aparelho novo, pendente por 5 minutos e preso a esta sessão; o aparelho atual vale até `/api/v1/auth/me/mfa/confirm`. Repetir devolve o mesmo segredo e recomeça o prazo. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["password"], "properties": { "password": { "type": "string" }, "code": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": { "description": "Segredo a cadastrar no aplicativo autenticador", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["secret_base32", "otpauth_uri"], "properties": { "secret_base32": { "type": "string" }, "otpauth_uri": { "type": "string" } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
+        }
+      }
+    },
+    "/api/v1/auth/me/mfa/confirm": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "confirmMySecondFactor",
+        "summary": "Confirmar o aparelho novo (EP-55)",
+        "description": "`code` é o do aparelho novo, e não serve de novo no login. Troca o aparelho, invalida os códigos de recuperação anteriores e devolve 10 novos. Não abre sessão: a atual continua e as outras da pessoa são revogadas. O cadastro aceita 5 códigos. O que o administrador fizer depois do `enroll` (zerar, suspender, excluir ou revogar a sessão) impede a confirmação. Auditoria `MFA_ENABLED` ou, se já havia segundo fator, `MFA_DEVICE_CHANGED`; código errado grava `LOGIN_FAILED` com `{origin: mfa}`.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["code"], "properties": { "code": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": { "description": "10 códigos de recuperação, mostrados só aqui", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["recovery_codes"], "properties": { "recovery_codes": { "type": "array", "minItems": 10, "maxItems": 10, "items": { "type": "string" } } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-012` código errado, ou cadastro vencido, esgotado, de outra sessão ou inexistente; `ERR-AUTH-002` token ou sessão que não vale" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
+        }
+      }
+    },
+    "/api/v1/auth/me/mfa/recovery-codes": {
+      "post": {
+        "tags": ["Autenticação"],
+        "operationId": "regenerateMyRecoveryCodes",
+        "summary": "Gerar novos códigos de recuperação (EP-58)",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Os códigos anteriores deixam de valer; o aparelho e as sessões continuam. Auditoria `MFA_RECOVERY_CODES_GENERATED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["password", "code"], "properties": { "password": { "type": "string" }, "code": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": { "description": "10 códigos de recuperação, mostrados só aqui", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["recovery_codes"], "properties": { "recovery_codes": { "type": "array", "minItems": 10, "maxItems": 10, "items": { "type": "string" } } } } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
+        }
+      }
+    },
+    "/api/v1/auth/me/mfa": {
+      "delete": {
+        "tags": ["Autenticação"],
+        "operationId": "disableMySecondFactor",
+        "summary": "Desligar o segundo fator (EP-58)",
+        "description": "Pede a senha e um código atual, do aplicativo ou de recuperação. Apaga o segredo e os códigos e revoga as outras sessões; a atual continua. Recusado para `PLATFORM_ADMIN`, pelo papel no banco. Auditoria `MFA_DISABLED`. Cinco senhas erradas travam novos logins; cada 5 códigos errados somam uma falha, no mesmo contador do login.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["password", "code"], "properties": { "password": { "type": "string" }, "code": { "type": "string" } } } } }
+        },
+        "responses": {
+          "204": { "description": "Segundo fator desligado", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo malformado" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-001` senha errada ou conta bloqueada; `ERR-AUTH-012` código errado, usado ou ausente, ou conta sem segundo fator; `ERR-AUTH-002` token ou sessão que não vale" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` administrador não desliga o próprio segundo fator" },
+          "422": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-003` senha fora da política; não conta falha" },
+          "429": { "$ref": "#/components/responses/Problem", "description": "`ERR-REQ-005` mais de 20 pedidos do mesmo IP em 15 minutos, somadas as rotas do segundo fator" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível, ou segredo que a chave atual não decifra" }
         }
       }
     },
@@ -871,6 +955,25 @@
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009`" },
           "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` Redis indisponível" }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/mfa": {
+      "delete": {
+        "tags": ["Governança"],
+        "operationId": "resetUserSecondFactor",
+        "summary": "Zerar o segundo fator de alguém (EP-57)",
+        "description": "Só `PLATFORM_ADMIN`, para outra pessoa. Apaga o segredo e os códigos de recuperação e revoga todas as sessões; o status da conta não muda. Conta sem segundo fator → `204` sem auditoria nem revogação, mas um cadastro em andamento é descartado. Auditoria `MFA_DISABLED`, com o administrador como autor.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
+        "responses": {
+          "204": { "description": "Segundo fator zerado, ou a conta não tinha", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "no-store" } } } },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
+          "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
+          "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` sem permissão" },
+          "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` inexistente ou excluída" },
+          "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-009` o próprio segundo fator" },
+          "503": { "$ref": "#/components/responses/Problem", "description": "`ERR-SYS-002` banco ou Redis indisponível; nada muda" }
         }
       }
     },

@@ -41,9 +41,11 @@ public class ArquiteturaEscritaTests(TestcontainersFixture fixture)
 
     private static readonly string[] OwnerRoutes =
     [
+        "DELETE /api/v1/auth/me/mfa",
         "DELETE /api/v1/users/{user_id}/sessions", "DELETE /api/v1/users/{user_id}/sessions/{session_id}",
         "GET /api/v1/users/{user_id}/data-export", "GET /api/v1/users/{user_id}/sessions",
-        "PATCH /api/v1/users/{user_id}", "POST /api/v1/users/{user_id}/anonymization-request",
+        "PATCH /api/v1/users/{user_id}", "POST /api/v1/auth/me/mfa/confirm", "POST /api/v1/auth/me/mfa/enroll",
+        "POST /api/v1/auth/me/mfa/recovery-codes", "POST /api/v1/users/{user_id}/anonymization-request",
         "POST /api/v1/users/{user_id}/email-change", "POST /api/v1/users/{user_id}/email-change/confirm",
     ];
 

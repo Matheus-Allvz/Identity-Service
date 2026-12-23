@@ -36,7 +36,7 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
     private IDatabase Database => redis.GetDatabase();
 
     /// <summary>
-    /// Conta um pedido por IP na cota do segundo fator, uma só para as três rotas. Falso se passou dela. Redis fora do ar
+    /// Conta um pedido por IP na cota do segundo fator, uma só para as rotas do login e da gestão. Falso se passou dela. Redis fora do ar
     /// lança (503), como no login.
     /// </summary>
     public async Task<bool> TryRequestAsync(string ip) =>
@@ -91,6 +91,28 @@ public sealed class MfaTokenStore(IConnectionMultiplexer redis)
         await Database.KeyExpireAsync(key, WrongCodesTtl);
         return count;
     }
+
+    // Aparelho em cadastro numa sessão aberta. Chave própria, por conta: nada que as rotas anônimas recebam chega nela.
+    // Quem chama tem a conta travada, então leitura, tentativa e troca não correm entre si.
+
+    /// <summary>Guarda o segredo pendente, cifrado, por 5 minutos e 5 tentativas. Vale só para <paramref name="owner"/>.</summary>
+    public Task StoreDeviceAsync(Guid userId, string owner, byte[] secretEnc) =>
+        Database.ScriptEvaluateAsync(RedisPasswordResetCodeStore.StoreScript, DeviceKeys(userId),
+            [$"{owner}|{Convert.ToBase64String(secretEnc)}", (long)Ttl.TotalMilliseconds]);
+
+    /// <summary>O segredo pendente, ou nada se venceu ou se é de outro <paramref name="owner"/>.</summary>
+    public async Task<byte[]?> ReadDeviceAsync(Guid userId, string owner) =>
+        (string?)await Database.StringGetAsync(DeviceKeys(userId)[0]) is { } raw && raw.StartsWith(owner + "|", StringComparison.Ordinal)
+            ? Convert.FromBase64String(raw[(owner.Length + 1)..])
+            : null;
+
+    /// <summary>Como <see cref="RegisterAttemptAsync"/>, para o aparelho em cadastro.</summary>
+    public async Task<long> RegisterDeviceAttemptAsync(Guid userId) =>
+        Math.Max(0, (long)await Database.ScriptEvaluateAsync(RedisPasswordResetCodeStore.AttemptScript, DeviceKeys(userId), [MaxAttempts]));
+
+    public Task DeleteDeviceAsync(Guid userId) => Database.KeyDeleteAsync(DeviceKeys(userId));
+
+    private static RedisKey[] DeviceKeys(Guid userId) => [$"mfa:device:{userId:D}", $"mfa:device-attempts:{userId:D}"];
 
     private static RedisKey[] Keys(string token)
     {
