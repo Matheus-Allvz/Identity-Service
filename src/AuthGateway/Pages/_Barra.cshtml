@@ -3,7 +3,7 @@
     var conta = ViewContext.RouteData.Values["page"]?.ToString() == "/Conta";
 }
 <header class="barra">
-    <p><a href="/" aria-current="@(conta ? null : "page")">Portal</a></p>
+    <p><a href="/" aria-current="@(conta ? null : "page")">@GatewaySettings.PortalName</a></p>
     <div>
         <span>@Model</span>
         <a href="/conta" aria-current="@(conta ? "page" : null)">Minha conta</a>

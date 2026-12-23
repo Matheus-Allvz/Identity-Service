@@ -512,6 +512,21 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     }
 
     [Fact]
+    public async Task Nome_do_portal_aparece_no_topo_e_no_titulo_de_cada_tela()
+    {
+        var navegador = Abrir();
+        var telas = new[] { await navegador.GetAsync("/entrar"), await navegador.GetAsync("/nao-existe") }.ToList();
+        await navegador.EntrarAsync(Email, Senha);
+        telas.AddRange([await navegador.GetAsync("/"), await navegador.GetAsync("/conta")]);
+
+        Assert.Equal(["Entrar", "Página não encontrada", "Seus projetos", "Minha conta"],
+            telas.Select(t => WebUtility.HtmlDecode(t.Html.Split("<title>")[1].Split("</title>")[0]).Replace(" · Portal Allvz", "")));
+        Assert.All(telas, t => Assert.Contains(" · Portal Allvz</title>", WebUtility.HtmlDecode(t.Html)));
+        Assert.Contains("<p>Portal Allvz</p>", telas[0].Html);
+        Assert.All(telas[2..], t => Assert.Matches("<a href=\"/\"[^>]*>Portal Allvz</a>", t.Html));
+    }
+
+    [Fact]
     public async Task Portal_vazio_do_administrador_nao_manda_pedir_acesso_a_ele_mesmo()
     {
         var navegador = Abrir();

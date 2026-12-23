@@ -25,7 +25,8 @@ public sealed class SecondFactor(
     TimeProvider timeProvider,
     ILogger<SecondFactor> logger)
 {
-    private const string Issuer = "Identity";
+    // %20 no espaço, e não +, que há aplicativo que mostra como está.
+    private static readonly string Issuer = Uri.EscapeDataString(PortalName.Value);
 
     private const string Place = "mfa";
 

@@ -201,9 +201,10 @@ public class SegundoFatorLoginTests(TestcontainersFixture fixture) : IAsyncLifet
         Assert.True(enroll.Cache?.NoStore);
         var base32 = enroll.Get("secret_base32");
         Assert.Matches("^[A-Z2-7]{32}$", base32);
-        Assert.StartsWith("otpauth://totp/Identity:" + Uri.EscapeDataString(conta.Email) + "?", enroll.Get("otpauth_uri"));
+        Assert.StartsWith("otpauth://totp/Portal%20Allvz:" + Uri.EscapeDataString(conta.Email) + "?", enroll.Get("otpauth_uri"));
         Assert.Contains("secret=" + base32, enroll.Get("otpauth_uri"));
-        Assert.Contains("issuer=Identity", enroll.Get("otpauth_uri"));
+        Assert.Contains("issuer=Portal%20Allvz&", enroll.Get("otpauth_uri"));
+        Assert.DoesNotContain("+", enroll.Get("otpauth_uri")); // há aplicativo que mostra o + como está
         Assert.Equal("true", await SqlAsync($"SELECT (totp_secret_enc IS NULL AND mfa_enabled_at IS NULL)::text FROM user_account WHERE id = '{conta.Id}'"));
 
         var secret = SegundoFator.FromBase32(base32);

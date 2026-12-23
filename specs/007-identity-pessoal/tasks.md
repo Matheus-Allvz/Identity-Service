@@ -17,6 +17,7 @@
 - **Teste existente:** só sai se testa um módulo removido na mesma tarefa. Se testa comportamento que continua, é adaptado sem perder asserção. Cada tarefa registra os removidos e o motivo em "Testes removidos", no fim deste arquivo.
 - **Migração:** da T-002 à T-004, quem muda o esquema acrescenta uma migração gerada pelo EF, para a suíte seguir verde. A T-005 junta tudo na `PersonalInitial`. Dali até a F6, quem muda o esquema **regenera** a `PersonalInitial`; não acrescenta outra.
 - Nenhum pacote NuGet novo no Identity. No gateway, só `StackExchange.Redis`, `Microsoft.AspNetCore.DataProtection.StackExchangeRedis` e `QRCoder`.
+- O nome que a pessoa vê é **Portal Allvz** (decisão de 2026-12-23, ADR-27 §2.7): telas, e-mails e aplicativo autenticador. `Identity` continua só nos nomes técnicos.
 - Erros seguem o `ErrorCatalog`. Código novo: só `ERR-AUTH-012` (401, "Segundo fator inválido ou expirado").
 - Nome do teste começa pelo critério: `AC_003_2_...`. Tags `[e2e]`, `[unit]` e `[manual]` como no PRD.
 - **Gate padrão:** `dotnet build IdentityService.slnx --warnaserror` com 0 avisos e `dotnet test IdentityService.slnx` verde, com `ASPNETCORE_HTTP_PORTS` vazio e Docker ativo.
@@ -527,3 +528,4 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 | T-014c, rodada 1 | Nenhum removido. `PessoalTravaPorOrigemTests.cs` (`T014d_teto_da_conta_suspensa_...`) conta os `LOGIN_FAILED` sem `reason`, e `M01TrocaSenhaTests.cs` (`metadata` vazio) espera `reason` só no último, o da senha certa em conta suspensa | A senha certa em conta suspensa passou a ficar na auditoria |
 | F4, revisão final | Nenhum removido. `PessoalRevogacaoTests.cs` (`Senhas_erradas_simultaneas_...`) e `PessoalTravaPorOrigemTests.cs` (`..._falhas_simultaneas_...`): a barreira solta as conferências de quatro em quatro, não todas juntas | O Identity confere no máximo quatro senhas ao mesmo tempo; o limite de falhas cai no meio da segunda leva |
 | F4, revisão final | `M01TrocaSenhaTests.cs`: `NEW08_LoginFailed_MetadataContinuaVazio` virou `NEW08_LoginFailed_SoASenhaCertaTemMotivo`, e a senha temporária vencida no `change-password` passa a ter motivo | A senha temporária certa passou a ficar na auditoria |
+| F4, revisão final | Nenhum removido. `M01ContasPessoalTests.cs`, `PasswordReset*Tests.cs`, `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs`: os assuntos, a assinatura e o `otpauth` esperados trocaram "Identity" por "Portal Allvz" | O nome visível mudou |

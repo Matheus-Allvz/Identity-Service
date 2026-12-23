@@ -145,7 +145,7 @@ public class PasswordResetResendTests
         var root = json.RootElement;
         Assert.Equal(from, root.GetProperty("from").GetString());
         Assert.Equal([email], root.GetProperty("to").EnumerateArray().Select(e => e.GetString()!).ToArray());
-        Assert.Equal("Seu código para redefinir a senha do Identity", root.GetProperty("subject").GetString());
+        Assert.Equal("Seu código para redefinir a senha do Portal Allvz", root.GetProperty("subject").GetString());
         Assert.Contains(Code, root.GetProperty("html").GetString());
         Assert.Contains(Code, root.GetProperty("text").GetString());
         Assert.Contains("vale por 30 minutos", root.GetProperty("text").GetString());
@@ -154,7 +154,7 @@ public class PasswordResetResendTests
         Assert.True(await mailer.SendPasswordChangedAsync(email, DateTimeOffset.UtcNow));
         Assert.Equal(2, handler.Calls.Count);
         var changed = handler.Calls.Last();
-        Assert.Contains("\"subject\":\"Sua senha do Identity foi alterada\"", changed.Body);
+        Assert.Contains("\"subject\":\"Sua senha do Portal Allvz foi alterada\"", changed.Body);
         Assert.NotEqual(request.Headers.GetValues("Idempotency-Key").Single(), changed.Request.Headers.GetValues("Idempotency-Key").Single());
 
         AssertNoSecrets(capture.All, key, email);

@@ -231,7 +231,7 @@ public class SegundoFatorGestaoTests(TestcontainersFixture fixture) : IAsyncLife
         Assert.Equal(HttpStatusCode.OK, enroll.Status);
         Assert.Equal(["secret_base32", "otpauth_uri"], enroll.Body.EnumerateObject().Select(p => p.Name));
         Assert.True(enroll.Cache?.NoStore);
-        Assert.StartsWith("otpauth://totp/Identity:" + Uri.EscapeDataString(conta.Email) + "?secret=" + enroll.Get("secret_base32"), enroll.Get("otpauth_uri"));
+        Assert.StartsWith("otpauth://totp/Portal%20Allvz:" + Uri.EscapeDataString(conta.Email) + "?secret=" + enroll.Get("secret_base32"), enroll.Get("otpauth_uri"));
 
         // Pendente: nada na conta; no Redis, cifrado e com prazo.
         var secret = SegundoFator.FromBase32(enroll.Get("secret_base32"));

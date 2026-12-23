@@ -1,6 +1,6 @@
 Olá,
 
-Recebemos um pedido para trocar o e-mail da sua conta no Identity para este endereço. Para confirmar, digite o código abaixo no portal.
+Recebemos um pedido para trocar o e-mail da sua conta no {{PORTAL}} para este endereço. Para confirmar, digite o código abaixo no portal.
 
 Seu código é:
 
@@ -14,4 +14,4 @@ Nunca compartilhe este código com ninguém.
 
 Esta é uma mensagem automática; não responda a este e-mail.
 
-Identity
+{{PORTAL}}

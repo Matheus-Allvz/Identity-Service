@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal;
 
 namespace IdentityService.Modules.M01Login.PasswordReset.Mail;
 
@@ -160,7 +161,7 @@ public static partial class PasswordResetEmailTemplates
         using var stream = assembly.GetManifestResourceStream(ResourcePrefix + file)
             ?? throw new InvalidOperationException($"Modelo de e-mail ausente: {file}.");
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
+        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal).Replace("{{PORTAL}}", PortalName.Value, StringComparison.Ordinal);
     }
 
     [GeneratedRegex("^[0-9A-Z]{4}-[0-9A-Z]{4}$", RegexOptions.CultureInvariant)]

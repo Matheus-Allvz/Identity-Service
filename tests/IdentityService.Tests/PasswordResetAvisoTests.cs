@@ -195,7 +195,7 @@ public class PasswordResetAvisoTests
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         Assert.Equal([conta.Email], root.GetProperty("to").EnumerateArray().Select(e => e.GetString()!).ToArray());
-        Assert.Equal("Sua senha do Identity foi alterada", root.GetProperty("subject").GetString());
+        Assert.Equal("Sua senha do Portal Allvz foi alterada", root.GetProperty("subject").GetString());
         foreach (var part in new[] { root.GetProperty("subject").GetString()!, root.GetProperty("html").GetString()!, root.GetProperty("text").GetString()! })
         {
             Assert.DoesNotContain(conta.Name, part);

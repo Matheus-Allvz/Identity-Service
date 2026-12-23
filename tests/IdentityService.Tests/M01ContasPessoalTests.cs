@@ -285,7 +285,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         await WaitUntil(() => !mailer.Messages.IsEmpty);
         var mail = Assert.Single(mailer.Messages);
         Assert.Equal((MailMessageKind.InviteCode, email), (mail.Kind, mail.Email));
-        Assert.Equal("Seu convite para o Identity", mail.Content.Subject);
+        Assert.Equal("Seu convite para o Portal Allvz", mail.Content.Subject);
         Assert.Contains("vale por 72 horas", mail.Content.Text);
         Assert.Contains("abra https://portal.example.test/convite, digite", mail.Content.Text); // T-014d
         var formatted = CodeIn(mail.Content);

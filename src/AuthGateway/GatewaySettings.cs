@@ -8,6 +8,9 @@ namespace AuthGateway;
 /// <param name="PublicOrigin">O endereço público no formato do cabeçalho <c>Origin</c>: sem barra no fim.</param>
 public sealed record GatewaySettings(Uri IdentityUrl, ConfigurationOptions Redis, string PublicOrigin, string CookieDomain, IPNetwork TrustedProxy)
 {
+    /// <summary>O nome que a pessoa vê, no topo e no título de cada tela.</summary>
+    public const string PortalName = "Portal Allvz";
+
     /// <summary>O pedido veio pelo endereço público? Maiúsculas, porta e ponto final não mudam o host.</summary>
     public bool IsPublicHost(HostString host) => host.Host.TrimEnd('.').Equals(new Uri(PublicOrigin).IdnHost, StringComparison.OrdinalIgnoreCase);
 
