@@ -38,8 +38,8 @@ F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
 F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012a → T-014a ;  T-012b, T-014a → T-014b → T-014c
-F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
-F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
+F5: T-013 → T-015 → T-016a → T-016b (T-016a também espera T-011)
+F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 ```
 
 ---
@@ -318,14 +318,24 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 - Gate: padrão.
 - Status: done
 
-### T-016 — Pessoas e acessos
-- What: `/admin/pessoas` com lista, convite, reenvio, senha temporária (mostrada uma vez), suspensão, sessões e segundo fator. Liberação por pessoa e por projeto, com papel.
-- Satisfies: AC-005.2, AC-005.3 (telas).
+### T-016a — Pessoas e acessos
+- What: `/admin/pessoas` com lista, busca, convite, reenvio, nome e liberação de projetos, com papel. A tela do projeto mostra e muda quem tem acesso. Também os ajustes da revisão da T-015: `405` para método que a tela não atende, resposta perdida ao criar projeto, projeto fora do domínio do cookie fora do portal e folga nos testes que não medem prazo.
+- Where: `src/AuthGateway/Pages/AdminPessoa*`, `AdminAcesso*`, `_Acessos.cshtml`, `AdminProjeto*`, `IdentityClient.cs` e `Program.cs`. Nada muda no Identity.
+- Satisfies: AC-005.2 (convidar e reenviar), AC-005.3 (telas), AC-005.4.
 - Depends on: T-011, T-015
-- Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
-- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
-- Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
-- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, reenviar o convite, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
+- Done when: remover acesso pede confirmação; a senha de quem age só é pedida quando o alvo é administrador; nome e e-mail não vão para log nem endereço.
+- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `AC_005_4_...`.
+- Decidido: a busca é feita no gateway, porque o `?q=` do Identity iria para o log de pedidos dele.
+- Gate: padrão.
+- Status: done
+
+### T-016b — Ações sobre a conta
+- What: na ficha da T-016a, senha temporária (mostrada uma vez), suspender, reativar, destravar, excluir, restaurar, anonimizar, sessões, segundo fator, troca de e-mail e os destaques de login suspeito.
+- Satisfies: AC-005.2 (telas), AC-005.5.
+- Depends on: T-016a
+- Done when: suspender, encerrar sessões e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
+- Tests: `AdminPessoasTests.cs` — `Senha_temporaria_aparece_uma_vez`.
+- Requisito: em conta de administrador, o painel pede a senha de quem age e a manda em `current_password`; em conta comum, não pede nem manda. Vale para gerar senha temporária, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
 - Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
 - Requisito: o painel destaca também a senha certa em conta suspensa: `LOGIN_FAILED` com `metadata.reason` igual a `account_suspended`. Aqui não há o que esperar, porque a conta suspensa nunca completa o login. O mesmo vale para `temporary_password_expired`, a senha temporária certa depois do prazo. `temporary_password`, dentro do prazo, é o caminho normal do primeiro acesso: só merece destaque sem um `PASSWORD_CHANGED` depois. Os outros `LOGIN_FAILED` não têm `reason`.
 - Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
@@ -343,7 +353,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 ### T-017 — Subir ao lado do atual
 - What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
-- Depends on: T-014c, T-016
+- Depends on: T-014c, T-016b
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
 - Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o IP do cliente:
   - pela Cloudflare, chega ao gateway o IP real em `X-Real-IP`, e ao Identity o mesmo valor, único, em `X-Forwarded-For`;

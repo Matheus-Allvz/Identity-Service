@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel e a implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel já cadastra projetos, convida pessoas e libera os acessos; suspender e excluir contas, senha temporária e a implantação ainda vão ser feitos.
 
 A configuração está em [`.env.example`](.env.example). Duas chaves são obrigatórias, e cada comando já imprime o valor em uma linha:
 
@@ -50,7 +50,9 @@ portal.localhost {
 
 ## Cadastrar projetos e pessoas
 
-Os projetos têm tela: quem administra abre `Projetos`, no topo do portal, e copia de lá o trecho do Caddy. As pessoas e os acessos ainda não têm, e por enquanto o administrador usa a API interna do Identity, na própria máquina. Ele entra antes pelo portal, para cadastrar o segundo fator. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
+Quem administra faz tudo pelo portal: em `Projetos`, cadastra o projeto e copia o trecho do Caddy; em `Pessoas`, convida e libera os projetos de cada um. A tela do projeto também mostra e muda quem tem acesso.
+
+Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce sem convite, e a tela avisa: gere uma senha temporária e entregue à pessoa, que a troca em `/trocar-senha`, no portal. A senha temporária ainda não tem tela, e por enquanto sai da API interna do Identity, na própria máquina. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
 
 ```
 API=http://127.0.0.1:8080/api/v1
@@ -61,18 +63,7 @@ curl -s $API/auth/login -H "$JSON" -d @-        # {"email":"admin@example.com","
 curl -s $API/auth/mfa/verify -H "$JSON" -d @-   # {"mfa_token":"...","code":"123456"}
 read -rs TOKEN                                  # cole o access_token
 
-# 2. Projeto, pessoa e acesso. Cada resposta traz o id que o último comando pede.
-curl -s $API/projects -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"slug":"planner","name":"Planner","url":"https://planner.example.com"}'
-curl -s $API/users -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"email":"pessoa@example.com","name":"Pessoa Convidada","platform_role":"NONE"}'
-curl -s -X PUT $API/projects/<id do projeto>/access/<id da pessoa> -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"role":"USER"}'
-```
-
-Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce com `invite_sent: false`: gere uma senha temporária e entregue à pessoa, que a troca em `/trocar-senha`, no portal.
-
-```
+# 2. A senha temporária. O id é o fim do endereço da ficha da pessoa, no portal.
 curl -s $API/users/<id da pessoa>/temporary-password -H "Authorization: Bearer $TOKEN" -H "$JSON" -d '{}'
 ```
 
