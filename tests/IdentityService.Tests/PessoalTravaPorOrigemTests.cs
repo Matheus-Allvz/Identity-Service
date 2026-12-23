@@ -530,7 +530,8 @@ public class PessoalTravaPorOrigemTests(TestcontainersFixture fixture) : IAsyncL
         // O painel lê o motivo.
         using var lidos = await SendAsync($"GET /api/v1/users/{_userId:D}/audit-events?event_type=LOGIN_FAILED", null, Titular, AdminToken());
         var itens = JsonNode.Parse(await lidos.Content.ReadAsStringAsync())!["items"]!.AsArray();
-        Assert.Equal(["account_suspended", "account_suspended", null, null], itens.Select(i => (string?)i!["metadata"]!["reason"]));
+        // Com o relógio parado, a ordem entre eles não é fixa.
+        Assert.Equal([null, null, "account_suspended", "account_suspended"], itens.Select(i => (string?)i!["metadata"]!["reason"]).Order());
     }
 
     [Fact(Timeout = 60000)]
