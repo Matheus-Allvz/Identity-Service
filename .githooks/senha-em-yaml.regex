@@ -1,0 +1,4 @@
+(password|passwd|senha|secret|_pass|_token|_key|_pem|_hash)(["']?[[:space:]]*:[[:space:]]+|["'][[:space:]]*:|["']?[[:space:]]*=[[:space:]]*)["']?([^][:space:]"'$#{}[]|\$\$[^{(])
+\$\{[a-z0-9_]*(password|passwd|senha|secret|_pass|_token|_key|_pem|_hash):?-[^}]
+://[^/[:space:]:@$]*:[^@/[:space:]$]+@
+AKIA[0-9A-Z]{16}
