@@ -27,9 +27,9 @@ public class AdminPessoaNovaModel(IAntiforgery antiforgery, GatewaySettings sett
     public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Email", "Nome", "Papel", "Senha"], async (form, change, print) =>
     {
         var (email, name, admin) = (form["Email"].ToString().Trim(), form["Nome"].ToString().Trim(), form["Papel"] == Administrator);
-        if (!IsEmail(email))
+        if (!IsNewEmail(email))
         {
-            return Invalid("Use um endereço completo, como nome@exemplo.com.", "Email");
+            return Invalid(InvalidNewEmail, "Email");
         }
 
         if (Papeis.All(p => p.Valor != form["Papel"]))
@@ -57,7 +57,7 @@ public class AdminPessoaNovaModel(IAntiforgery antiforgery, GatewaySettings sett
         {
             (IdentityClient.AlreadyInUse, _) => await RefuseRepeatedAsync(email, name, admin, change, print),
             (IdentityClient.InvalidRequest, "name") => Invalid(InvalidName, "Nome"),
-            (IdentityClient.InvalidRequest, "email") => Invalid("Use um endereço sem caracteres invisíveis.", "Email"),
+            (IdentityClient.InvalidRequest, "email") => Invalid(InvalidNewEmail, "Email"),
             (IdentityClient.InvalidRequest, "current_password") when admin => Invalid("Digite a sua senha.", "Senha"),
             (IdentityClient.InvalidRequest, _) => Invalid("Os dados não foram aceitos, e nada foi criado. Confira os campos e tente de novo.", null),
             (IdentityClient.InvalidFormat, _) when !admin => Invalid("O Identity não aceitou este e-mail.", "Email"),

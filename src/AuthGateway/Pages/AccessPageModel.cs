@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -27,7 +28,7 @@ public sealed record Campo(string Id, string Nome, string Rotulo, string Autocom
 /// conferência automática do formulário responderia com uma página de erro; aqui o vencido volta para nova tentativa.
 /// </summary>
 [IgnoreAntiforgeryToken]
-public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings settings) : PageModel
+public abstract partial class AccessPageModel(IAntiforgery antiforgery, GatewaySettings settings) : PageModel
 {
     public static readonly string[] Paths =
         ["/entrar", "/entrar/codigo", "/entrar/configurar", "/trocar-senha", "/esqueci", "/redefinir", "/convite"];
@@ -99,6 +100,17 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     /// <summary>A mesma regra do Identity, que recusa o e-mail e a senha fora dela com um código só.</summary>
     protected static bool IsEmail(string typed) =>
         typed.Trim() is { Length: >= 5 and <= 320 } email && MailAddress.TryCreate(email, out var address) && address.Address == email;
+
+    protected const string InvalidNewEmail = "Use um endereço completo, como nome@exemplo.com, sem espaços nem caracteres invisíveis.";
+
+    /// <summary>
+    /// A regra do Identity para e-mail que ainda não é da conta: além de válido, sem o que não se vê. Conferida aqui porque ele usa
+    /// um código só para o e-mail e a senha fora da regra, e a recusa apareceria como senha errada.
+    /// </summary>
+    protected static bool IsNewEmail(string typed) => IsEmail(typed) && !Invisible().IsMatch(typed.Trim());
+
+    [GeneratedRegex(@"[\p{C}\p{Z}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180D\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0]")]
+    private static partial Regex Invisible();
 
     /// <summary>Só letras e números: os aplicativos mostram "123 456", e os códigos de recuperação têm hífen.</summary>
     protected static string CleanCode(string? typed) =>

@@ -166,6 +166,12 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
             Assert.Equal((Ana, "Ana Ação", "administrador", ""), (Valor(recusado, "Email"), Valor(recusado, "Nome"), Escolhido(recusado, "papel"), Valor(recusado, "Senha")));
         }
 
+        // O Identity usa um código só para o e-mail e a senha fora da regra: o do e-mail não pode aparecer como senha errada.
+        var invisivel = await navegador.PreencherAsync(Nova, pede, Campos("an\u200ba@example.test", papel: "administrador", senha: Senha));
+        Assert.Equal(422, invisivel.Status);
+        ErroNoCampo(invisivel, "email");
+        Assert.Contains("invisíveis", invisivel.Texto);
+
         Assert.Null(await LerAsync());
         var criada = await navegador.PreencherAsync(Nova, pede, Campos(papel: "administrador", senha: Senha));
         Assert.StartsWith(Lista, criada.Destino);
@@ -227,6 +233,8 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : TelasTests(fixtu
     [Theory]
     [InlineData("Email", "ana")]
     [InlineData("Email", "")]
+    [InlineData("Email", "an\u200ba@example.test")]
+    [InlineData("Email", "\"an\u00a0a\"@example.test")]
     [InlineData("Nome", "A")]
     [InlineData("Nome", "")]
     [InlineData("Nome", "An\u200ba")]

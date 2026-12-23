@@ -21,9 +21,9 @@ public class ContaEmailModel(IAntiforgery antiforgery, GatewaySettings settings,
 
         // Conferido aqui porque o Identity usa um código só para o e-mail e a senha fora da regra.
         var email = Email!.Trim();
-        if (!IsEmail(email) || email.Equals(Sessao.Email, StringComparison.OrdinalIgnoreCase))
+        if (!IsNewEmail(email) || email.Equals(Sessao.Email, StringComparison.OrdinalIgnoreCase))
         {
-            return Reject(StatusCodes.Status422UnprocessableEntity, IsEmail(email) ? "Este já é o e-mail da sua conta." : "Confira o e-mail.", "Email");
+            return Reject(StatusCodes.Status422UnprocessableEntity, IsNewEmail(email) ? "Este já é o e-mail da sua conta." : InvalidNewEmail, "Email");
         }
 
         var answer = await Identity.RequestEmailChangeAsync(Sessao, email, form["Senha"]!, ClientIp);

@@ -983,6 +983,9 @@ public class ContaTests(TestcontainersFixture fixture) : TelasTests(fixture)
     [InlineData("isto-nao-e-email", 422)]
     [InlineData("a@bc", 422)] // curto demais para o Identity
     [InlineData("LONGO", 422)] // 321 caracteres
+    [InlineData("no\u200bva@example.test", 422)] // espaço que não aparece
+    [InlineData("nova@example.test\ufeff", 422)]
+    [InlineData("\"no\u00a0va\"@example.test", 422)]
     [InlineData("", 422)]
     [InlineData(" PESSOA@example.test ", 422)] // o que a conta já tem
     public async Task Email_que_nao_serve_e_recusado_no_campo_dele(string email, int status)
