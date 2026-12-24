@@ -68,6 +68,10 @@ public class LoginHighlightsTests
     }
 
     [Fact]
+    public void Convite_aceito_tambem_cria_a_senha() =>
+        Assert.Empty(Achar(90000, Em(0, "LOGIN_FAILED", motivo: "temporary_password"), Em(60, "INVITE_ACCEPTED")));
+
+    [Fact]
     public void Login_normal_e_senha_errada_nunca_sao_destaque()
     {
         Assert.Empty(Achar(90000, Em(0, "LOGIN_SUCCESS"), Em(1, "LOGIN_FAILED"), Em(2, "LOGIN_FAILED", motivo: "novo_motivo"), Em(3, "PASSWORD_CHANGED"), Em(4, "OUTRO")));

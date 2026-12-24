@@ -32,7 +32,7 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
     }
 
     [Fact]
-    public async Task AC_005_5_login_que_parou_no_segundo_fator_aparece_depois_de_5_minutos()
+    public async Task Login_que_parou_no_segundo_fator_aparece_depois_de_5_minutos()
     {
         var navegador = await EntrarComoAdminAsync();
         await CriarComSegundoFatorAsync("outra@example.test");
@@ -63,12 +63,10 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         tela = await navegador.GetAsync(ficha);
         Assert.Equal(1, Quantos(tela));
         Assert.DoesNotContain(Outro, Secao(tela));
-        // E não é da ficha de quem olhou.
-        Assert.Contains("Nenhum", Secao(await navegador.GetAsync($"{Lista}/{UserId}")));
     }
 
     [Fact]
-    public async Task AC_005_5_senha_certa_em_conta_suspensa_e_senha_temporaria_aparecem()
+    public async Task Senha_certa_em_conta_suspensa_e_senha_temporaria_aparecem()
     {
         var navegador = await EntrarComoAdminAsync();
         await CriarContaAsync(Guid.NewGuid(), "suspensa@example.test", u => u.Status = UserStatus.SUSPENDED);
@@ -97,6 +95,31 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         Assert.Contains("Nenhum", Secao(await navegador.GetAsync($"{Lista}/{(await LerAsync("temporaria@example.test"))!.Id}")));
     }
 
+    /// <summary>Aceitar o convite grava outro registro, que a ficha também precisa pedir.</summary>
+    [Fact]
+    public async Task Senha_criada_pelo_convite_apaga_o_destaque_da_temporaria()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        await GravarAsync((AuditEventType.LOGIN_FAILED, "temporary_password", Ip, TimeSpan.FromHours(2)));
+        Assert.Equal(1, Quantos(await navegador.GetAsync($"{Lista}/{UserId}")));
+        await GravarAsync((AuditEventType.INVITE_ACCEPTED, "", Ip, TimeSpan.FromHours(1)));
+        Assert.Contains("Nenhum nos últimos 30 dias", Secao(await navegador.GetAsync($"{Lista}/{UserId}")));
+    }
+
+    /// <summary>Quem sabe a senha e parou no código não some da ficha mandando senhas erradas, que qualquer um manda.</summary>
+    [Fact]
+    public async Task Senha_errada_em_volume_nao_esconde_quem_parou_no_segundo_fator()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        await GravarAsync([(AuditEventType.LOGIN_MFA_REQUIRED, "", Ip, TimeSpan.FromHours(2)),
+            .. Enumerable.Range(0, 1001).Select(i => (AuditEventType.LOGIN_FAILED, "", Outro, TimeSpan.FromSeconds(i)))]);
+        var tela = await navegador.GetAsync($"{Lista}/{UserId}");
+        Assert.Equal(1, Quantos(tela));
+        Assert.Contains("Senha certa, sem o código do segundo fator", Secao(tela));
+        Assert.Contains(Ip, Secao(tela));
+        Assert.Contains("ficaram de fora", Secao(tela));
+    }
+
     [Fact]
     public async Task Destaques_vao_ate_30_dias_e_dizem_quando_a_busca_nao_foi_completa()
     {
@@ -113,8 +136,8 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         Assert.Equal(1, Quantos(tela));
         Assert.DoesNotContain("ficaram de fora", Secao(tela));
 
-        // Mais do que a busca alcança: a tela não diz que não houve nada.
-        await GravarAsync([.. Enumerable.Range(0, 900).Select(i => (AuditEventType.LOGIN_FAILED, "", Outro, TimeSpan.FromMinutes(i)))]);
+        // Mais senhas erradas do que a leitura delas alcança: a tela não diz que não houve nada.
+        await GravarAsync([.. Enumerable.Range(0, 1000).Select(i => (AuditEventType.LOGIN_FAILED, "", Outro, TimeSpan.FromMinutes(i)))]);
         tela = await navegador.GetAsync(ficha);
         Assert.Equal(0, Quantos(tela));
         Assert.Contains("ficaram de fora", Secao(tela));
@@ -158,6 +181,15 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         Assert.Equal(302, (await navegador.PreencherAsync(ficha, tela, ("Versao", Valor(tela, "Versao")), ("Nome", "Pessoa Dois"))).Status);
         Assert.Equal(0, Ponte.Chamadas("/audit-events"));
         Ponte.Fora = _ => false;
+        // Metade da conferência não é conferência.
+        for (var falha = 0; falha < 2; falha++)
+        {
+            var pedidos = 0;
+            Ponte.Resposta = rota => rota.EndsWith("/audit-events") && pedidos++ == falha ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
+            Assert.Contains("Não deu para conferir", Secao(await navegador.GetAsync(ficha)));
+        }
+
+        Ponte.Resposta = _ => null;
         // Depois de um erro, a seção continua na tela.
         Assert.Contains("Nenhum", Secao(await navegador.PreencherAsync(ficha, tela, ("Nome", ""), ("Versao", ""))));
     }

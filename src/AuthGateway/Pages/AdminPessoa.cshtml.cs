@@ -81,10 +81,14 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
         }
 
         var now = time.GetUtcNow();
-        var history = await Identity.GetHistoryAsync(Sessao, Id, LoginHighlights.Types, now - LoginHighlights.Window, ClientIp, HttpContext.RequestAborted);
-        // Sem resposta, a ficha abre assim mesmo e diz que não deu para conferir.
-        Destaques = history.Value == null ? null : LoginHighlights.Find(history.Value.Events, now);
-        FaltamAntigos = history.Value is { Complete: false };
+        async Task<AccountHistory?> ReadAsync(string types) =>
+            (await Identity.GetHistoryAsync(Sessao, Id, types, now - LoginHighlights.Window, ClientIp, HttpContext.RequestAborted)).Value;
+        // Sem uma das respostas, a ficha abre assim mesmo e diz que não deu para conferir.
+        if (await ReadAsync(LoginHighlights.Types) is { } others && await ReadAsync(LoginHighlights.Failure) is { } failures)
+        {
+            Destaques = LoginHighlights.Find([.. others.Events, .. failures.Events], now);
+            FaltamAntigos = !others.Complete || !failures.Complete;
+        }
     }
 
     public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? Page();

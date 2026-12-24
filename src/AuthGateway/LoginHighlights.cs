@@ -19,19 +19,25 @@ public sealed record LoginHighlight(LoginProblem Problem, DateTimeOffset At, str
 /// </summary>
 public static class LoginHighlights
 {
-    private const string StoppedAtMfa = "LOGIN_MFA_REQUIRED", Success = "LOGIN_SUCCESS", Failure = "LOGIN_FAILED", PasswordChanged = "PASSWORD_CHANGED";
+    private const string StoppedAtMfa = "LOGIN_MFA_REQUIRED", Success = "LOGIN_SUCCESS", PasswordChanged = "PASSWORD_CHANGED", InviteAccepted = "INVITE_ACCEPTED";
 
-    /// <summary>Os tipos de registro a pedir.</summary>
-    public const string Types = $"{StoppedAtMfa},{Success},{Failure},{PasswordChanged}";
+    /// <summary>Os tipos de registro que só quem tem a senha, ou um código mandado à pessoa, faz gravar.</summary>
+    public const string Types = $"{StoppedAtMfa},{Success},{PasswordChanged},{InviteAccepted}";
+
+    /// <summary>
+    /// O registro que qualquer um faz gravar, errando a senha, também com a conta travada. Pedido à parte: junto dos outros, quem
+    /// sabe a senha os empurraria para fora da leitura.
+    /// </summary>
+    public const string Failure = "LOGIN_FAILED";
 
     public static readonly TimeSpan Window = TimeSpan.FromDays(30);
 
     /// <summary>O prazo do segundo fator no Identity: antes dele, o login ainda pode terminar.</summary>
     private static readonly TimeSpan MfaDeadline = TimeSpan.FromMinutes(5);
 
-    /// <param name="events">Os registros da conta, do mais novo ao mais antigo, com a hora em segundos inteiros.</param>
+    /// <param name="events">Os registros da conta, em qualquer ordem, com a hora em segundos inteiros.</param>
     public static IReadOnlyList<LoginHighlight> Find(IReadOnlyList<AccountEvent> events, DateTimeOffset now) =>
-        [.. from e in events let problem = ProblemOf(e, events, now) where problem != null select new LoginHighlight(problem.Value, e.At, e.Ip)];
+        [.. from e in events let problem = ProblemOf(e, events, now) where problem != null orderby e.At descending select new LoginHighlight(problem.Value, e.At, e.Ip)];
 
     private static LoginProblem? ProblemOf(AccountEvent e, IReadOnlyList<AccountEvent> events, DateTimeOffset now)
     {
@@ -43,7 +49,7 @@ public static class LoginHighlights
                 && !events.Any(s => s.Type == Success && s.Ip == e.Ip && s.At >= e.At && s.At <= deadline) => LoginProblem.StoppedAtSecondFactor,
             (Failure, "account_suspended") => LoginProblem.SuspendedAccount,
             (Failure, "temporary_password_expired") => LoginProblem.ExpiredTemporaryPassword,
-            (Failure, "temporary_password") when !events.Any(p => p.Type == PasswordChanged && p.At >= e.At) => LoginProblem.UnusedTemporaryPassword,
+            (Failure, "temporary_password") when !events.Any(p => p.Type is PasswordChanged or InviteAccepted && p.At >= e.At) => LoginProblem.UnusedTemporaryPassword,
             // Senha errada não tem motivo.
             _ => null
         };
