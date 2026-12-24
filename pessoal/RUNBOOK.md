@@ -1,25 +1,86 @@
 # Edição pessoal no servidor
 
-Quatro contêineres (`pessoal-gateway`, `pessoal-identity`, `pessoal-postgres`, `pessoal-redis`), só com `127.0.0.1:8100` publicada. O clone fica em `~/identity-pessoal/codigo`. Fora dele, em `~/identity-pessoal`, ficam `segredos.env`, `backups/`, a versão no ar e o compose dela.
+Quatro contêineres (`pessoal-gateway`, `pessoal-identity`, `pessoal-postgres`, `pessoal-redis`), só com `127.0.0.1:8100` publicada. O clone fica em `~/identity-pessoal/codigo`, e os comandos daqui rodam nele. Fora do clone, em `~/identity-pessoal`, ficam `segredos.env`, `backups/` e `compose.em-uso.yml`, que é o compose da versão no ar, com ela na primeira linha.
 
-## Subir
+Por SSH, rode o deploy e a restauração dentro do `tmux`: se a conexão cair, eles continuam, e `tmux attach` volta a eles. Interrompidos no meio, dizem como as coisas ficaram e o comando seguinte.
 
-O servidor precisa de Docker 25 ou mais novo com o plugin compose, `git`, `openssl`, `curl`, relógio sincronizado (`timedatectl` mostra `System clock synchronized: yes`) e duas CPUs. Com uma só, uma rajada de logins atrasa quem já entrou.
+## O portal caiu: comece aqui
 
 ```
-mkdir -p -m 700 ~/identity-pessoal
-git clone https://github.com/Matheus-Allvz/Identity-Service.git ~/identity-pessoal/codigo
-cd ~/identity-pessoal/codigo
+docker ps -a --filter name=pessoal- --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+docker logs --tail 50 pessoal-gateway; docker logs --tail 50 pessoal-identity
+curl -sS -o /dev/null -w '%{http_code}\n' -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8100/entrar
+free -m; df -h; timedatectl | grep synchronized
+```
+
+| O que aparece | O que fazer |
+|---|---|
+| Algum `Exited` | `./deploy-pessoal.sh` com o clone na versão que estava no ar, ou `docker start <nome>`. O que alguém parou com `docker stop` não volta sozinho, nem com reboot |
+| `Restarting`, ou reinícios em `docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' <nome>` | O motivo está em `docker logs <nome>`. `true` é falta de memória do contêiner |
+| `pessoal-identity` como `unhealthy` | O log diz `Prontidão: database` ou `redis`: veja o log do que faltou |
+| `200` no `curl`, e o portal não abre de fora | O problema está no Caddy, no certificado ou no DNS: `sudo journalctl -u caddy -n 50`. Erro 520, 525 ou 526 da Cloudflare é a conexão dela com o Caddy |
+| `400` do portal | O pedido chegou sem `CF-Connecting-IP`: não veio pela Cloudflare, ou o bloco do Caddy mudou |
+| "Fora do ar" com os quatro saudáveis | Redis cheio (abaixo) ou muitos logins ao mesmo tempo, que passam em segundos |
+| Código do aplicativo recusado para todos | Relógio do servidor (abaixo) |
+| Começou depois de uma publicação | "Voltar atrás", abaixo |
+| Disco cheio | Os backups estão em `~/identity-pessoal/backups`. `docker system df` mostra o resto. Não use `docker system prune`: ele atinge os outros projetos |
+
+Enquanto isso, os outros sistemas abrem por túnel SSH (abaixo).
+
+## Primeira publicação
+
+1. **No servidor, só olhar:**
+
+   ```
+   docker version -f '{{.Server.Version}}'   # 25 ou mais
+   docker compose ls -a                      # nenhum projeto "pessoal"
+   systemctl is-enabled docker; nproc; free -m; df -h
+   timedatectl                               # System clock synchronized: yes
+   ip route | grep 10.213.47                 # nada: é a rede daqui. Se houver, exporte PESSOAL_REDE='10.x.y' antes do passo 4
+   ss -ltn | grep 8100                       # nada. Se houver, exporte PESSOAL_PORTA
+   caddy version                             # 2.11.9 ou mais
+   grep -rn trusted_proxies /etc/caddy       # nada (ADR-27 §2.8)
+   ```
+
+   O usuário tem de estar no grupo `docker`. Não use `sudo` nos scripts.
+2. **Na Cloudflare:** registro DNS `portal`, com proxy ligado. Não crie regra de limite para `/entrar`: o gateway já limita cada origem.
+3. **Certificado de cliente**, como em "Caddy e o certificado da Cloudflare".
+4. **Clonar e publicar.** O script pergunta o endereço do portal, o domínio em comum com os projetos, o e-mail e a senha do primeiro administrador, e gera os segredos.
+
+   ```
+   mkdir -p -m 700 ~/identity-pessoal
+   git clone https://github.com/Matheus-Allvz/Identity-Service.git ~/identity-pessoal/codigo
+   cd ~/identity-pessoal/codigo && ./deploy-pessoal.sh
+   ```
+
+5. **Guardar os segredos:** `./backup-pessoal.sh config`, e leve o arquivo para fora do servidor.
+6. **Caddy:** o bloco do portal, abaixo. Nenhum projeto muda ainda.
+7. **Conferir de fora:** o portal abre o login; `/site.css` responde `200` e `/verificar`, `404`; `curl -k --resolve portal.<domínio>:443:<IP do servidor> https://portal.<domínio>/` falha no TLS. Erre um login mandando `X-Real-IP: 1.2.3.4` e confira que o IP gravado é o seu:
+
+   ```
+   docker exec pessoal-postgres psql -U postgres identity -c 'SELECT event_type, ip_address FROM auth_audit_log ORDER BY created_at DESC LIMIT 5'
+   ```
+
+8. **Entrar,** cadastrar o aparelho e guardar os 10 códigos. Depois, deixe vazias (`''`) as duas `PLATFORM_ADMIN_BOOTSTRAP_*` do `segredos.env`, rode o deploy e repita o passo 5: elas só servem enquanto não há administrador.
+9. **Backup diário e avisos,** como em "Backup" e "Redis apagado ou cheio".
+10. **Depois de 1 hora,** `docker stats --no-stream`: os quatro somam até 450 MB. Quando puder, reinicie o servidor e confira que os quatro voltam.
+
+Se a primeira subida falhar, os contêineres param, e rodar de novo continua de onde parou. Se o Postgres foi interrompido enquanto criava o banco, toda tentativa falha com `role "identity" does not exist`. **Só enquanto existir o arquivo `~/identity-pessoal/primeira-subida`**, que some quando a primeira versão entra no ar, o banco não tem nada a perder e pode ser refeito:
+
+```
+ls ~/identity-pessoal/primeira-subida && docker rm -f pessoal-gateway pessoal-identity pessoal-postgres && docker volume rm pessoal-postgres
 ./deploy-pessoal.sh
 ```
 
-Na primeira vez, o script pergunta o endereço do portal, o domínio em comum com os projetos, o e-mail e a senha do primeiro administrador, e gera os segredos. Em seguida, faça a cópia cifrada deles (abaixo). As próximas versões são `git pull` e `./deploy-pessoal.sh`. Se a versão não mudou, nada muda.
+## Publicar uma versão
 
-Depois do primeiro login, deixe vazias (`''`) as duas `PLATFORM_ADMIN_BOOTSTRAP_*` do `segredos.env` e rode o script de novo: elas só servem enquanto não há administrador.
+```
+git checkout main && git pull && ./deploy-pessoal.sh
+```
 
-Depois de um reboot, os quatro voltam sozinhos, em qualquer ordem, se o Docker sobe com o servidor (`systemctl is-enabled docker`). A exceção é o que alguém parou com `docker stop`: continua parado. `./deploy-pessoal.sh` o traz de volta.
+O `git checkout main` importa: depois de uma volta, o clone fica fora do branch, e o `git pull` falha. O script faz um backup testado, sobe a versão nova e só a aceita com os quatro saudáveis e a tela de login respondendo. Se a versão não mudou, nada muda. Ficam guardadas as imagens da versão que entrou e da que saiu; as mais velhas são apagadas.
 
-O build usa cerca de 1 GB de disco e bastante memória. Se faltar, construa em outra máquina de mesma arquitetura, com o mesmo commit, e traga as imagens: o script usa as que já existirem.
+O build pede 2 GB de memória e 5 GB de disco livres, e o script para antes de começar se não houver. Nesse caso, construa em outra máquina de mesma arquitetura, com o mesmo commit, e traga as imagens: o script usa as que já existirem.
 
 ```
 V=$(git rev-parse --short=12 HEAD)
@@ -27,25 +88,37 @@ docker build -t identity-pessoal/identity:$V . && docker build -t identity-pesso
 docker save identity-pessoal/identity:$V identity-pessoal/gateway:$V | gzip | ssh <servidor> 'gunzip | docker load'
 ```
 
+O cache de build é de todos os projetos do servidor, e o Docker o recicla sozinho. `docker system df` mostra quanto ocupa.
+
 ## Voltar atrás
 
-Se a versão nova não fica saudável, o script volta sozinho à anterior e sai com erro. Para voltar por decisão sua, a imagem antiga ainda existe:
+Se a versão nova não fica saudável, o script volta sozinho à anterior e sai com erro. Para voltar por decisão sua:
 
 ```
 git checkout <commit anterior> && ./deploy-pessoal.sh
 ```
 
-Voltar a imagem não desfaz uma migração do banco. Se a versão nova migrou, restaure também o backup que o script fez antes de trocá-la.
+**O código volta, o banco não.** Se a versão nova migrou o banco, a anterior pode subir saudável e falhar no login. Nos dois casos, o script compara as migrações, avisa `O BANCO NÃO VOLTOU` e mostra o backup certo e o comando. Ele não restaura sozinho, porque isso apaga o que entrou depois.
+
+O nome do backup diz com que versão ele serve: `identity-<data>-<versão>.deploy.dump` ou `.diario.dump`. Use o da versão para a qual você voltou. Os que têm `-migrado` foram feitos com o banco já à frente dela: **não** servem para isso.
 
 ## Backup
 
 ```
-./backup-pessoal.sh banco            # dump testado em um Postgres descartável; ficam os 14 últimos
+./backup-pessoal.sh banco            # dump testado em um Postgres descartável
 ./backup-pessoal.sh testar <dump>    # só o teste, sem tocar no banco em uso
 ./backup-pessoal.sh config           # segredos.env cifrado com uma senha que você digita
 ```
 
-Todo dia, pelo cron: `15 4 * * * cd ~/identity-pessoal/codigo && ./backup-pessoal.sh banco >> ~/identity-pessoal/backup.log 2>&1`. Leve os dumps para fora do servidor: eles têm nomes, e-mails e hashes de senha.
+Ficam os 14 últimos diários e, contados à parte, os 14 últimos feitos pelo deploy. Todo dia, pelo cron:
+
+```
+15 4 * * * cd ~/identity-pessoal/codigo && ./backup-pessoal.sh banco >> ~/identity-pessoal/backup.log 2>&1
+```
+
+Para ser avisado quando ele falha ou não roda, crie no Kuma um monitor do tipo Push com intervalo de 25 horas e ponha o endereço dele em `BACKUP_PUSH_URL`, no `segredos.env`.
+
+**Nada leva as cópias para fora do servidor sozinho.** Da sua máquina: `scp '<servidor>:identity-pessoal/backups/*' <pasta>`. Os dumps têm nomes, e-mails e hashes de senha.
 
 A `MFA_ENCRYPTION_KEY` e a chave de assinatura só estão no backup de configuração. Repita-o a cada troca de segredo e guarde-o **longe** do dump: quem tem os dois lê o segundo fator de todos. Sem ele, um servidor novo restaura as contas, mas ninguém passa pelo segundo fator.
 
@@ -63,12 +136,76 @@ docker exec pessoal-postgres psql -U postgres -c 'DROP DATABASE identity_antes_<
 
 Mudanças feitas depois do backup se perdem, inclusive cortes: confira pessoas suspensas e acessos removidos.
 
-Em um servidor novo, traga antes os segredos e só então suba e restaure:
+## Servidor novo, do começo ao fim
+
+Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópia do Caddy (`Caddyfile` e `origem-ca.crt`).
+
+1. Faça o passo 1 da primeira publicação e instale o que faltar.
+2. Clone e volte o código para a versão que está no nome do dump:
+
+   ```
+   mkdir -p -m 700 ~/identity-pessoal
+   git clone https://github.com/Matheus-Allvz/Identity-Service.git ~/identity-pessoal/codigo
+   cd ~/identity-pessoal/codigo && git checkout <versão do dump>
+   ```
+
+3. Traga os segredos. Com eles no lugar, o deploy não pergunta nada:
+
+   ```
+   (umask 077; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in <config>.env.cifrado -out ~/identity-pessoal/segredos.env)
+   ```
+
+4. Suba e restaure: `./deploy-pessoal.sh` e `./backup-pessoal.sh restaurar <dump>`.
+5. Ponha o `Caddyfile` e o `origem-ca.crt` em `/etc/caddy`, valide e recarregue, como abaixo.
+6. Na Cloudflare, aponte o registro `portal` e os dos projetos para o IP novo. O certificado de cliente é da zona e não muda.
+7. Entre com o aparelho de sempre. Refaça as linhas do cron e desligue o servidor velho, para não haver dois bancos.
+
+## Caddy e o certificado da Cloudflare
+
+O Caddy só aceita, nesses endereços, quem apresenta um certificado de cliente assinado por uma CA nossa. A Cloudflare apresenta; quem descobrir o IP do servidor, não. Sem isso, qualquer um escreveria o próprio `CF-Connecting-IP`.
+
+**Criar, na sua máquina** (Git Bash ou Linux). As duas chaves não vão para o servidor:
 
 ```
-umask 077; mkdir -p ~/identity-pessoal
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in <config>.env.cifrado -out ~/identity-pessoal/segredos.env
+export MSYS_NO_PATHCONV=1   # só importa no Git Bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 1825 -subj /CN=origem-ca -keyout origem-ca.key -out origem-ca.crt
+openssl req -newkey rsa:2048 -nodes -subj /CN=cloudflare -keyout cliente.key -out cliente.csr
+echo basicConstraints=CA:FALSE > cliente.ext
+openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcreateserial -days 1825 -extfile cliente.ext -out cliente.crt
 ```
+
+**Ligar, nesta ordem:**
+
+1. Na Cloudflare, SSL/TLS em Full ou acima. Em Origin Server > Authenticated Origin Pulls > Zone-level, envie `cliente.crt` e `cliente.key` (a CA é recusada) e ligue. Os sites que não pedem certificado não mudam.
+2. Copie `origem-ca.crt` para `/etc/caddy/`, legível para o usuário do Caddy.
+3. No `Caddyfile`, depois de guardar uma cópia dele, acrescente:
+
+   ```
+   (cloudflare) {
+   	tls {
+   		client_auth {
+   			mode require_and_verify
+   			trust_pool file /etc/caddy/origem-ca.crt
+   		}
+   	}
+   }
+
+   portal.<domínio> {
+   	import cloudflare
+   	reverse_proxy 127.0.0.1:8100 {
+   		header_up X-Real-IP {header.CF-Connecting-IP}
+   		header_up -CF-Connecting-IP
+   		header_up -X-Forwarded-For
+   	}
+   }
+   ```
+
+   O `(login)`, para cada projeto que passar a exigir o portal, está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md).
+4. `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. Se der errado, a cópia guardada e outro `reload` desfazem.
+
+**Validade:** 5 anos. Vencido, ninguém entra. Crie na Cloudflare o aviso de vencimento e anote a data (`openssl x509 -enddate -noout -in cliente.crt`). Para trocar, assine outro `cliente.crt` com a mesma CA e envie: o servidor não muda.
+
+**Cópia:** guarde fora do servidor o `Caddyfile` e `origem-ca.crt`, a cada mudança. As duas chaves ficam com o backup de configuração.
 
 ## Recuperar uma conta
 
@@ -96,12 +233,13 @@ Edite `~/identity-pessoal/segredos.env`, rode `./deploy-pessoal.sh` e refaça o 
 
 ```
 nova=$(openssl rand -hex 24)
-sed -i "s/^DB_PASSWORD=.*/DB_PASSWORD='$nova'/" ~/identity-pessoal/segredos.env
+sed -i '/^DB_PASSWORD=/d' ~/identity-pessoal/segredos.env
+echo "DB_PASSWORD='$nova'" >> ~/identity-pessoal/segredos.env
 echo "ALTER ROLE identity PASSWORD '$nova'" | docker exec -i pessoal-postgres psql -U postgres
 ./deploy-pessoal.sh
 ```
 
-## Redis apagado
+## Redis apagado ou cheio
 
 Todos saem e entram de novo. Convites e códigos pendentes se perdem: reenvie. A contagem de códigos errados zera. As chaves dos formulários só voltam a ser guardadas quando o gateway reinicia: `docker restart pessoal-gateway`.
 
@@ -109,6 +247,15 @@ O Redis recusa gravação aos 40 MB de dados, e o portal responde "fora do ar". 
 
 ```
 */5 * * * * [ "$(docker exec pessoal-redis redis-cli info memory | tr -d '\r' | sed -n 's/^used_memory://p')" -lt 29360128 ] && curl -fsS -o /dev/null '<endereço do Push>'
+```
+
+## O script não sabe a versão no ar
+
+`o banco já existe, mas compose.em-uso.yml não diz a versão no ar`: o arquivo se perdeu ou ficou cortado. Refaça-o com a versão do contêiner:
+
+```
+V=$(docker inspect -f '{{.Config.Image}}' pessoal-identity | cut -d: -f2)
+{ echo "# versão no ar: $V"; git show "$V:compose.pessoal.yml"; } > ~/identity-pessoal/compose.em-uso.yml
 ```
 
 ## Relógio adiantado
