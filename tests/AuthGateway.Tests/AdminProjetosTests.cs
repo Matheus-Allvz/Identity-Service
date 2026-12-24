@@ -428,7 +428,7 @@ public class AdminProjetosTests(TestcontainersFixture fixture) : TelasTests(fixt
         var recusado = await SalvarAsync(navegador, url, tela, Campos(null, "Meu nome"));
         Assert.Equal(409, recusado.Status);
         Assert.Contains("role=\"alert\"", recusado.Html);
-        Assert.Contains("Outra pessoa", recusado.Texto);
+        Assert.Contains("Este projeto mudou depois que você abriu a tela", recusado.Texto);
         Assert.Contains("Nome <de> outra", recusado.Texto); // o que está salvo agora
         Assert.DoesNotContain("<de>", recusado.Html);
         Assert.Equal("Meu nome", Valor(recusado, "Nome"));

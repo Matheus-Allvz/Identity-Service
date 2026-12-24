@@ -76,7 +76,7 @@ public class AdminProjetoModel(IAntiforgery antiforgery, GatewaySettings setting
         {
             Mudou = true;
             return Reject(StatusCodes.Status409Conflict,
-                "Outra pessoa mudou este projeto depois que você abriu a tela, e o que você digitou não foi salvo. Confira o que está salvo agora; se salvar de novo, vale o que está nos campos.");
+                "Este projeto mudou depois que você abriu a tela, e o que você digitou agora não foi salvo. Confira o que está salvo agora; se salvar de novo, vale o que está nos campos.");
         }
 
         if (data.Url != project.Data.Url && RefuseUrl(data.Url, project.Slug) is { } refused)

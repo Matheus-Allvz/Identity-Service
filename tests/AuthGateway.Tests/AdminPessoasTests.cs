@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.RegularExpressions;
+using IdentityService.Modules.M00Transversal.Errors;
+using IdentityService.Modules.M01Login;
 using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
@@ -574,7 +577,7 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         await TirarNoBancoAsync();
         var semAcesso = await navegador.PreencherAsync(url, tela, Trocar(tela, alvo, "ADMIN"));
         Assert.Equal(409, semAcesso.Status);
-        Assert.Contains("já tirou o acesso", Erro(semAcesso));
+        Assert.Contains("já não tem acesso a Planner", Erro(semAcesso));
         Assert.Equal("nenhum", await PapelAsync(pessoa, projeto));
 
         // Fui remover o de usuário, e virou administrador.
@@ -584,7 +587,7 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         await TrocarNoBancoAsync(ProjectRole.ADMIN);
         var recusado = await ConfirmarAsync(navegador, remover, confirmacao);
         Assert.Equal(409, recusado.Status);
-        Assert.Contains("mudou o papel de Ana Ação em Planner para Administrador", Erro(recusado));
+        Assert.Contains("O papel de Ana Ação em Planner mudou para Administrador", Erro(recusado));
         Assert.Equal("ADMIN", await PapelAsync(pessoa, projeto));
         // Quem viu o que mudou e envia de novo está decidindo.
         Assert.Equal(302, (await ConfirmarAsync(navegador, remover, recusado)).Status);
@@ -659,18 +662,24 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
 
     /// <summary>O papel de quem administra o portal fica guardado e não muda nada: nenhuma tela diz que a pessoa entra ou deixa de entrar por ele.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Papel_de_quem_administra_o_portal_fica_guardado_sem_efeito(bool peloProjeto)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Papel_de_quem_administra_o_portal_fica_guardado_sem_efeito(bool peloProjeto, bool suspensa)
     {
         const string semEfeito = "não tem efeito enquanto";
-        var (pessoa, projeto) = (await CriarPessoaAsync(ajuste: Administradora), await CriarProjetoSemAcessoAsync());
+        var (pessoa, projeto) = (await CriarPessoaAsync(ajuste: u =>
+        {
+            Administradora(u);
+            u.Status = suspensa ? UserStatus.SUSPENDED : u.Status;
+        }), await CriarProjetoSemAcessoAsync());
         var (url, alvo, nome) = peloProjeto ? (projeto, pessoa, "Ana Ação") : (pessoa, projeto, "Planner");
         var navegador = await EntrarComoAdminAsync();
         var liberado = await navegador.PreencherAsync(url, await navegador.GetAsync(url), Liberar(alvo));
         var tela = await navegador.GetAsync(liberado.Destino!);
         Assert.Contains(semEfeito, Aviso(tela));
         Assert.DoesNotContain("em até um minuto", Aviso(tela));
+        Assert.DoesNotContain("entra em", Aviso(tela)); // suspensa, ou sem senha criada, não entra
         Assert.Contains("Papel guardado: Usuário", Item(tela, nome));
         Assert.Contains(semEfeito, Item(tela, nome));
         Assert.DoesNotContain("Entra como", Item(tela, nome));
@@ -678,14 +687,76 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
 
         var remover = Remover(pessoa, projeto) + (peloProjeto ? "?de=projeto" : "");
         var confirmacao = await navegador.GetAsync(remover);
-        Assert.Contains("continua entrando em todos os projetos ativos", confirmacao.Texto);
+        Assert.Contains("não depende deste acesso", confirmacao.Texto);
+        Assert.DoesNotContain("continua entrando", confirmacao.Texto);
         Assert.Contains("Administrador", confirmacao.Texto);
         Assert.DoesNotContain("deixa de entrar", confirmacao.Texto);
         Assert.DoesNotContain("Hoje entra como", confirmacao.Texto);
         var removido = Aviso(await navegador.GetAsync((await ConfirmarAsync(navegador, remover, confirmacao)).Destino!));
-        Assert.Contains("continua entrando", removido);
+        Assert.Contains("não depende de acesso liberado", removido);
+        Assert.DoesNotContain("continua entrando", removido);
         Assert.DoesNotContain("para de valer", removido);
         Assert.Equal("nenhum", await PapelAsync(pessoa, projeto));
+    }
+
+    /// <summary>A regra está nos dois lados: se só a do Identity mudar, o erro do e-mail volta a aparecer como senha errada.</summary>
+    [Fact]
+    public void E_mail_novo_tem_a_mesma_regra_no_portal_e_no_Identity()
+    {
+        var noPortal = typeof(AuthGateway.Pages.AccessPageModel).GetMethod("IsNewEmail", BindingFlags.NonPublic | BindingFlags.Static)!;
+        for (var c = 0; c <= 0xFFFF; c++)
+        {
+            var email = $"a{(char)c}a@example.test";
+            var recusa = Record.Exception(() => CredentialFormat.ValidateNewEmail(email));
+            Assert.True(recusa is null or ApiErrorException, $"U+{c:X4}");
+            Assert.True(recusa == null == (bool)noPortal.Invoke(null, [email])!, $"U+{c:X4}");
+        }
+    }
+
+    /// <summary>O acesso fica guardado, mas não abre nada enquanto a conta ou o projeto não puder: o texto vale em qualquer situação.</summary>
+    [Theory]
+    [InlineData("conta suspensa")]
+    [InlineData("conta sem senha")]
+    [InlineData("projeto suspenso")]
+    public async Task Acesso_salvo_nao_promete_entrada_a_quem_nao_entra(string caso)
+    {
+        var pessoa = await CriarPessoaAsync(ajuste: u =>
+        {
+            if (caso == "conta suspensa")
+                u.Status = UserStatus.SUSPENDED;
+            else if (caso == "conta sem senha")
+                Convidada(u);
+        });
+        var projeto = await CriarProjetoSemAcessoAsync(ativo: caso != "projeto suspenso");
+        var navegador = await EntrarComoAdminAsync();
+        var liberado = await navegador.PreencherAsync(pessoa, await navegador.GetAsync(pessoa), Liberar(projeto));
+        Assert.Contains("Se a pessoa já consegue entrar no portal e o projeto está ativo, ele vale em até um minuto", Aviso(await navegador.GetAsync(liberado.Destino!)));
+        var confirmacao = await navegador.GetAsync(Remover(pessoa, projeto));
+        Assert.Contains("perde o acesso", confirmacao.Texto);
+        Assert.DoesNotContain("deixa de entrar", confirmacao.Texto);
+        Assert.DoesNotContain("Hoje entra", confirmacao.Texto);
+    }
+
+    /// <summary>A primeira mudança valeu e a resposta se perdeu: a tela não culpa outra pessoa pelo que esta fez.</summary>
+    [Fact]
+    public async Task Resposta_perdida_e_outro_valor_depois_nao_culpa_outra_pessoa()
+    {
+        var (pessoa, projeto, _) = await MontarAsync();
+        var navegador = await EntrarComoAdminAsync();
+        var ficha = await navegador.GetAsync(pessoa);
+        Ponte.Depois = rota => rota == $"{Api}/{Id(pessoa)}" ? throw new HttpRequestException("caiu") : Task.CompletedTask;
+        var perdido = await RenomearAsync(navegador, pessoa, ficha, "Ana Dois");
+        Ponte.Depois = _ => Task.CompletedTask;
+        Assert.Equal((503, "Ana Dois"), (perdido.Status, (await LerAsync())!.Name));
+        var nome = await RenomearAsync(navegador, pessoa, perdido, "Ana Três");
+        Assert.Equal(409, nome.Status);
+        Assert.Contains("mudou para “Ana Dois”", Erro(nome));
+        Assert.DoesNotContain("Outra pessoa", Erro(nome));
+
+        await TrocarNoBancoAsync(ProjectRole.ADMIN);
+        Assert.DoesNotContain("Outra pessoa", Erro(await navegador.PreencherAsync(pessoa, ficha, Trocar(ficha, projeto, "USER"))));
+        await TirarNoBancoAsync();
+        Assert.DoesNotContain("Outra pessoa", Erro(await navegador.PreencherAsync(pessoa, ficha, Trocar(ficha, projeto, "ADMIN"))));
     }
 
     [Fact]

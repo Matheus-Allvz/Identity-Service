@@ -1493,7 +1493,7 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
 
     [Fact(Timeout = 60000)]
     [Trait("Category", "e2e")]
-    public async Task AC_005_5_lista_de_excluidas_traz_so_as_que_da_para_restaurar_e_so_o_necessario()
+    public async Task T016b_lista_de_excluidas_traz_so_as_que_da_para_restaurar_e_so_o_necessario()
     {
         await fixture.CleanDatabaseAsync();
         var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");

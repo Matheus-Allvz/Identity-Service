@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace AuthGateway.Pages;
 
 /// <summary>Um acesso na lista da ficha ou do projeto: o alvo é o que varia nela, o projeto ou a pessoa.</summary>
-/// <param name="SemEfeito">A pessoa administra o portal, e entra em todos os projetos ativos com ou sem este acesso.</param>
+/// <param name="SemEfeito">A pessoa administra o portal, e não depende deste acesso.</param>
 public sealed record Acesso(Guid Alvo, string Nome, string Tela, string Detalhe, string Papel, string Remover, bool SemEfeito);
 
 /// <summary>
@@ -23,10 +23,10 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
     /// <summary>O que dizer depois de mudar um acesso; nulo se o aviso pedido é outro.</summary>
     protected static string? AvisoDeAcesso(string? aviso) => aviso switch
     {
-        "acesso" => "Acesso salvo. Ele vale em até um minuto.",
+        "acesso" => "Acesso salvo. Se a pessoa já consegue entrar no portal e o projeto está ativo, ele vale em até um minuto.",
         "removido" => "Acesso removido. Ele para de valer em até um minuto.",
-        "acesso-guardado" => "Papel guardado. Ele não tem efeito enquanto a pessoa administra o portal, porque ela já entra em todos os projetos ativos.",
-        "removido-guardado" => "Papel guardado apagado. A pessoa continua entrando em todos os projetos ativos, porque administra o portal.",
+        "acesso-guardado" => "Papel guardado. Ele não tem efeito enquanto a pessoa administra o portal: quem administra não depende de acesso liberado.",
+        "removido-guardado" => "Papel guardado apagado. Quem administra o portal não depende de acesso liberado.",
         _ => null
     };
 
@@ -36,7 +36,7 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
     /// <summary>O que falta liberar, para escolher.</summary>
     public virtual IReadOnlyList<(string Valor, string Texto)> ParaLiberar => [];
 
-    /// <summary>Outra pessoa mudou o acesso enquanto esta tela estava aberta: ela mostra como ficou.</summary>
+    /// <summary>O acesso mudou enquanto esta tela estava aberta: ela mostra como ficou.</summary>
     protected bool AcessoMudou { get; private set; }
 
     public static string NomeDoPapel(string papel) => Papeis.FirstOrDefault(p => p.Valor == papel).Texto ?? papel;
@@ -115,10 +115,10 @@ public abstract class AdminAcessoPageModel(IAntiforgery antiforgery, GatewaySett
         AcessoMudou = true;
         var (who, what) = (person.Name, project.Data.Name);
         return Reject(StatusCodes.Status409Conflict, current == null
-            ? $"Outra pessoa já tirou o acesso de {who} a {what}, e nada mais foi mudado. Para devolvê-lo, libere de novo."
+            ? $"{who} já não tem acesso a {what}, e este envio não mudou nada. Para devolvê-lo, libere de novo."
             : string.IsNullOrEmpty(seen)
             ? $"{who} já tem acesso a {what}, como {NomeDoPapel(current)}, e nada foi mudado. Para trocar o papel, use a lista."
-            : $"Outra pessoa mudou o papel de {who} em {what} para {NomeDoPapel(current)} depois que você abriu a tela, e nada mais foi mudado. Confira e, se ainda for o caso, envie de novo.");
+            : $"O papel de {who} em {what} mudou para {NomeDoPapel(current)} depois que você abriu a tela, e este envio não mudou nada. Confira e, se ainda for o caso, envie de novo.");
     }
 
     /// <summary>A conta excluída no meio some da lista: a ficha dela vira página não encontrada, e a tela do projeto diz o que houve.</summary>

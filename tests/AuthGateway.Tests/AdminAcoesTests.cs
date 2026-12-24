@@ -79,6 +79,14 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
     private static (string, string)[] Escondidos(Pagina tela) =>
         [.. new[] { "Conta", "Visto" }.Where(n => tela.Html.Contains($"name=\"{n}\"")).Select(n => (n, Valor(tela, n)))];
 
+    /// <summary>O pedido é a última leitura antes da ação: o que muda depois dela, só o Identity vê.</summary>
+    private bool UltimaLeitura(string acao, string pessoa, string rota) => acao switch
+    {
+        "senha-temporaria" => rota == $"{Api}/{Id(pessoa)}/audit-events",
+        "restaurar" => rota == Api && Ponte.Enderecos.Last().Contains("deleted=true"),
+        _ => rota == Api
+    };
+
     private Task<int> FeitasAsync() => EventosAsync([.. Acoes.Select(a => a.Evento)]);
 
     private static string Senha_(Pagina tela) => WebUtility.HtmlDecode(Regex.Match(tela.Html, "<code id=\"temporaria\">([^<]*)</code>").Groups[1].Value);
@@ -119,7 +127,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
     }
 
     [Fact]
-    public async Task AC_005_5_na_propria_conta_o_painel_nao_oferece_nem_faz_nada()
+    public async Task Na_propria_conta_o_painel_nao_oferece_nem_faz_nada()
     {
         var navegador = await EntrarComoAdminAsync();
         var propria = $"{Lista}/{(await LerAsync(Admin))!.Id}";
@@ -144,7 +152,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
 
     [Theory]
     [MemberData(nameof(CadaAcao))]
-    public async Task AC_005_5_cada_acao_diz_a_consequencia_e_vale_uma_vez(string nome, bool administra)
+    public async Task AC_005_2_cada_acao_diz_a_consequencia_e_vale_uma_vez(string nome, bool administra)
     {
         var acao = Achar(nome);
         var navegador = await EntrarComoAdminAsync();
@@ -385,7 +393,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
             var digitados = acao.Nome == "anonimizar" ? [("Email", email)] : acao.Digitados;
             var tela = await navegador.GetAsync(url);
             if (noUltimoInstante)
-                Ponte.Depois = rota => rota == (acao.Nome == "senha-temporaria" ? $"{Api}/{Id(pessoa)}/audit-events" : Api) ? PapelDaContaAsync(pessoa, PlatformRole.PLATFORM_ADMIN) : Task.CompletedTask;
+                Ponte.Depois = rota => UltimaLeitura(acao.Nome, pessoa, rota) ? PapelDaContaAsync(pessoa, PlatformRole.PLATFORM_ADMIN) : Task.CompletedTask;
             else
                 await PapelDaContaAsync(pessoa, PlatformRole.PLATFORM_ADMIN);
             var mudou = await EnviarAsync(navegador, url, tela, digitados);
@@ -443,11 +451,29 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
             var feita = await EnviarAsync(navegador, url, tela);
             Assert.Equal((302, acao.Destino!.Replace("{0}", pessoa)), StatusEDestino(feita));
             Relogio.Advance(TimeSpan.FromSeconds(61));
-            Assert.Equal(StatusEDestino(feita), StatusEDestino(await EnviarAsync(navegador, url, tela)));
+            var denovo = StatusEDestino(await EnviarAsync(navegador, url, tela));
+            // Do segundo fator não dá para saber se foi este pedido ou a própria pessoa que o desligou, e só o pedido encerra as sessões.
+            Assert.Equal(nome == "segundo-fator" ? (302, pessoa + "?aviso=fator-desligado") : StatusEDestino(feita), denovo);
             Assert.Equal((nome, 1), (nome, await EventosDeAsync(pessoa, acao.Evento)));
             // E abrir a confirmação do que já está feito leva a onde se vê isso.
             Assert.Equal((302, nome == "excluir" ? Excluidas : pessoa + "?aviso=nao-cabe"), StatusEDestino(await navegador.GetAsync(url)));
         }
+    }
+
+    /// <summary>A pessoa desligou o segundo fator sozinha, com a tela aberta: nada foi pedido ao Identity, e as sessões seguem.</summary>
+    [Fact]
+    public async Task Segundo_fator_ja_desligado_nao_diz_que_as_sessoes_terminaram()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        var pessoa = await CriarPessoaAsync(ajuste: ComSegundoFator);
+        var tela = await navegador.GetAsync(pessoa + "/segundo-fator");
+        await MudarAsync(pessoa, s => s.SetProperty(u => u.MfaEnabledAt, (DateTimeOffset?)null).SetProperty(u => u.TotpSecretEnc, (byte[]?)null));
+        var enviado = await EnviarAsync(navegador, pessoa + "/segundo-fator", tela);
+        Assert.Equal((302, 0), (enviado.Status, await FeitasAsync()));
+        var aviso = Aviso(await navegador.GetAsync(enviado.Destino!));
+        Assert.Contains("já estava desligado", aviso);
+        Assert.Contains("encerre as sessões", aviso);
+        Assert.DoesNotContain("terminaram", aviso);
     }
 
     [Fact]
@@ -533,7 +559,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
     }
 
     [Fact]
-    public async Task Recusa_por_ficar_sem_administrador_diz_isso()
+    public async Task AC_005_5_recusa_por_ficar_sem_administrador_diz_isso()
     {
         var navegador = await EntrarComoAdminAsync();
         Ponte.Resposta = rota => rota.EndsWith("/status") ? new HttpResponseMessage(HttpStatusCode.Conflict) { Content = JsonContent.Create(new { code = "ERR-CTX-009" }) } : null;
@@ -559,6 +585,30 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         var trocada = await dela.PreencherAsync("/conta/email/codigo", await dela.GetAsync("/conta/email/codigo"), ("Codigo", await Correio.CodigoAsync(Novo)));
         Assert.Equal((302, "/entrar?aviso=email-novo"), StatusEDestino(trocada));
         Assert.Equal(UserId, (await LerAsync(Novo))!.Id);
+    }
+
+    /// <summary>Encerrar todas as sessões, por qualquer ação, invalida o código da troca no Identity: a tela diz antes.</summary>
+    [Fact]
+    public async Task Acao_que_cancela_a_troca_de_e_mail_avisa_antes()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        foreach (var nome in new[] { "segundo-fator", "suspender", "encerrar-sessoes" })
+        {
+            var outra = await CriarPessoaAsync($"{nome}@example.test", ajuste: ComSegundoFator);
+            Assert.Contains("Uma troca de e-mail ainda não confirmada é cancelada", (await navegador.GetAsync($"{outra}/{nome}")).Texto);
+        }
+
+        var excluida = await CriarPessoaAsync("excluida@example.test", ajuste: Excluida);
+        Assert.Contains("convite ou uma troca de e-mail que estava pendente", (await navegador.GetAsync(excluida + "/restaurar")).Texto);
+
+        var pessoa = $"{Lista}/{UserId}";
+        await EnviarAsync(navegador, pessoa + "/email", await navegador.GetAsync(pessoa + "/email"), ("Email", Novo));
+        var codigo = await Correio.CodigoAsync(Novo);
+        await EnviarAsync(navegador, pessoa + "/encerrar-sessoes", await navegador.GetAsync(pessoa + "/encerrar-sessoes"));
+        Relogio.Advance(TimeSpan.FromMinutes(1)); // o corte vale para o que foi emitido até o mesmo segundo
+        var dela = await EntrarComoConvidadoAsync();
+        Assert.Equal(401, (await dela.PreencherAsync("/conta/email/codigo", await dela.GetAsync("/conta/email/codigo"), ("Codigo", codigo))).Status);
+        Assert.Null(await LerAsync(Novo));
     }
 
     [Theory]
@@ -599,7 +649,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
     // ---- sessões ----
 
     [Fact]
-    public async Task AC_005_5_sessoes_da_pessoa_aparecem_e_terminam_uma_ou_todas()
+    public async Task AC_005_2_sessoes_da_pessoa_aparecem_e_terminam_uma_ou_todas()
     {
         var navegador = await EntrarComoAdminAsync();
         var pessoa = $"{Lista}/{UserId}";
@@ -619,25 +669,36 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         string Sessao(string ip) => Regex.Match(Assert.Single(linhas, l => l.Contains(ip)), "name=\"Sessao\" value=\"([^\"]+)\"").Groups[1].Value;
         Assert.Contains($"href=\"{pessoa}/encerrar-sessoes\"", tela.Html);
 
-        // Uma; repetir, ou encerrar a que já caiu, dá a mesma resposta.
+        // Uma, mesmo sem dar para listar; repetir, ou encerrar a que já caiu, dá a mesma resposta. E encerrar não conta como olhar.
         var id = Sessao("198.51.100.72");
+        var olhadas = await EventosAsync(AuditEventType.SESSIONS_LISTED);
+        Ponte.Resposta = rota => rota == $"{Api}/{UserId}/sessions" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         for (var i = 0; i < 2; i++)
         {
             Assert.Equal((302, url + "?aviso=encerrada"), StatusEDestino(await navegador.PreencherAsync(url, tela, ("Sessao", id))));
             Relogio.Advance(TimeSpan.FromSeconds(61));
         }
 
+        Assert.Equal(503, (await navegador.GetAsync(url)).Status);
+        Ponte.Resposta = _ => null;
+        Assert.Equal(olhadas, await EventosAsync(AuditEventType.SESSIONS_LISTED));
         var agora = await navegador.GetAsync(url + "?aviso=encerrada");
         Assert.Contains("encerrada", Aviso(agora));
         Assert.DoesNotContain("198.51.100.72", agora.Texto);
         Assert.Contains("198.51.100.71", agora.Texto);
+
+        // Se o encerramento falha, a tela do erro ainda mostra a lista.
+        Ponte.Fora = rota => rota.StartsWith($"{Api}/{UserId}/sessions/");
+        var falhou = await navegador.PreencherAsync(url, agora, ("Sessao", Sessao("198.51.100.71")));
+        Ponte.Fora = _ => false;
+        Assert.Equal((503, true), (falhou.Status, falhou.Texto.Contains("198.51.100.71")));
 
         // A de outra conta não se encerra por esta tela, nem com o id certo.
         var minha = await ContarAsync(db => db.RefreshTokens.CountAsync(r => r.Status == RefreshTokenStatus.ACTIVE && r.UserId != UserId));
         var alheia = Guid.Empty;
         await using (var db = Fixture.CreateDbContext())
             alheia = (await db.RefreshTokens.Where(r => r.UserId != UserId).OrderByDescending(r => r.CreatedAt).FirstAsync()).FamilyId;
-        await navegador.PreencherAsync(url, tela, ("Sessao", alheia.ToString()));
+        Assert.Equal((302, url + "?aviso=encerrada"), StatusEDestino(await navegador.PreencherAsync(url, tela, ("Sessao", alheia.ToString()))));
         Assert.Equal(minha, await ContarAsync(db => db.RefreshTokens.CountAsync(r => r.Status == RefreshTokenStatus.ACTIVE && r.UserId != UserId)));
 
         var todas = pessoa + "/encerrar-sessoes";
@@ -711,8 +772,9 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         {
             comum = comum.Trocar(outroIp: SegundoFator.NovoIp());
             Ponte.Pedidos.Clear();
-            foreach (var url in Acoes.Select(a => $"{pessoa}/{a.Nome}").Append(pessoa + "/sessoes").Append(Excluidas))
+            foreach (var url in Acoes.Select(a => $"{pessoa}/{a.Nome}").Concat([pessoa + "/sessoes", Excluidas, Excluidas + "?handler=x", pessoa + "/suspender?handler=x"]))
             {
+                Assert.Equal(403, (await comum.EnviarAsync(new HttpRequestMessage(HttpMethod.Head, url), [])).Status);
                 foreach (var resposta in new[] { await comum.GetAsync(url), await comum.PostAsync(url, new() { [Navegador.Token] = token, ["Senha"] = Senha, ["Email"] = Ana, ["Sessao"] = UserId.ToString() }) })
                 {
                     Assert.Equal((403, url), (resposta.Status, url));
@@ -743,13 +805,33 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         Task Derrubar() => perdeuOPapel ? RebaixarAsync() : RevogarTudoAsync();
         if (!depoisDaLista)
             await Derrubar();
-        foreach (var (caso, _, url, tela, campos, _) in envios)
+        foreach (var (caso, pessoa, url, tela, campos, _) in envios)
         {
+            var aba = OutraAba(navegador);
             if (perdeuOPapel && depoisDaLista)
                 await ContarAsync(db => db.UserAccounts.Where(u => u.Email == Admin).ExecuteUpdateAsync(s => s.SetProperty(u => u.PlatformRole, PlatformRole.PLATFORM_ADMIN)));
-            Ponte.Depois = rota => depoisDaLista && rota == Api ? Derrubar() : Task.CompletedTask;
-            var resposta = await OutraAba(navegador).PreencherAsync(url, tela, campos);
+            if (!perdeuOPapel && depoisDaLista)
+            {
+                // Cada ação com a sua sessão: a da anterior já caiu.
+                Relogio.Advance(TimeSpan.FromSeconds(31));
+                var nova = Abrir(SegundoFator.NovoIp());
+                var codigo = await SenhaCertaAsync(nova, Admin);
+                Assert.Equal(302, (await nova.PreencherAsync(codigo, await nova.GetAsync(codigo), ("Codigo", Codigo(Admin)))).Status);
+                aba.Cookies[Navegador.Sessao] = nova.Cookies[Navegador.Sessao];
+            }
+
+            var caiu = false;
+            Ponte.Depois = async rota =>
+            {
+                if (depoisDaLista && !caiu && UltimaLeitura(caso, pessoa, rota))
+                {
+                    caiu = true;
+                    await Derrubar();
+                }
+            };
+            var resposta = await aba.PreencherAsync(url, tela, campos);
             Ponte.Depois = _ => Task.CompletedTask;
+            Assert.Equal((depoisDaLista, caso), (caiu, caso));
             if (perdeuOPapel)
                 Assert.Equal((403, caso), (resposta.Status, caso));
             else
@@ -813,6 +895,12 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
             var repetido = await navegador.PreencherAsync(url, perdido, campos);
             // Da anonimizada não sobra nada por onde reconhecer o pedido: a tela diz que a conta não existe mais, que é o que se queria.
             Assert.Equal((caso, caso == "anonimizar" ? 404 : 302), (caso, repetido.Status));
+            if (caso == "anonimizar")
+            {
+                Assert.Contains("excluída ou anonimizada", Erro(repetido));
+                Assert.DoesNotContain("outra pessoa", repetido.Texto);
+                Assert.DoesNotContain("ada foi feito", repetido.Texto);
+            }
         }
     }
 

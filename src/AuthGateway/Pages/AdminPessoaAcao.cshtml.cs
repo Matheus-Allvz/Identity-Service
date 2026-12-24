@@ -16,7 +16,7 @@ namespace AuthGateway.Pages;
 public sealed record AcaoDaConta(string Titulo, string Botao, string Resumo, string Consequencia, bool PedeSenha, bool Direta, string Feita, Func<Person, bool> Cabe);
 
 /// <summary>
-/// A confirmação de cada ação sobre a conta de uma pessoa (EP-30, 31, 34, 37, 41, 47, 54, 57 e a situação). A senha de quem age
+/// A confirmação de cada ação sobre a conta de uma pessoa (EP-30, 31, 34, 37, 42, 47, 54, 57 e a situação). A senha de quem age
 /// segue o papel que a conta tem agora, e não o da tela que a pessoa abriu; se ele mudou, a ação espera outra confirmação.
 /// </summary>
 public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings settings, SessionVerifier verifier, AccountChanges changes,
@@ -28,6 +28,9 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
     private const string ResetMfa = "segundo-fator", Suspend = "suspender", Reactivate = "reativar", Delete = "excluir";
     private const string Reissued = "TEMP_PASSWORD_REISSUED";
 
+    /// <summary>O Identity invalida o código da troca ao encerrar todas as sessões da conta.</summary>
+    private const string CancelsEmailChange = " Uma troca de e-mail ainda não confirmada é cancelada: peça de novo depois.";
+
     // Na ordem da ficha, da que ajuda a pessoa à que não tem volta.
     private static readonly OrderedDictionary<string, AcaoDaConta> Acoes = new()
     {
@@ -35,7 +38,7 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             "A senha aparece uma vez, na próxima tela, para você entregar à pessoa. Ela só serve para criar a senha definitiva. O código do convite e a senha temporária anterior, se houver, deixam de valer.",
             true, false, "", p => p is { Pending: true, Status: not PersonStatus.Suspended }),
         [ResetMfa] = new("Zerar o segundo fator?", "Zerar o segundo fator", "Para quem perdeu o celular e os códigos de recuperação.",
-            "O aplicativo cadastrado e os códigos de recuperação param de valer, e todas as sessões da pessoa terminam. Confirme antes que é ela mesma quem pede, por telefone ou pessoalmente.",
+            "O aplicativo cadastrado e os códigos de recuperação param de valer, e todas as sessões da pessoa terminam. Confirme antes que é ela mesma quem pede, por telefone ou pessoalmente." + CancelsEmailChange,
             true, false, "Segundo fator zerado, e as sessões da pessoa terminaram.", p => p.MfaEnabled),
         [ChangeEmail] = new("Trocar o e-mail", "Trocar o e-mail", "Um código vai para o endereço novo, e a pessoa confirma.",
             "Um código vai para o endereço novo e vale por 30 minutos. O e-mail só muda quando a pessoa entrar com o atual e digitar esse código em Minha conta.",
@@ -47,13 +50,13 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             "A contagem de senhas erradas volta a zero em todos os lugares, e a pessoa pode tentar entrar de novo agora.",
             true, true, "Conta destravada. A pessoa já pode tentar entrar de novo.", p => p is { Status: PersonStatus.Locked } or { Status: PersonStatus.Active, Pending: false }),
         [Reactivate] = new("Reativar a conta?", "Reativar", "A conta volta a funcionar com os acessos que estavam guardados.",
-            "A pessoa volta a entrar com a senha de antes, e nos projetos que estavam liberados.",
+            "A conta volta a ser como antes, com a mesma senha e os projetos que estavam liberados.",
             true, true, "Conta reativada. Os acessos que estavam guardados voltaram a valer.", p => p.Status == PersonStatus.Suspended),
         [Suspend] = new("Suspender a conta?", "Suspender", "A pessoa deixa de entrar até alguém reativar.",
-            "A pessoa sai do portal e dos projetos em até um minuto e não entra de novo até alguém reativar a conta. Os acessos liberados ficam guardados.",
+            "A pessoa sai do portal e dos projetos em até um minuto e não entra de novo até alguém reativar a conta. Os acessos liberados ficam guardados." + CancelsEmailChange,
             false, false, "Conta suspensa. A pessoa sai de tudo em até um minuto.", p => p.Status != PersonStatus.Suspended),
         [EndSessions] = new("Encerrar todas as sessões?", "Encerrar todas", "",
-            "A pessoa sai do portal e dos projetos em todos os aparelhos, em até um minuto, e pode entrar de novo com a senha.",
+            "A pessoa sai do portal e dos projetos em todos os aparelhos, em até um minuto, e pode entrar de novo com a senha." + CancelsEmailChange,
             false, false, "Sessões encerradas. A pessoa sai de tudo em até um minuto e pode entrar de novo.", _ => true),
         [Delete] = new("Excluir a conta?", "Excluir", "Dá para restaurar depois, sem os acessos aos projetos.",
             "A pessoa sai de tudo em até um minuto e perde os acessos aos projetos. A conta vai para as excluídas, e dá para restaurá-la, sem esses acessos.",
@@ -62,13 +65,15 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             "Isto não tem volta. O nome e o e-mail são apagados, a pessoa perde a conta e os acessos, e ninguém consegue restaurá-los.",
             true, false, "", _ => true),
         [Restore] = new("Restaurar a conta?", "Restaurar", "",
-            "A conta volta para a lista de pessoas como estava antes da exclusão, com a mesma senha. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir.",
+            "A conta volta para a lista de pessoas como estava antes da exclusão, com a mesma senha. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir. Um convite ou uma troca de e-mail que estava pendente também não volta: peça de novo.",
             true, true, "Conta restaurada. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir.", _ => false)
     };
 
     private static readonly Dictionary<string, string> Avisos = new()
     {
         ["fator-zerado"] = Acoes[ResetMfa].Feita,
+        // Pela própria pessoa, talvez: só o pedido ao Identity encerra as sessões.
+        ["fator-desligado"] = "O segundo fator já estava desligado. Para tirar a pessoa do portal, encerre as sessões dela.",
         ["email-pedido"] = Acoes[ChangeEmail].Feita,
         ["destravada"] = Acoes[Unlock].Feita,
         ["reativada"] = Acoes[Reactivate].Feita,
@@ -258,10 +263,14 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             return Close(StatusCodes.Status409Conflict, "Esta é a sua própria conta, e pelo painel nada foi feito com ela. Use Minha conta.");
         }
 
+        if (Nome == ResetMfa && Pessoa is { MfaEnabled: false })
+        {
+            return Accept(change, print, new(Ficha + "?aviso=fator-desligado"));
+        }
+
         // Já está assim: outra pessoa fez, ou a resposta de um envio anterior se perdeu.
         if (Nome switch
         {
-            ResetMfa => Pessoa is { MfaEnabled: false },
             Suspend => Pessoa is { Status: PersonStatus.Suspended },
             Reactivate => Pessoa is { Status: not PersonStatus.Suspended },
             Delete => Excluida != null,
@@ -274,20 +283,20 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
 
         if (Alvo is not { } target)
         {
-            return Close(StatusCodes.Status404NotFound, "Esta conta não está mais aqui: foi excluída ou anonimizada por outra pessoa. Nada foi feito.");
+            return Close(StatusCodes.Status404NotFound, "Esta conta não está mais aqui: já foi excluída ou anonimizada, talvez por um envio anterior seu. Este envio não mudou nada.");
         }
 
         if (form["Conta"] != ContaVista(target.Email, target.Administra))
         {
             Mudou = true;
             return Reject(StatusCodes.Status409Conflict,
-                $"Esta conta mudou depois que você abriu a tela, e nada foi feito. Ela agora {(target.Administra ? "administra o portal" : "é uma conta comum")} e usa o e-mail {target.Email}. Confira e, se ainda for o caso, confirme de novo.");
+                $"Esta conta mudou depois que você abriu a tela, e este envio não mudou nada. Ela agora {(target.Administra ? "administra o portal" : "é uma conta comum")} e usa o e-mail {target.Email}. Confira e, se ainda for o caso, confirme de novo.");
         }
 
         return Pessoa == null || Acao.Cabe(Pessoa) ? null : Close(StatusCodes.Status409Conflict,
             (Pessoa.Status == PersonStatus.Suspended ? "Esta conta está suspensa"
                 : Pessoa.Pending ? "Esta pessoa ainda não criou a própria senha"
-                : "Esta pessoa já criou a própria senha") + ", e nada foi feito.");
+                : "Esta pessoa já criou a própria senha") + ", e este envio não mudou nada.");
     }
 
     private PageResult Close(int status, string error)

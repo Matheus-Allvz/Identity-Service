@@ -177,7 +177,7 @@ public interface IIdentityClient
     /// <summary>EP-54: só para quem ainda não criou a própria senha.</summary>
     Task<IdentityResult<TemporaryPassword>> CreateTemporaryPasswordAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
 
-    /// <summary>EP-58: tira o segundo fator e encerra as sessões da conta.</summary>
+    /// <summary>EP-57: tira o segundo fator e encerra as sessões da conta.</summary>
     Task<IdentityResult<string>> ResetMfaAsync(GatewaySession session, Guid personId, string? ownPassword, IPAddress clientIp);
 
     /// <summary>EP-34: o código vai para o endereço novo, e só a pessoa o confirma.</summary>
@@ -192,7 +192,7 @@ public interface IIdentityClient
     /// <summary>EP-40. Fica na auditoria quem olhou.</summary>
     Task<IdentityResult<IReadOnlyList<OpenSession>>> GetPersonSessionsAsync(GatewaySession session, Guid personId, IPAddress clientIp, CancellationToken ct);
 
-    /// <summary>EP-41.</summary>
+    /// <summary>EP-41, uma sessão, ou EP-42, todas.</summary>
     /// <param name="sessionId">Nulo: todas.</param>
     Task<IdentityResult<string>> RevokePersonSessionsAsync(GatewaySession session, Guid personId, Guid? sessionId, IPAddress clientIp);
 

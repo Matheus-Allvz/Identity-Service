@@ -21,7 +21,7 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
     /// <summary>A pessoa do endereço, como está salva; nula quando o Identity não respondeu.</summary>
     public Person? Pessoa { get; private set; }
 
-    /// <summary>Outra pessoa mudou o nome enquanto esta tela estava aberta: ela mostra o que ficou salvo.</summary>
+    /// <summary>O nome mudou enquanto esta tela estava aberta: ela mostra o que ficou salvo.</summary>
     private bool NomeMudou { get; set; }
 
     /// <summary>Como em <see cref="AdminProjetoModel.Versao"/>.</summary>
@@ -115,7 +115,7 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
         {
             NomeMudou = true;
             return Reject(StatusCodes.Status409Conflict,
-                $"Outra pessoa mudou este nome para “{Pessoa.Name}” depois que você abriu a tela, e o que você digitou não foi salvo. Se salvar de novo, vale o que está no campo.");
+                $"Este nome mudou para “{Pessoa.Name}” depois que você abriu a tela, e o que você digitou agora não foi salvo. Se salvar de novo, vale o que está no campo.");
         }
 
         var answer = await Identity.RenamePersonAsync(Sessao, Id, name, ClientIp);
