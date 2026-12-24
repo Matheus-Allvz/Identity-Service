@@ -21,6 +21,9 @@ public class AvisoModel(GatewaySettings settings) : PageModel
     /// <summary>O <c>403</c> do <c>/verificar</c> foi por o pedido não vir de uma página do projeto.</summary>
     public bool DeOutroLugar => VerifyEndpoint.IsForeign(HttpContext);
 
+    /// <summary>O <c>403</c> foi por a pessoa não administrar o portal: tentar de novo não adianta.</summary>
+    public bool SoAdministrador => AdminPageModel.IsNotAdmin(HttpContext);
+
     public IActionResult OnGet() => Show();
     public IActionResult OnPost() => Show();
 
@@ -32,7 +35,7 @@ public class AvisoModel(GatewaySettings settings) : PageModel
         }
 
         var failed = HttpContext.Features.Get<IStatusCodeReExecuteFeature>();
-        if (AccessPageModel.Paths.Concat(AccessPageModel.AccountPaths).FirstOrDefault(p => p.Equals(failed?.OriginalPath, StringComparison.OrdinalIgnoreCase)) is { } access)
+        if (!SoAdministrador && AccessPageModel.Paths.Concat(AccessPageModel.AccountPaths).FirstOrDefault(p => p.Equals(failed?.OriginalPath, StringComparison.OrdinalIgnoreCase)) is { } access)
         {
             (Volta, TentarDeNovo) = (access + failed!.OriginalQueryString, true);
         }

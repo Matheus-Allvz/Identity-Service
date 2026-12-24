@@ -12,6 +12,17 @@
 {
     <p class="erro" id="@(Model.Id)-erro" role="alert">@Model.Erro</p>
 }
+@if (Model.Opcoes != null)
+{
+    <select id="@Model.Id" name="@Model.Nome" autocomplete="@Model.Autocomplete" required="@Model.Obrigatorio" autofocus="@Model.Foco"
+            aria-invalid="@(Model.Erro == null ? null : "true")" aria-describedby="@(ids.Length == 0 ? null : ids)">
+        @foreach (var (valor, texto) in Model.Opcoes)
+        {
+            <option value="@valor" selected="@(valor == Model.Valor)">@texto</option>
+        }
+    </select>
+    return;
+}
 <input id="@Model.Id" name="@Model.Nome" type="@Model.Tipo" value="@Model.Valor" autocomplete="@Model.Autocomplete" inputmode="@Model.Teclado"
-       autocapitalize="none" spellcheck="false" maxlength="@(Model.Tipo == "email" ? 320 : 128)" required
+       autocapitalize="none" spellcheck="false" maxlength="@Model.Maximo" required="@Model.Obrigatorio"
        autofocus="@Model.Foco" aria-invalid="@(Model.Erro == null ? null : "true")" aria-describedby="@(ids.Length == 0 ? null : ids)">

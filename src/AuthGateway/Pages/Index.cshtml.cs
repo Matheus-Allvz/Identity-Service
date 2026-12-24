@@ -24,7 +24,7 @@ public class IndexModel(SessionVerifier verifier) : PageModel
     }
 
     /// <summary>O ícone cadastrado, se couber (um ou dois caracteres, como um emoji); senão, a inicial do nome.</summary>
-    public static string Icone(ProjectView projeto) => new StringInfo(projeto.Icon).LengthInTextElements is 1 or 2
-        ? projeto.Icon
-        : StringInfo.GetNextTextElement(projeto.Name).ToUpperInvariant();
+    public static string Icone(string icone, string nome) => new StringInfo(icone).LengthInTextElements is 1 or 2
+        ? icone
+        : StringInfo.GetNextTextElement(nome).ToUpperInvariant();
 }

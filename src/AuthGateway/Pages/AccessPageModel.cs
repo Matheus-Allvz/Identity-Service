@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -11,21 +12,31 @@ namespace AuthGateway.Pages;
 /// <param name="Dica">A regra do campo, sempre visível.</param>
 /// <param name="Erro">O erro deste campo, mostrado ao lado dele.</param>
 public sealed record Campo(string Id, string Nome, string Rotulo, string Autocomplete, string Tipo, string Teclado,
-    string? Valor, string? Dica, string? Erro, bool Foco);
+    string? Valor, string? Dica, string? Erro, bool Foco)
+{
+    /// <summary>Quantos caracteres o navegador deixa digitar.</summary>
+    public int Maximo { get; init; } = Tipo == "email" ? 320 : 128;
+
+    public bool Obrigatorio { get; init; } = true;
+
+    /// <summary>Se há opções, o campo é uma lista para escolher, sem digitar.</summary>
+    public IReadOnlyList<(string Valor, string Texto)>? Opcoes { get; init; }
+}
 
 /// <summary>
 /// O que as telas de acesso têm em comum: o endereço de volta, que segue de uma para a outra, e a recusa na própria tela. A
 /// conferência automática do formulário responderia com uma página de erro; aqui o vencido volta para nova tentativa.
 /// </summary>
 [IgnoreAntiforgeryToken]
-public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings settings) : PageModel
+public abstract partial class AccessPageModel(IAntiforgery antiforgery, GatewaySettings settings) : PageModel
 {
     public static readonly string[] Paths =
         ["/entrar", "/entrar/codigo", "/entrar/configurar", "/trocar-senha", "/esqueci", "/redefinir", "/convite"];
 
-    /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login.</summary>
+    /// <summary>As telas de quem já entrou, que também servem de endereço de volta do login. Do painel, só as de endereço fixo.</summary>
     public static readonly string[] AccountPaths =
-        ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo"];
+        ["/conta", "/conta/aparelho", "/conta/aparelho/confirmar", "/conta/codigos", "/conta/desligar", "/conta/email", "/conta/email/codigo",
+            AdminPageModel.Projects, AdminPageModel.People];
 
     protected const string Unavailable = "O login está fora do ar. O problema não é o que você digitou. Tente de novo em alguns minutos.";
     protected const string WrongCode = "Código incorreto, vencido ou já usado. Confira e tente de novo.";
@@ -89,6 +100,17 @@ public abstract class AccessPageModel(IAntiforgery antiforgery, GatewaySettings 
     /// <summary>A mesma regra do Identity, que recusa o e-mail e a senha fora dela com um código só.</summary>
     protected static bool IsEmail(string typed) =>
         typed.Trim() is { Length: >= 5 and <= 320 } email && MailAddress.TryCreate(email, out var address) && address.Address == email;
+
+    protected const string InvalidNewEmail = "Use um endereço completo, como nome@exemplo.com, sem espaços nem caracteres invisíveis.";
+
+    /// <summary>
+    /// A regra do Identity para e-mail que ainda não é da conta: além de válido, sem o que não se vê. Conferida aqui porque ele usa
+    /// um código só para o e-mail e a senha fora da regra, e a recusa apareceria como senha errada.
+    /// </summary>
+    protected static bool IsNewEmail(string typed) => IsEmail(typed) && !Invisible().IsMatch(typed.Trim());
+
+    [GeneratedRegex(@"[\p{C}\p{Z}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180D\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0]")]
+    private static partial Regex Invisible();
 
     /// <summary>Só letras e números: os aplicativos mostram "123 456", e os códigos de recuperação têm hífen.</summary>
     protected static string CleanCode(string? typed) =>

@@ -3,7 +3,7 @@ namespace AuthGateway;
 /// <summary>O cookie da sessão: vale em todos os subdomínios e só leva o valor aleatório (ADR-27 §2.7).</summary>
 public static class SessionCookie
 {
-    private const string Name = "__Secure-ma_sessao";
+    public const string Name = "__Secure-ma_sessao";
 
     /// <summary>
     /// Lido do cabeçalho porque o <c>Request.Cookies</c> ignora maiúsculas: outro subdomínio plantaria <c>__secure-ma_sessao</c>,

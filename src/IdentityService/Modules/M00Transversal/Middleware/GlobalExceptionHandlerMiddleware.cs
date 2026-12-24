@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using IdentityService.Modules.M00Transversal.Auth;
 using IdentityService.Modules.M00Transversal.Errors;
 using IdentityService.Modules.M00Transversal.Telemetry;
@@ -12,7 +13,8 @@ public class GlobalExceptionHandlerMiddleware
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
     private readonly RequestDelegate _next;
@@ -66,8 +68,8 @@ public class GlobalExceptionHandlerMiddleware
                 }
             }
 
-            var detail = (ex as ApiErrorException)?.Message;
-            await WriteProblemResponseAsync(context, authContext, errorCode, detail);
+            var error = ex as ApiErrorException;
+            await WriteProblemResponseAsync(context, authContext, errorCode, error?.Message, error?.Field);
         }
     }
 
@@ -123,7 +125,8 @@ public class GlobalExceptionHandlerMiddleware
         HttpContext context,
         IAuthContext authContext,
         string errorCode,
-        string? customDetail = null)
+        string? customDetail = null,
+        string? field = null)
     {
         var (status, title) = ErrorCatalog.GetInfo(errorCode);
         var detail = customDetail ?? title;
@@ -140,7 +143,8 @@ public class GlobalExceptionHandlerMiddleware
             Status: status,
             Code: errorCode,
             Detail: detail,
-            CorrelationId: authContext.CorrelationId.ToString("D"));
+            CorrelationId: authContext.CorrelationId.ToString("D"),
+            Field: field);
 
         await JsonSerializer.SerializeAsync(context.Response.Body, problem, JsonOptions);
     }
@@ -151,5 +155,6 @@ public class GlobalExceptionHandlerMiddleware
         int Status,
         string Code,
         string Detail,
-        string CorrelationId);
+        string CorrelationId,
+        string? Field);
 }

@@ -1,0 +1,51 @@
+@page "/admin/pessoas/{id:guid}/sessoes"
+@model AdminPessoaSessoesModel
+@{
+    ViewData["Title"] = Model.Erro == null ? "Sessões da pessoa" : "Erro nas sessões da pessoa";
+}
+<partial name="_Barra" model="Model.Sessao" />
+<main class="quadro conta">
+    <p><a href="/admin/pessoas/@Model.Id">Voltar para a ficha</a></p>
+    <h1>Sessões abertas</h1>
+    @if (Model.Pessoa != null)
+    {
+        <p class="valor">De <strong>@Model.Pessoa.Name</strong> (@Model.Pessoa.Email)</p>
+    }
+    @if (Model.Erro != null)
+    {
+        <p class="erro" id="erro" role="alert" tabindex="-1" autofocus>@Model.Erro</p>
+    }
+    else if (Model.Aviso != null)
+    {
+        <p class="aviso" role="status">@Model.Aviso</p>
+    }
+    @if (Model.Sessoes == null)
+    {
+        <p><a href="/admin/pessoas/@Model.Id/sessoes">Abrir de novo</a></p>
+    }
+    else if (Model.Sessoes.Count == 0)
+    {
+        <p>Nenhuma sessão aberta.</p>
+    }
+    else
+    {
+        <ul class="sessoes">
+            @for (var i = 0; i < Model.Sessoes.Count; i++)
+            {
+                var sessao = Model.Sessoes[i];
+                <li>
+                    <div id="sessao-@i">
+                        <p>Entrou em <time datetime="@sessao.CreatedAt.ToString("O")">@ContaModel.Hora(sessao.CreatedAt)</time>@(sessao.OriginIp == null ? "" : $", pelo IP {sessao.OriginIp}")</p>
+                        <p>Última atividade em <time datetime="@sessao.LastUsedAt.ToString("O")">@ContaModel.Hora(sessao.LastUsedAt)</time></p>
+                    </div>
+                    <form method="post">
+                        <input type="hidden" name="Sessao" value="@sessao.Id">
+                        <button type="submit" class="segundo" aria-describedby="sessao-@i">Encerrar</button>
+                    </form>
+                </li>
+            }
+        </ul>
+        <p class="dica">Uma sessão encerrada para de abrir projetos em até um minuto. A pessoa pode entrar de novo com a senha.</p>
+        <p><a href="/admin/pessoas/@Model.Id/encerrar-sessoes">Encerrar todas</a></p>
+    }
+</main>

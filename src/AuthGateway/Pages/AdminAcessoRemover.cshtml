@@ -1,0 +1,29 @@
+@page "/admin/pessoas/{id:guid}/projetos/{projeto:guid}/remover"
+@model AdminAcessoRemoverModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Remover o acesso" : "Erro ao remover o acesso";
+}
+<h1>Remover o acesso?</h1>
+@if (Model.Pessoa is { IsAdmin: true })
+{
+    <p class="valor"><strong>@Model.Pessoa.Name</strong> (@Model.Pessoa.Email) administra o portal e não depende deste acesso a <strong>@Model.Projeto!.Data.Name</strong>.</p>
+    @if (Model.Papel != null)
+    {
+        <p>Sai só o papel guardado, <strong>@AdminAcessoPageModel.NomeDoPapel(Model.Papel)</strong>, que não tem efeito enquanto a pessoa administra o portal.</p>
+    }
+}
+else if (Model.Pessoa != null)
+{
+    <p class="valor"><strong>@Model.Pessoa.Name</strong> (@Model.Pessoa.Email) perde o acesso a <strong>@Model.Projeto!.Data.Name</strong> em até um minuto. Uma conexão contínua já aberta, como a de um painel ao vivo, pode durar até uma hora.</p>
+    @if (Model.Papel != null)
+    {
+        <p>O papel dela neste projeto é <strong>@AdminAcessoPageModel.NomeDoPapel(Model.Papel)</strong>. Para devolver o acesso, é só liberar de novo.</p>
+    }
+}
+<partial name="_ErroGeral" />
+<form method="post">
+    <input type="hidden" name="Visto" value="@Model.PapelVisto">
+    <button type="submit">Remover acesso</button>
+</form>
+<p class="saida"><a href="@Model.Volta">Cancelar</a></p>

@@ -3,7 +3,7 @@
 @{
     ViewData["Title"] = "Seus projetos";
 }
-<partial name="_Barra" model="Model.Sessao.Name" />
+<partial name="_Barra" model="Model.Sessao" />
 <main class="quadro">
     <h1>Seus projetos</h1>
     @if (Model.EnderecoRecusado)
@@ -12,7 +12,7 @@
     }
     @if (Model.Sessao.Projects.Count == 0 && Model.Sessao.IsAdmin)
     {
-        <p>Nenhum projeto ativo ainda.</p>
+        <p>Nenhum projeto ativo ainda. <a href="/admin/projetos">Ver ou cadastrar projetos</a></p>
     }
     else if (Model.Sessao.Projects.Count == 0)
     {
@@ -25,7 +25,7 @@
             {
                 <li>
                     <a href="@projeto.Url.AbsoluteUri">
-                        <span class="icone" aria-hidden="true">@IndexModel.Icone(projeto)</span>
+                        <span class="icone" aria-hidden="true">@IndexModel.Icone(projeto.Icon, projeto.Name)</span>
                         <span class="nome">@projeto.Name</span>
                         <span class="endereco">@projeto.Url.GetComponents(UriComponents.Host | UriComponents.Path, UriFormat.SafeUnescaped).TrimEnd('/')</span>
                     </a>

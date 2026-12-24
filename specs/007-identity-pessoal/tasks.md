@@ -38,8 +38,8 @@ F1: T-001 → T-002 → T-003 → T-022 → T-004 → T-005 → T-006 → T-021
 F2: T-021 → T-007 → T-008 → T-009
 F3: T-009 → T-010 → T-011
 F4: T-011 → T-012a ;  T-009, T-012a → T-012b → T-013 ;  T-011, T-012a → T-014a ;  T-012b, T-014a → T-014b → T-014c
-F5: T-013 → T-015 → T-016 (T-016 também espera T-011)
-F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
+F5: T-013 → T-015 → T-016a → T-016b (T-016a também espera T-011)
+F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 ```
 
 ---
@@ -308,30 +308,38 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 
 ### T-015 — Projetos
 - What: `/admin/projetos` lista, cria, edita, suspende e reativa. Mostra o trecho de Caddy pronto para copiar, com o `slug`.
+- Where: `src/AuthGateway/Pages/Admin*`, `_CamposProjeto.cshtml`, `CaddySite.cs`, `IdentityClient.cs` e `Program.cs`; no Identity, `StrictJson.cs`, `ApiErrorException.cs` e as rotas que validam campo.
 - Satisfies: AC-005.1 (tela), AC-005.4.
 - Depends on: T-013
 - Done when: quem não é administrador recebe `403`; o erro do Identity aparece ao lado do campo certo e o que foi digitado permanece.
-- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`.
-- Requisito: reavaliar para o painel o limite de 20 envios por minuto por origem. Todo formulário de página conta nele, e quem administra pode enviar muitos em seguida.
+- Tests: `AdminProjetosTests.cs` — `AC_005_1_...`, `AC_005_4_...`, `Trecho_de_caddy_usa_o_slug`; `M04ProjetosTests.cs` — `T015_...`.
+- Decidido: os envios ao painel com sessão de administrador têm 60 por minuto por origem, separados dos 20 do login; os sem ela contam nos 20. O teto de 300 soma todos.
 - Requisito, no Identity: `ERR-VAL-001` diz qual campo falhou, em `field`, opcional no corpo do erro; hoje todo campo inválido dá a mesma resposta.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
-### T-016 — Pessoas e acessos
-- What: `/admin/pessoas` com lista, convite, reenvio, senha temporária (mostrada uma vez), suspensão, sessões e segundo fator. Liberação por pessoa e por projeto, com papel.
-- Satisfies: AC-005.2, AC-005.3 (telas).
+### T-016a — Pessoas e acessos
+- What: `/admin/pessoas` com lista, busca, convite, reenvio, nome e liberação de projetos, com papel. A tela do projeto mostra e muda quem tem acesso. Também os ajustes da revisão da T-015: `405` para método que a tela não atende, resposta perdida ao criar projeto, projeto fora do domínio do cookie fora do portal e folga nos testes que não medem prazo.
+- Where: `src/AuthGateway/Pages/AdminPessoa*`, `AdminAcesso*`, `_Acessos.cshtml`, `AdminProjeto*`, `IdentityClient.cs` e `Program.cs`. Nada muda no Identity.
+- Satisfies: AC-005.2 (convidar e reenviar), AC-005.3 (telas), AC-005.4.
 - Depends on: T-011, T-015
-- Done when: suspender, revogar e zerar pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
-- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `Senha_temporaria_aparece_uma_vez`.
-- Requisito, no Identity: o `field` do `ERR-VAL-001` (ver T-015) vale também para `POST /api/v1/users`.
-- Requisito: ao criar administrador, o painel pede a senha de quem está criando e a manda em `current_password`; para conta comum, não pede nem manda. O mesmo vale para gerar senha temporária, reenviar o convite, zerar o segundo fator, trocar o e-mail, destravar, reativar, restaurar e anonimizar outro administrador. Suspender, excluir e encerrar sessões não pedem.
-- Requisito: o painel destaca quem acertou a senha e parou no segundo fator, e não os logins normais: `LOGIN_MFA_REQUIRED` sem `LOGIN_SUCCESS` da mesma conta e do mesmo IP nos 5 minutos seguintes, que é o prazo do `mfa_token`; antes disso ainda está pendente. Conta, hora e IP já vêm em `GET /api/v1/users/{user_id}/audit-events?event_type=LOGIN_MFA_REQUIRED,LOGIN_SUCCESS`. O IP entra na ligação para o login do dono não esconder a tentativa de outra rede; quem estiver na mesma rede do dono ainda pode ficar escondido, e trocar de rede no meio do login gera um destaque a mais.
-- Requisito: o painel destaca também a senha certa em conta suspensa: `LOGIN_FAILED` com `metadata.reason` igual a `account_suspended`. Aqui não há o que esperar, porque a conta suspensa nunca completa o login. O mesmo vale para `temporary_password_expired`, a senha temporária certa depois do prazo. `temporary_password`, dentro do prazo, é o caminho normal do primeiro acesso: só merece destaque sem um `PASSWORD_CHANGED` depois. Os outros `LOGIN_FAILED` não têm `reason`.
-- Requisito: o painel não oferece suspender a própria conta, que o Identity recusa com `409`.
-- Requisito: achar e restaurar conta excluída; o `GET /api/v1/users` de hoje a omite.
+- Done when: remover acesso pede confirmação; a senha de quem age só é pedida quando o alvo é administrador; nome e e-mail não vão para log nem endereço.
+- Tests: `AdminPessoasTests.cs` — `AC_005_2_...`, `AC_005_3_...`, `AC_005_4_...`.
+- Decidido: a busca é feita no gateway, porque o `?q=` do Identity iria para o log de pedidos dele.
+- Gate: padrão.
+- Status: done
+
+### T-016b — Ações sobre a conta
+- What: na ficha da T-016a, senha temporária (mostrada uma vez), suspender, reativar, destravar, excluir, anonimizar, sessões, segundo fator, troca de e-mail e os logins que merecem atenção. `/admin/pessoas/excluidas` lista e restaura. Também os ajustes da revisão da T-016a: papel guardado de quem administra, projeto suspenso recadastrado, busca sem acento e e-mail com caractere invisível.
+- Where: `src/AuthGateway/Pages/AdminPessoaAcao*`, `AdminPessoaSessoes*`, `AdminPessoasExcluidas*`, `AdminPessoa.*`, `AdminPessoaNova.*`, `LoginHighlights.cs`, `AccountChanges.cs` e `IdentityClient.cs`; no Identity, `ListUsersEndpoint.cs`, `CredentialFormat.cs`, as duas rotas que recebem e-mail novo e `openapi.json`. Nada muda no banco.
+- Satisfies: AC-005.2 (telas), AC-005.5 (o aviso na tela; a regra é da T-009).
+- Depends on: T-016a
+- Done when: suspender, excluir, anonimizar, encerrar todas as sessões, zerar o segundo fator e gerar senha temporária pedem confirmação; a senha temporária não vai para log nem fica acessível ao recarregar.
+- Tests: `AdminAcoesTests.cs` — `AC_005_2_...`, `AC_005_4_...`, `AC_005_5_...`, `Senha_temporaria_aparece_uma_vez...`; `AdminDestaquesTests.cs` e `LoginHighlightsTests.cs`, os logins; `M01ContasPessoalTests.cs` — `T016b_...`.
+- Decidido: os logins aparecem só na ficha. A marca na lista pediria um pedido por pessoa, porque a auditoria do Identity é por conta; faltaria uma rota só de administrador com os eventos de todas, por tipo e período.
 - Requisito, se um dia houver promoção a administrador (hoje nenhuma rota promove): ela revoga as sessões da conta.
 - Gate: padrão.
-- Status: todo
+- Status: done
 
 ---
 
@@ -342,7 +350,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 ### T-017 — Subir ao lado do atual
 - What: `compose.pessoal.yml` com os 4 containers da ADR-27 §2.9, `Dockerfile` do gateway, `deploy-pessoal.sh` e runbook com o túnel SSH e o `recuperar-conta`. Segredos novos gerados no servidor. Backup do `pessoal-postgres` com restauração testada. Registro DNS `portal` criado pela pessoa.
 - Satisfies: AC-001.3, AC-001.4, AC-007.3 `[manual]`.
-- Depends on: T-014c, T-016
+- Depends on: T-014c, T-016b
 - Done when: `portal.` abre o login com certificado válido; `portal./verificar` responde `404`; soma de memória após 1 h até 450 MB; só `127.0.0.1:8100` publicada; backup completo sem erro; monitor criado no Kuma.
 - Requisito, antes de publicar: a política de contagem de senhas erradas da T-012a está em vigor, e a conferência manual, com o Caddy de verdade, inclui o IP do cliente:
   - pela Cloudflare, chega ao gateway o IP real em `X-Real-IP`, e ao Identity o mesmo valor, único, em `X-Forwarded-For`;
@@ -352,6 +360,7 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
   - um cliente bloqueado não barra outro.
 - Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
+- Requisito: a imagem do gateway tem as bibliotecas ICU e não usa globalização invariante. Sem elas a busca de pessoas não ignora acento, e nada falha para avisar. Conferir que "jose" acha "José".
 - Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
@@ -535,3 +544,6 @@ F6: T-014c, T-016 → T-017 → T-018 → T-019 → T-020
 | F4, revisão final | Nenhum removido. `PessoalRevogacaoTests.cs` (`Senhas_erradas_simultaneas_...`) e `PessoalTravaPorOrigemTests.cs` (`..._falhas_simultaneas_...`): a barreira solta as conferências de quatro em quatro, não todas juntas | O Identity confere no máximo quatro senhas ao mesmo tempo; o limite de falhas cai no meio da segunda leva |
 | F4, revisão final | `M01TrocaSenhaTests.cs`: `NEW08_LoginFailed_MetadataContinuaVazio` virou `NEW08_LoginFailed_SoASenhaCertaTemMotivo`, e a senha temporária vencida no `change-password` passa a ter motivo | A senha temporária certa passou a ficar na auditoria |
 | F4, revisão final | Nenhum removido. `M01ContasPessoalTests.cs`, `PasswordReset*Tests.cs`, `SegundoFatorLoginTests.cs` e `SegundoFatorGestaoTests.cs`: os assuntos, a assinatura e o `otpauth` esperados trocaram "Identity" por "Portal Allvz" | O nome visível mudou |
+| T-016b | Nenhum removido. `AdminPessoasTests.cs`: `Acessos_contam_...` deixa de esperar "continua entrando" para quem administra, e `Papel_de_quem_administra_o_portal_fica_guardado_sem_efeito` prova o texto novo; `E_mail_que_ja_existe_diz_o_que_se_sabe` espera o caminho das excluídas; `Telas_de_pessoas_...` deixa de exigir que a ficha não tenha "Suspender". Os apoios da classe passaram para a base `PessoasTests` | O texto se contradizia; a busca nas excluídas e as ações agora existem |
+| T-016b, revisão | Nenhum removido. `AdminAcoesTests.cs`: `O_que_ja_esta_feito_da_a_mesma_resposta` espera outro aviso para o segundo fator já desligado; `Papel_de_quem_administra_...`, `Dois_administradores_...` e `Projeto_alterado_por_outra_pessoa_...` esperam os textos novos; `Destaques_vao_ate_30_dias_...` precisa de 1.000 senhas erradas, e não 900, para esconder um destaque; `Login_que_parou_...` perde a conferência na ficha de `UserId`, que não provava nada (a prova está em `Evento_de_outra_conta_...`). Perderam a marca `AC_005_5` os testes que não provam o último administrador, e a ganhou `AC_005_5_recusa_por_ficar_sem_administrador_diz_isso` | Os textos afirmavam o que a tela não sabe; as senhas erradas passaram a ser lidas à parte |
+| T-016b | Nenhum removido. `M01PedirTrocaEmailTests.cs` e `ContaTests.cs`: mais casos de e-mail recusado, com caractere invisível | Acréscimo, nada saiu |

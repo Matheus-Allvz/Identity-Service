@@ -1,0 +1,58 @@
+@model AdminAcessoPageModel
+@* A lista e a liberação de acessos. Quem chama diz, pelo ViewData, como se fala do alvo: o projeto ou a pessoa. *@
+@if (Model.Acessos.Count == 0)
+{
+    <p>@ViewData["SemAcessos"]</p>
+}
+else
+{
+    <ul class="sessoes acessos">
+        @for (var i = 0; i < Model.Acessos.Count; i++)
+        {
+            var acesso = Model.Acessos[i];
+            var escolhido = Model.PapelEscolhido(acesso);
+            <li>
+                <div id="acesso-@i">
+                    <p class="nome"><a href="@acesso.Tela">@acesso.Nome</a></p>
+                    <p class="endereco">@acesso.Detalhe</p>
+                    @if (acesso.SemEfeito)
+                    {
+                        <p>Papel guardado: <strong>@AdminAcessoPageModel.NomeDoPapel(acesso.Papel)</strong>. Ele não tem efeito enquanto a pessoa administra o portal.</p>
+                    }
+                    else
+                    {
+                        <p>Entra como <strong>@AdminAcessoPageModel.NomeDoPapel(acesso.Papel)</strong></p>
+                    }
+                </div>
+                <form method="post">
+                    <input type="hidden" name="Acao" value="papel">
+                    <input type="hidden" name="Alvo" value="@acesso.Alvo">
+                    <input type="hidden" name="Visto" value="@Model.Visto(acesso)">
+                    <label for="papel-@i">Papel</label>
+                    <select id="papel-@i" name="Papel" autocomplete="off" aria-describedby="acesso-@i">
+                        @foreach (var (valor, texto) in AdminAcessoPageModel.Papeis)
+                        {
+                            <option value="@valor" selected="@(valor == escolhido)">@texto</option>
+                        }
+                    </select>
+                    <button type="submit" class="segundo" aria-describedby="acesso-@i">Trocar papel</button>
+                    <a href="@acesso.Remover" aria-describedby="acesso-@i">Remover acesso</a>
+                </form>
+            </li>
+        }
+    </ul>
+}
+@if (Model.ParaLiberar.Count == 0)
+{
+    <p class="dica">@ViewData["NadaParaLiberar"]</p>
+}
+else
+{
+    <h3>@ViewData["Liberar"]</h3>
+    <form method="post" class="campos">
+        <input type="hidden" name="Acao" value="liberar">
+        <partial name="_Campo" model='Model.Campo("Alvo", (string)ViewData["Rotulo"]!, "off", valor: Model.Escolhido("Alvo")) with { Opcoes = [("", "Escolha…"), .. Model.ParaLiberar] }' />
+        <partial name="_Campo" model='Model.Campo("Papel", "Papel no projeto", "off", valor: Model.Escolhido("Papel"), dica: "O projeto recebe o papel e decide o que cada um pode fazer.") with { Opcoes = AdminAcessoPageModel.Papeis }' />
+        <button type="submit">Liberar acesso</button>
+    </form>
+}

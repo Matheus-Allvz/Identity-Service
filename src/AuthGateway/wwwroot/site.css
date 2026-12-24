@@ -107,7 +107,8 @@ label {
     font-weight: 600;
 }
 
-input {
+input,
+select {
     display: block;
     width: 100%;
     margin-bottom: 1.25rem;
@@ -186,7 +187,7 @@ button {
 }
 
 .ficha .segundo,
-.conta .segundo {
+.quadro .segundo {
     border: 1px solid var(--acao);
     background: transparent;
     color: var(--acao);
@@ -282,7 +283,8 @@ code {
 .barra div {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
     min-width: 0;
 }
 
@@ -383,6 +385,65 @@ code {
 
 .valor {
     overflow-wrap: anywhere;
+}
+
+/* Painel */
+.conta h3 {
+    margin: 1.5rem 0 0.75rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+}
+
+.busca {
+    max-width: 27rem;
+    margin-bottom: 2rem;
+}
+
+.acessos div {
+    flex: 1 1 14rem;
+    min-width: 0;
+}
+
+.acessos form {
+    flex: 0 1 14rem;
+}
+
+.acessos select {
+    margin-bottom: 0.75rem;
+}
+
+.acessos form a {
+    display: inline-block;
+    margin-top: 0.75rem;
+}
+
+.paginas {
+    display: flex;
+    gap: 1.5rem;
+    margin-top: 1.5rem;
+}
+
+.quadro .botao {
+    display: inline-block;
+}
+
+.campos {
+    max-width: 27rem;
+}
+
+pre {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--linha);
+    border-radius: 4px;
+    background: var(--campo);
+    tab-size: 4;
+}
+
+/* Um clique marca o trecho inteiro: sem JavaScript, não há botão de copiar. */
+pre code {
+    user-select: all;
 }
 
 .opcoes,

@@ -233,6 +233,21 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Assert.Empty(SessoesNoRedis());
     }
 
+    /// <summary>
+    /// Os prazos de 2 s do EP-51 e de 1 s do Redis são reais, e uma máquina ocupada os estoura. Fora dos testes que os medem
+    /// (<see cref="PonteDoIdentity.PrazoReal"/> ou Redis próprio), a demora não conta.
+    /// </summary>
+    [Fact]
+    public async Task Maquina_ocupada_nao_derruba_os_testes_que_nao_medem_prazo()
+    {
+        var navegador = Abrir();
+        Ponte.Depois = rota => rota.EndsWith("/me/projects") ? Task.Delay(2500) : Task.CompletedTask;
+        Assert.Equal("/", (await navegador.EntrarAsync(Email, Senha)).Destino);
+        Ponte.Depois = _ => Task.CompletedTask;
+        await Redis.GetDatabase().ExecuteAsync("CLIENT", "PAUSE", "1700", "ALL");
+        Assert.Equal(200, (await navegador.GetAsync("/")).Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -261,6 +276,7 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
         Ponte.Pedidos.Clear();
 
         using var fechar = new CancellationTokenSource();
+        Ponte.PrazoReal = true; // a desistência chega à chamada ao Identity
         Ponte.Fora = rota =>
         {
             if (rota.EndsWith(momento))
@@ -577,7 +593,9 @@ public class LoginTests(TestcontainersFixture fixture) : GatewayTests(fixture)
     [Fact]
     public async Task Projeto_com_endereco_invalido_fica_fora_da_lista_sem_derrubar_os_outros()
     {
-        string[] invalidos = ["\"/marca-relativa\"", "\"http://marca.exemplo.test\"", "\"javascript:alert('marca')\"", "\"https://\"", "\"\"", "null"];
+        string[] invalidos = ["\"/marca-relativa\"", "\"http://marca.exemplo.test\"", "\"javascript:alert('marca')\"", "\"https://\"", "\"\"", "null",
+            // Fora do domínio do cookie: gravados pela API, que não conhece esse domínio.
+            "\"https://marca.test\"", "\"https://planner.exemplo.test.marca.test\"", "\"https://planner.exemplo.test@marca.test\"", "\"https://marcaexemplo.test\""];
         var projetos = invalidos.Select((url, i) => $$"""{"slug":"ruim-{{i}}","name":"Ruim","url":{{url}},"icon":"","role":"USER"}""")
             .Append($$"""{"slug":"planner","name":"Planner","url":"{{Planner}}","icon":"","role":"USER"}""");
         var corpo = $$"""{"user":{"id":"{{UserId}}","email":"{{Email}}","name":"Pessoa Teste","platform_role":"NONE"},"projects":[{{string.Join(',', projetos)}}]}""";

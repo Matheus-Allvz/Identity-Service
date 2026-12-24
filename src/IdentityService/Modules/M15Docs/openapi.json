@@ -514,7 +514,7 @@
         },
         "responses": {
           "201": { "description": "Projeto criado", "headers": { "Location": { "schema": { "type": "string" }, "description": "`/api/v1/projects/{id}`" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo ou campo inválido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` corpo ou campo inválido, com o nome dele em `field`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
           "409": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-005` `slug` já usado" }
@@ -550,7 +550,7 @@
         },
         "responses": {
           "200": { "description": "Projeto como ficou", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
-          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, corpo ou campo inválido" },
+          "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001` `id`, corpo ou campo inválido, este com o nome em `field`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" },
           "404": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-008` projeto inexistente" }
@@ -631,15 +631,16 @@
         "tags": ["Governança"],
         "operationId": "listUsers",
         "summary": "Listar contas (paginado)",
-        "description": "Exige `PLATFORM_ADMIN`. Conta excluída ou anonimizada não aparece. Ordem por nome e `id`. `q` busca em nome ou e-mail (1 a 320 caracteres após trim; `%`, `_` e a contrabarra valem como texto). `projects` traz todos os acessos, inclusive a projeto suspenso, por `sort_order` e nome.",
+        "description": "Exige `PLATFORM_ADMIN`. Conta excluída ou anonimizada não aparece. Com `deleted=true`, vêm só as excluídas que ainda podem ser restauradas (a anonimizada não), e cada item traz só `id`, `email`, `name`, `platform_role` e `deleted_at`. Ordem por nome e `id`. `q` busca em nome ou e-mail (1 a 320 caracteres após trim; `%`, `_` e a contrabarra valem como texto). `projects` traz todos os acessos, inclusive a projeto suspenso, por `sort_order` e nome.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
           { "name": "page_size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
-          { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 320 } }
+          { "name": "q", "in": "query", "schema": { "type": "string", "minLength": 1, "maxLength": 320 } },
+          { "name": "deleted", "in": "query", "description": "`true`: só as contas excluídas que podem ser restauradas", "schema": { "type": "boolean", "default": false } }
         ],
         "responses": {
-          "200": { "description": "Página de contas", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "name": { "type": "string" }, "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }, "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "pending_password_change": { "type": "boolean" }, "mfa_enabled": { "type": "boolean", "description": "Se a conta tem segundo fator ativo" }, "last_login_at": { "type": ["string", "null"], "format": "date-time", "description": "Último `LOGIN_SUCCESS` da auditoria; nulo se nunca entrou" }, "projects": { "type": "array", "items": { "type": "object", "properties": { "slug": { "type": "string" }, "role": { "enum": ["USER", "ADMIN"] } } } } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
+          "200": { "description": "Página de contas", "headers": { "Cache-Control": { "schema": { "const": "no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "id": { "$ref": "#/components/schemas/Uuid" }, "email": { "type": "string" }, "name": { "type": "string" }, "platform_role": { "enum": ["NONE", "PLATFORM_ADMIN"] }, "status": { "enum": ["ACTIVE", "LOCKED", "SUSPENDED"] }, "pending_password_change": { "type": "boolean" }, "mfa_enabled": { "type": "boolean", "description": "Se a conta tem segundo fator ativo" }, "last_login_at": { "type": ["string", "null"], "format": "date-time", "description": "Último `LOGIN_SUCCESS` da auditoria; nulo se nunca entrou" }, "deleted_at": { "type": "string", "format": "date-time", "description": "Só com `deleted=true`" }, "projects": { "type": "array", "items": { "type": "object", "properties": { "slug": { "type": "string" }, "role": { "enum": ["USER", "ADMIN"] } } } } } } }, "page": { "type": "integer" }, "page_size": { "type": "integer" }, "total_items": { "type": "integer" }, "total_pages": { "type": "integer" } } } } } },
           "400": { "$ref": "#/components/responses/Problem", "description": "`ERR-VAL-001`" },
           "401": { "$ref": "#/components/responses/Problem", "description": "`ERR-AUTH-002`" },
           "403": { "$ref": "#/components/responses/Problem", "description": "`ERR-CTX-007` chamador que não é `PLATFORM_ADMIN`" }
@@ -649,7 +650,7 @@
         "tags": ["Governança"],
         "operationId": "createUser",
         "summary": "Criar conta por convite",
-        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`. O e-mail traz o link da tela de convite do portal (`PORTAL_URL`), sem o código no endereço. **Criar outro administrador** (`platform_role = PLATFORM_ADMIN`) pede também `current_password`, a senha de quem cria, conferida antes de dizer se o e-mail já existe: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_creation}` e não derruba sessões.",
+        "description": "Exige `PLATFORM_ADMIN`. Cria a conta (`status = ACTIVE`) sem senha utilizável e com troca pendente. O e-mail é aparado e normalizado para minúsculas; caractere invisível, de controle ou espaço no meio → `422 ERR-VAL-003`. Com o envio de e-mail ligado, envia o convite (`invite_sent: true`); com a fila cheia, 503 e nada é criado. Com o envio desligado a conta é criada com `invite_sent: false`: use `/api/v1/users/{user_id}/temporary-password`. O e-mail traz o link da tela de convite do portal (`PORTAL_URL`), sem o código no endereço. **Criar outro administrador** (`platform_role = PLATFORM_ADMIN`) pede também `current_password`, a senha de quem cria, conferida antes de dizer se o e-mail já existe: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: user_creation}` e não derruba sessões.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -800,7 +801,7 @@
         "tags": ["Governança"],
         "operationId": "requestEmailChange",
         "summary": "Pedir troca de e-mail",
-        "description": "Titular ou `PLATFORM_ADMIN`. O titular, inclusive administrador na própria conta, manda `{new_email, current_password}`; o administrador, na conta de outro administrador, também; na conta comum, só `{new_email}`. A senha é sempre a de quem pede. Ela é conferida antes de qualquer resposta sobre a conta ou o novo e-mail: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: email_change}` e não derruba sessões. Formato inválido → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. O pedido cai se a senha da conta mudar, se todas as sessões forem revogadas ou se a conta for suspensa. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
+        "description": "Titular ou `PLATFORM_ADMIN`. O titular, inclusive administrador na própria conta, manda `{new_email, current_password}`; o administrador, na conta de outro administrador, também; na conta comum, só `{new_email}`. A senha é sempre a de quem pede. Ela é conferida antes de qualquer resposta sobre a conta ou o novo e-mail: errada, conta como no login (cinco bloqueiam a origem), grava `LOGIN_FAILED` com `{origin: email_change}` e não derruba sessões. Formato inválido, caractere invisível ou espaço no meio → `422 ERR-VAL-003`; igual ao atual → `400`; e-mail já usado por qualquer conta (inclusive excluída e não anonimizada) → `409 ERR-CTX-005` com mensagem genérica; envio de e-mail desligado ou fila cheia → `503 ERR-SYS-002`; mais de 3 pedidos por usuário na mesma hora → `429 ERR-REQ-005` (sem `Retry-After`). Gera um código de 8 caracteres enviado **ao novo endereço**, que vale 30 minutos e substitui o pedido anterior. O pedido cai se a senha da conta mudar, se todas as sessões forem revogadas ou se a conta for suspensa. Auditoria `EMAIL_CHANGE_REQUESTED`. Resposta `202` sem corpo.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [{ "name": "user_id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["new_email"], "properties": { "new_email": { "type": "string", "format": "email" }, "current_password": { "type": "string", "description": "Senha de quem pede. Obrigatória para o titular e na conta de administrador; recusada com `400` na conta comum de outra pessoa." } } } } } },
@@ -1183,6 +1184,7 @@
           "status": { "type": "integer" },
           "code": { "type": "string", "pattern": "^ERR-[A-Z]+-[0-9]{3}$", "description": "Código estável para decisão programática" },
           "detail": { "type": "string" },
+          "field": { "type": "string", "description": "Opcional, só no `ERR-VAL-001`: o nome do campo do corpo que falhou, o primeiro se houver mais de um. Vem em `POST /api/v1/users` e nas rotas de projeto quando um campo conhecido é inválido, falta ou se repete; as outras rotas podem mandá-lo. Nunca traz o valor recebido nem uma chave desconhecida." },
           "correlation_id": { "$ref": "#/components/schemas/Uuid" }
         },
         "example": { "type": "urn:identity:error:ERR-AUTH-002", "title": "Token de acesso ausente, inválido, expirado ou revogado", "status": 401, "code": "ERR-AUTH-002", "detail": "Token de acesso ausente, inválido, expirado ou revogado", "correlation_id": "0194eb82-7000-7000-8000-000000000001" }

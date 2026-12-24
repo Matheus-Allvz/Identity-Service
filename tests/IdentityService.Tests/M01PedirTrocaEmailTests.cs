@@ -266,7 +266,8 @@ public class M01PedirTrocaEmailTests
         var client = factory.CreateClient();
         var token = Token(titular.Id);
 
-        foreach (var invalido in new[] { "sem-arroba", "a@", "@example.test", "dois@@example.test" })
+        foreach (var invalido in new[] { "sem-arroba", "a@", "@example.test", "dois@@example.test",
+                     "dois\u200B@example.test", "\"dois\u00A0nomes\"@example.test", "dois\u0007@example.test" })
         {
             await Is(await Pedir(client, token, titular.Id, Corpo(invalido)), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
         }

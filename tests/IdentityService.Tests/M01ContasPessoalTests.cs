@@ -419,6 +419,17 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
     [InlineData("sem-arroba.example.test")]
     [InlineData("Nome <pessoa@example.test>")]
     [InlineData("pessoa@@example.test")]
+    [InlineData("pes\u200Bsoa@example.test")]          // espaço de largura zero
+    [InlineData("pes\u200Dsoa@example.test")]          // junção, aceita só em emoji de nome
+    [InlineData("pessoa@exam\u00ADple.test")]          // hífen opcional
+    [InlineData("\u202Epessoa@example.test")]          // inverte a leitura
+    [InlineData("pessoa@example.test\uFEFF")]
+    [InlineData("pes\u3164soa@example.test")]          // letra em branco
+    [InlineData("pes\uFE0Fsoa@example.test")]
+    [InlineData("pes\u0007soa@example.test")]
+    [InlineData("\"pes\u00A0soa\"@example.test")]
+    [InlineData("\"pes\u2003soa\"@example.test")]
+    [InlineData("\"pes soa\"@example.test")]
     public async Task AC_005_2_convite_EmailMalformado_422(string email)
     {
         var seed = await SeedAsync();
@@ -430,6 +441,21 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.Equal((HttpStatusCode)422, response.StatusCode);
         Assert.Equal("ERR-VAL-003", await ErrorCodeAsync(response));
         Assert.Equal(2, await UserCountAsync());
+    }
+
+    /// <summary>A regra do e-mail novo não vale para trás: quem já tem conta com um caractere invisível continua entrando.</summary>
+    [Fact(Timeout = 120000)]
+    public async Task T016b_ContaAntigaComCaractereInvisivelNoEmail_ContinuaEntrando()
+    {
+        var seed = await SeedAsync();
+        const string old = "an\u200Btiga@example.test";
+        await ExecSqlAsync($"UPDATE user_account SET email = '{old}' WHERE id = '{seed.RegularUserId}'");
+        await using var app = CreateTestApp();
+        await app.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(app.GetTestClient(), old, SeedPassword)).StatusCode);
+        // Acento e outros alfabetos seguem valendo em conta nova.
+        Assert.Equal(HttpStatusCode.Created, (await CreateAsync(Admin(app, seed), Body("josé.ação@example.test"))).StatusCode);
     }
 
     [Fact(Timeout = 120000)]
@@ -473,7 +499,17 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         {
             var response = await client.PostAsync(UsersPath, Raw(body));
             Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{label}: esperado 400, veio {(int)response.StatusCode}");
-            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(response));
+            var problem = await ReadAsync(response);
+            Assert.Equal("ERR-VAL-001", problem.GetProperty("code").GetString());
+            // T-015: o campo do corpo que falhou; sem um a apontar, a chave não aparece.
+            var field = label.Split(' ')[0] switch
+            {
+                "platform_role" or "papel" => "platform_role",
+                "email" => "email",
+                "nome" or "chave" => "name",
+                _ => null
+            };
+            Assert.Equal((label, field), (label, problem.TryGetProperty("field", out var f) ? f.GetString() : null));
         }
 
         Assert.Equal(2, await UserCountAsync());
@@ -526,11 +562,12 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         return client.SendAsync(request);
     }
 
-    private static async Task IsAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    private static async Task IsAsync(HttpResponseMessage response, HttpStatusCode status, string code, string? field = null)
     {
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == status, $"esperado {(int)status}, veio {(int)response.StatusCode}: {text}");
         Assert.Equal(code, await ErrorCodeAsync(response));
+        Assert.True(field == null || text.Contains($"\"field\":\"{field}\""), text);
     }
 
     // Sem a senha, com ela em outro tipo ou fora da política, nada é criado nem conta falha. Na conta comum a senha não é
@@ -545,10 +582,10 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         var client = Admin(app, seed);
         const string email = "nova.pessoa@example.test", name = "Nova Pessoa";
 
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN" }), HttpStatusCode.BadRequest, "ERR-VAL-001");
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN", current_password = 1 }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN" }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "PLATFORM_ADMIN", current_password = 1 }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
         await IsAsync(await CreateAsync(client, Body(role: "PLATFORM_ADMIN", password: "curta")), HttpStatusCode.UnprocessableEntity, "ERR-VAL-003");
-        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "NONE", current_password = SeedPassword }), HttpStatusCode.BadRequest, "ERR-VAL-001");
+        await IsAsync(await CreateAsync(client, new { email, name, platform_role = "NONE", current_password = SeedPassword }), HttpStatusCode.BadRequest, "ERR-VAL-001", "current_password");
 
         Assert.Equal(2, await UserCountAsync());
         Assert.Equal(0, (await LoadUserAsync(seed.PlatformAdminId)).FailedLoginAttempts);
@@ -1452,6 +1489,44 @@ public class M01ContasPessoalTests(TestcontainersFixture fixture)
         Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), (refused.StatusCode, await ErrorCodeAsync(refused)));
         var anonymous = await factory.CreateClient().GetAsync(UsersPath);
         Assert.Equal((HttpStatusCode.Unauthorized, "ERR-AUTH-002"), (anonymous.StatusCode, await ErrorCodeAsync(anonymous)));
+    }
+
+    [Fact(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    public async Task T016b_lista_de_excluidas_traz_so_as_que_da_para_restaurar_e_so_o_necessario()
+    {
+        await fixture.CleanDatabaseAsync();
+        var admin = await InsertUserAsync("Admin", "admin@example.test", role: "PLATFORM_ADMIN");
+        var common = await InsertUserAsync("Bruno", "bruno@example.test");
+        var zoe = await InsertUserAsync("Zoé", "zoe@example.test", "DELETED", "PLATFORM_ADMIN");
+        var ana = await InsertUserAsync("Ana", "ana@example.test", "DELETED");
+        var anonymized = await InsertUserAsync("Usuário anonimizado", "anon@example.test", "DELETED");
+        await ExecSqlAsync($"UPDATE user_account SET anonymized_at = now() WHERE id = '{anonymized}'; " +
+            $"UPDATE user_account SET deleted_at = '2026-01-02T03:04:05Z' WHERE id IN ('{ana}', '{zoe}')");
+        await using var factory = CreateFactory();
+        var client = ClientFor(factory, admin);
+
+        var response = await client.GetAsync(UsersPath + "?deleted=true");
+        Assert.Equal((HttpStatusCode.OK, true), (response.StatusCode, response.Headers.CacheControl?.NoStore));
+        Assert.Equal(
+            $$"""{"items":[{"id":"{{ana}}","email":"ana@example.test","name":"Ana","platform_role":"NONE","deleted_at":"2026-01-02T03:04:05Z"},""" +
+            $$"""{"id":"{{zoe}}","email":"zoe@example.test","name":"Zoé","platform_role":"PLATFORM_ADMIN","deleted_at":"2026-01-02T03:04:05Z"}],"page":1,"page_size":20,"total_items":2,"total_pages":1}""",
+            await response.Content.ReadAsStringAsync());
+
+        // Busca e página valem igual; deleted=false é o mesmo que não mandar.
+        Assert.Equal(["zoe"], Emails(await ListAsync(client, "?deleted=true&page=2&page_size=1")));
+        Assert.Equal(["ana"], Emails(await ListAsync(client, "?deleted=true&q=ana")));
+        Assert.Equal(["admin", "bruno"], Emails(await ListAsync(client, "?deleted=false")));
+
+        foreach (var query in new[] { "?deleted=", "?deleted=1", "?deleted=TRUE", "?deleted=true&deleted=false" })
+        {
+            var refused = await client.GetAsync(UsersPath + query);
+            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{query}: {refused.StatusCode}");
+            Assert.Equal("ERR-VAL-001", await ErrorCodeAsync(refused));
+        }
+
+        var forbidden = await ClientFor(factory, common, PlatformRole.NONE).GetAsync(UsersPath + "?deleted=true");
+        Assert.Equal((HttpStatusCode.Forbidden, "ERR-CTX-007"), (forbidden.StatusCode, await ErrorCodeAsync(forbidden)));
     }
 
     [Fact(Timeout = 60000)]

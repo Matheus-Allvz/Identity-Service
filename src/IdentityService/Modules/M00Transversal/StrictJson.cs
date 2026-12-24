@@ -46,30 +46,21 @@ public static class StrictJson
         var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var prop in root.EnumerateObject())
         {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
             if (!allowedKeys.Contains(prop.Name))
             {
                 throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
             }
 
-            if (prop.Value.ValueKind == JsonValueKind.Null)
+            if (!seenKeys.Add(prop.Name) || prop.Value.ValueKind == JsonValueKind.Null
+                || prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString()!.Contains('\0'))
             {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-            }
-
-            if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString()!.Contains('\0'))
-            {
-                throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+                throw Invalid(prop.Name);
             }
         }
 
-        if (!(requiredKeys ?? allowedKeys).All(seenKeys.Contains))
+        if ((requiredKeys ?? allowedKeys).FirstOrDefault(key => !seenKeys.Contains(key)) is { } missing)
         {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            throw Invalid(missing);
         }
 
         return root;
@@ -104,13 +95,11 @@ public static class StrictJson
     public static string ReadString(JsonElement root, string name)
     {
         var prop = root.GetProperty(name);
-        if (prop.ValueKind != JsonValueKind.String)
-        {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
-        }
-
-        return prop.GetString()!;
+        return prop.ValueKind == JsonValueKind.String ? prop.GetString()! : throw Invalid(name);
     }
+
+    /// <summary><c>400 ERR-VAL-001</c> com o nome do campo que falhou, um dos que a rota conhece.</summary>
+    public static ApiErrorException Invalid(string field) => new("ERR-VAL-001", "Pedido inválido ou malformado", field);
 
     /// <summary>Chave <c>name</c> de conta e de projeto: aparada, 2 a 160 caracteres e <see cref="IsClean"/>; senão, 400.</summary>
     public static string ReadName(JsonElement root)
@@ -118,7 +107,7 @@ public static class StrictJson
         var name = ReadString(root, "name").Trim();
         return Length(name) is >= 2 and <= 160 && IsClean(name)
             ? name
-            : throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            : throw Invalid("name");
     }
 
     // Sem controle (Cc) nem formatação invisível (Cf). Exceção: o U+200D que une emoji composto, entre dois visíveis.

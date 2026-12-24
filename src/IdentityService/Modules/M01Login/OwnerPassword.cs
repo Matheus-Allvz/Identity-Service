@@ -59,7 +59,7 @@ public sealed class OwnerPassword(
     {
         if (body.TryGetProperty("current_password", out _) != asked)
         {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            throw StrictJson.Invalid("current_password");
         }
 
         return asked ? await VerifyAsync(StrictJson.ReadString(body, "current_password"), place, cancellationToken) : null;

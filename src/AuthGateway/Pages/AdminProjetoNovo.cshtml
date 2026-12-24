@@ -1,0 +1,15 @@
+@page "/admin/projetos/novo"
+@model AdminProjetoNovoModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Novo projeto" : "Erro ao criar o projeto";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Novo projeto</h1>
+<p>Ele nasce ativo, e só quem administra o vê até você liberar outras pessoas.</p>
+<partial name="_ErroGeral" />
+<form method="post">
+    <partial name="_CamposProjeto" />
+    <button type="submit">Criar projeto</button>
+</form>
+<p class="saida"><a href="/admin/projetos">Voltar para Projetos</a></p>

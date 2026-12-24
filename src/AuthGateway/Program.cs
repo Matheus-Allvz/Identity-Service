@@ -106,6 +106,18 @@ public class Program
             OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable"
         });
         app.UseRouting();
+        app.Use(RefuseOtherMethods);
+        app.Use(async (context, next) =>
+        {
+            // Antes do limite, e só para saber qual vale: quem confere a sessão de verdade é a tela.
+            if (IsForm(context, admin: true) && SessionCookie.Read(context.Request) is { } cookie
+                && await context.RequestServices.GetRequiredService<IGatewaySessions>().GetAsync(cookie, context.RequestAborted) is { IsAdmin: true })
+            {
+                context.Items[AdministratorKey] = true;
+            }
+
+            await next(context);
+        });
         app.UseRateLimiter();
 
         // Pronto é o Redis responder; o Identity fora não derruba o gateway (ADR-27 §2.9).
@@ -129,6 +141,27 @@ public class Program
         return 0;
     }
 
+    /// <summary>
+    /// Uma página sem tratador para o método é desenhada assim mesmo, sem conferir a sessão. Aqui, antes de chegar a ela, para
+    /// nenhuma tela nova precisar lembrar. A de erro passa.
+    /// </summary>
+    private static Task RefuseOtherMethods(HttpContext context, RequestDelegate next)
+    {
+        var handlers = RequestGuard.IsShowingError(context) ? null : context.GetEndpoint()?.Metadata.GetMetadata<CompiledPageActionDescriptor>()?.HandlerMethods;
+        var method = context.Request.Method;
+        // Ler vale em toda página: as que não conferem nada antes não têm tratador de GET.
+        if (handlers == null || HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || handlers.Any(h => HttpMethods.Equals(h.HttpMethod, method)))
+        {
+            return next(context);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+        context.Response.Headers.Allow = handlers.Any(h => HttpMethods.IsPost(h.HttpMethod)) ? "GET, HEAD, POST" : "GET, HEAD";
+        // A tela de erro refaz este pedido, e só atende GET e POST: ao OPTIONS, o ASP.NET responderia 200 no lugar dela.
+        context.Request.Method = HttpMethods.Get;
+        return Task.CompletedTask;
+    }
+
     private static async Task<IResult> LogoutAsync(HttpContext context, IAntiforgery antiforgery, BrowserSession browser)
     {
         if (!await antiforgery.IsRequestValidAsync(context))
@@ -140,28 +173,38 @@ public class Program
         return Results.Redirect("/entrar");
     }
 
+    private static readonly object AdministratorKey = new();
+
     /// <summary>
     /// Envios das telas por minuto: 20 por origem e 300 no total. A origem vem antes, para o que ela já teve recusado não
-    /// gastar o total dos outros.
+    /// gastar o total dos outros. Quem administra tem no painel 60 por origem, à parte dos 20, para um não trancar o outro. Sem
+    /// sessão de administrador, o envio ao painel conta nos 20: senão, uma origem qualquer gastaria 80 do total.
     /// </summary>
     private static void LimitLogins(Microsoft.AspNetCore.RateLimiting.RateLimiterOptions options)
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
-            PerMinute(20, context => RequestGuard.Origin(context.Connection.RemoteIpAddress!)),
-            PerMinute(300, _ => "total"));
+            PerMinute(20, Origin, context => !context.Items.ContainsKey(AdministratorKey)),
+            PerMinute(60, Origin, context => context.Items.ContainsKey(AdministratorKey)),
+            PerMinute(300, _ => "total", _ => true));
+
+        static string Origin(HttpContext context) => RequestGuard.Origin(context.Connection.RemoteIpAddress!);
 
         // ponytail: contagem em memória, porque há uma instância só; com mais de uma, contar no Redis.
-        static PartitionedRateLimiter<HttpContext> PerMinute(int limit, Func<HttpContext, string> key) =>
-            PartitionedRateLimiter.Create<HttpContext, string>(context => IsForm(context)
+        static PartitionedRateLimiter<HttpContext> PerMinute(int limit, Func<HttpContext, string> key, Func<HttpContext, bool> counts) =>
+            PartitionedRateLimiter.Create<HttpContext, string>(context => IsForm(context) && counts(context)
                 ? RateLimitPartition.GetFixedWindowLimiter(key(context), _ => new() { PermitLimit = limit, Window = TimeSpan.FromMinutes(1) })
                 : RateLimitPartition.GetNoLimiter(""));
-
-        // Toda tela que recebe envio, para nenhuma nova ficar de fora; a de erro refaz um pedido já contado. Pela página que a
-        // rota achou, e não pelo texto do endereço, que tem mais de uma grafia.
-        static bool IsForm(HttpContext context) => HttpMethods.IsPost(context.Request.Method)
-            && context.GetEndpoint()?.Metadata.GetMetadata<PageActionDescriptor>() is { ViewEnginePath: not "/Aviso" };
     }
+
+    /// <summary>
+    /// Toda tela que recebe envio, para nenhuma nova ficar de fora; a de erro refaz um pedido já contado. Pela página que a rota
+    /// achou, e não pelo texto do endereço, que tem mais de uma grafia.
+    /// </summary>
+    /// <param name="admin">Só as do painel.</param>
+    private static bool IsForm(HttpContext context, bool admin = false) => HttpMethods.IsPost(context.Request.Method)
+        && context.GetEndpoint()?.Metadata.GetMetadata<PageActionDescriptor>()?.ViewEnginePath is { } page && page != "/Aviso"
+        && (!admin || page.StartsWith("/Admin", StringComparison.Ordinal));
 
     /// <summary>Redis fora é 503; corpo grande ou malformado, o status do Kestrel. O motivo pode vir embrulhado.</summary>
     private static int StatusFor(Exception exception)

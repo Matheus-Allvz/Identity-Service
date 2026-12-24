@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel e a implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel cadastra projetos, convida pessoas, libera os acessos e cuida das contas. Falta a implantação.
 
 A configuração está em [`.env.example`](.env.example). Duas chaves são obrigatórias, e cada comando já imprime o valor em uma linha:
 
@@ -48,41 +48,21 @@ portal.localhost {
 
 `{remote_host}` serve só na máquina local. No servidor, o valor vem do `CF-Connecting-IP` (ADR-27 §2.7 e §2.8). O login à espera do segundo fator fica só na memória: reiniciar o gateway no meio leva a pessoa de volta ao login.
 
-## Cadastrar projetos e pessoas antes do painel
+## Cadastrar projetos e pessoas
 
-Enquanto o painel não existe, o administrador usa a API interna do Identity, na própria máquina. Ele entra antes pelo portal, para cadastrar o segundo fator. O `-d @-` lê o corpo do teclado (Ctrl+D termina), para a senha não ficar no histórico do shell.
+Quem administra faz tudo pelo portal: em `Projetos`, cadastra o projeto e copia o trecho do Caddy; em `Pessoas`, convida e libera os projetos de cada um. A tela do projeto também mostra e muda quem tem acesso.
 
-```
-API=http://127.0.0.1:8080/api/v1
-JSON='Content-Type: application/json'
+Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce sem convite, e a tela avisa: na ficha da pessoa, use `Gerar senha temporária` e entregue a senha a ela, que a troca em `/trocar-senha`, no portal. A senha aparece uma vez só.
 
-# 1. Entrar: a senha devolve o mfa_token, e o código do aplicativo, o access_token, que vale 15 minutos.
-curl -s $API/auth/login -H "$JSON" -d @-        # {"email":"admin@example.com","password":"..."}
-curl -s $API/auth/mfa/verify -H "$JSON" -d @-   # {"mfa_token":"...","code":"123456"}
-read -rs TOKEN                                  # cole o access_token
-
-# 2. Projeto, pessoa e acesso. Cada resposta traz o id que o último comando pede.
-curl -s $API/projects -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"slug":"planner","name":"Planner","url":"https://planner.example.com"}'
-curl -s $API/users -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"email":"pessoa@example.com","name":"Pessoa Convidada","platform_role":"NONE"}'
-curl -s -X PUT $API/projects/<id do projeto>/access/<id da pessoa> -H "Authorization: Bearer $TOKEN" -H "$JSON" \
-  -d '{"role":"USER"}'
-```
-
-Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce com `invite_sent: false`: gere uma senha temporária e entregue à pessoa, que a troca em `/trocar-senha`, no portal.
-
-```
-curl -s $API/users/<id da pessoa>/temporary-password -H "Authorization: Bearer $TOKEN" -H "$JSON" -d '{}'
-```
+A ficha também suspende, destrava, exclui e anonimiza a conta, zera o segundo fator, troca o e-mail, encerra sessões e mostra os logins que merecem atenção. Conta excluída volta por `Pessoas`, em `Contas excluídas`; anonimizada, não. Para anonimizar uma conta já excluída, use a API (`POST /api/v1/users/{user_id}/anonymize`), ou restaure-a e anonimize na ficha: nesse intervalo ela volta a funcionar com a senha de antes.
 
 ### Com o envio de e-mails desligado
 
 Com `PASSWORD_RESET_ENABLED=false`, o portal continua abrindo os projetos, mas param de funcionar:
 
 - "Esqueci a senha" e a troca de uma senha comum, que usa o mesmo código por e-mail. A tela responde como sempre, e nenhum código chega. Quem administra o servidor resolve com `recuperar-conta --nova-senha`, abaixo;
-- o convite, inclusive o reenvio: use a senha temporária, que só vale para quem ainda não criou a própria senha;
-- a troca de e-mail da conta, que responde "fora do ar";
+- o convite, inclusive o reenvio: use a senha temporária da ficha, que só vale para quem ainda não criou a própria senha;
+- a troca de e-mail da conta: `Minha conta` responde "fora do ar", e a ficha diz que o código não pôde ser enviado;
 - os avisos de senha e de e-mail alterados.
 
 ## Recuperar uma conta pelo servidor

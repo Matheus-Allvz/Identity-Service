@@ -56,7 +56,7 @@ public static partial class ProjectEndpoints
         var slug = StrictJson.ReadString(root, "slug");
         if (!SlugRegex().IsMatch(slug))
         {
-            throw Invalid();
+            throw StrictJson.Invalid("slug");
         }
 
         var now = timeProvider.GetUtcNow();
@@ -94,7 +94,7 @@ public static partial class ProjectEndpoints
     {
         if (!Guid.TryParseExact(id, "D", out var projectId))
         {
-            throw Invalid();
+            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
         }
 
         var root = await StrictJson.ReadObjectAsync(httpContext.Request, UpdateKeys, requiredKeys: []);
@@ -151,29 +151,27 @@ public static partial class ProjectEndpoints
         // O regex fecha o que o Uri aceita com folga (barra invertida, "https:host", espaço); o Uri recusa host e porta ruins.
         return StrictJson.Length(url) <= 2048 && UrlRegex().IsMatch(url) && Uri.TryCreate(url, UriKind.Absolute, out _)
             ? url
-            : throw Invalid();
+            : throw StrictJson.Invalid("url");
     }
 
     private static string ReadIcon(JsonElement root)
     {
         var icon = StrictJson.ReadString(root, "icon");
-        return StrictJson.Length(icon) <= 64 && StrictJson.IsClean(icon) ? icon : throw Invalid();
+        return StrictJson.Length(icon) <= 64 && StrictJson.IsClean(icon) ? icon : throw StrictJson.Invalid("icon");
     }
 
     private static int ReadSortOrder(JsonElement root)
     {
         var value = root.GetProperty("sort_order");
-        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var order) ? order : throw Invalid();
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var order) ? order : throw StrictJson.Invalid("sort_order");
     }
 
     private static ProjectStatus ReadStatus(JsonElement root) => StrictJson.ReadString(root, "status") switch
     {
         nameof(ProjectStatus.ACTIVE) => ProjectStatus.ACTIVE,
         nameof(ProjectStatus.SUSPENDED) => ProjectStatus.SUSPENDED,
-        _ => throw Invalid()
+        _ => throw StrictJson.Invalid("status")
     };
-
-    private static ApiErrorException Invalid() => new("ERR-VAL-001", "Pedido inválido ou malformado");
 
     private static object ToResponse(Project p) => new
     {

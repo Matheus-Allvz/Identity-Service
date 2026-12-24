@@ -1,0 +1,29 @@
+@page "/admin/pessoas/nova"
+@model AdminPessoaNovaModel
+@{
+    Layout = "_Porta";
+    ViewData["Title"] = Model.Erro == null ? "Convidar pessoa" : "Erro ao convidar a pessoa";
+    ViewData["ErroGeral"] = Model.Erro != null && Model.CampoComErro == null;
+}
+<h1>Convidar pessoa</h1>
+<p>Ela recebe por e-mail um código para criar a própria senha. Os projetos você libera depois, na ficha dela.</p>
+<partial name="_ErroGeral" />
+@if (Model.Existente != null)
+{
+    <p><a href="/admin/pessoas/@Model.Existente.Id">Abrir a ficha de <span class="valor">@Model.Existente.Name</span></a></p>
+}
+@if (Model.FoiExcluida)
+{
+    <p><a href="/admin/pessoas/excluidas">Ver as contas excluídas</a></p>
+}
+<form method="post">
+    <partial name="_Campo" model='Model.Campo("Email", "E-mail", "off", "email", "email", Model.Email, foco: !Model.FaltaSenha)' />
+    <partial name="_Campo" model='Model.Campo("Nome", "Nome", "off", valor: Model.Valor("Nome", null), dica: "Como aparece no portal e nos projetos.") with { Maximo = 200 }' />
+    <partial name="_Campo" model='Model.Campo("Papel", "Papel no portal", "off", valor: Model.Valor("Papel", null), dica: "A conta comum entra só nos projetos liberados. Quem administra entra em todos.") with { Opcoes = AdminPessoaNovaModel.Papeis }' />
+    @if (Model.PedeSenha)
+    {
+        <partial name="_Campo" model='Model.Campo("Senha", "Sua senha", "current-password", "password", dica: "Quem administra o portal abre todos os projetos e as contas de todo mundo. Para criar mais um administrador, confirme com a senha com que você entra.", foco: Model.FaltaSenha) with { Obrigatorio = false }' />
+    }
+    <button type="submit">Criar conta e convidar</button>
+</form>
+<p class="saida"><a href="/admin/pessoas">Voltar para Pessoas</a></p>

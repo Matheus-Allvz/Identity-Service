@@ -179,6 +179,8 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         var response = await SendAsync(client, HttpMethod.Post, Path, "{" + string.Join(',', fields.Select(f => $"\"{f.Key}\":{f.Value}")) + "}");
 
         Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001"), (response.Status, response.Code));
+        // Chave que a rota não conhece é texto de quem chama: a resposta não a repete.
+        Assert.Equal(field == "status" ? null : field, response.Field);
         Assert.Equal("0", await ScalarAsync("SELECT count(*)::text FROM project"));
     }
 
@@ -292,16 +294,17 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
 
     [Theory(Timeout = 60000)]
     [Trait("Category", "e2e")]
-    [InlineData("""{"slug":"outro"}""")]
-    [InlineData("""{"slug":"planner"}""")]
-    [InlineData("""{"url":"http://x.example.test"}""")]
-    [InlineData("""{"name":""}""")]
-    [InlineData("""{"status":"DELETED"}""")]
-    [InlineData("""{"icon":null}""")]
-    [InlineData("""{"icon":"a\u200Bb"}""")]
-    [InlineData("""{"name":"Valido","url":"https://u@x.example.test"}""")]
-    [InlineData("")]
-    public async Task AC_005_1_patch_invalido_da_400_e_nada_muda(string json)
+    [InlineData("""{"slug":"outro"}""", null)]
+    [InlineData("""{"slug":"planner"}""", null)]
+    [InlineData("""{"url":"http://x.example.test"}""", "url")]
+    [InlineData("""{"name":""}""", "name")]
+    [InlineData("""{"status":"DELETED"}""", "status")]
+    [InlineData("""{"sort_order":"1"}""", "sort_order")]
+    [InlineData("""{"icon":null}""", "icon")]
+    [InlineData("""{"icon":"a\u200Bb"}""", "icon")]
+    [InlineData("""{"name":"Valido","url":"https://u@x.example.test"}""", "url")]
+    [InlineData("", null)]
+    public async Task AC_005_1_patch_invalido_da_400_e_nada_muda(string json, string? field)
     {
         await using var factory = CreateFactory();
         var (client, _) = await AdminAsync(factory);
@@ -309,7 +312,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
 
         var response = await SendAsync(client, HttpMethod.Patch, $"{Path}/{id}", json);
 
-        Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001"), (response.Status, response.Code));
+        Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001", field), (response.Status, response.Code, response.Field));
         Assert.Equal("Projeto|https://x.example.test", await ScalarAsync("SELECT name || '|' || url FROM project"));
     }
 
@@ -324,7 +327,30 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         Assert.Equal((HttpStatusCode.NotFound, "ERR-CTX-008"), (unknown.Status, unknown.Code));
 
         var malformed = await SendAsync(client, HttpMethod.Patch, $"{Path}/abc", """{"name":"Novo"}""");
-        Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001"), (malformed.Status, malformed.Code));
+        Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001", (string?)null), (malformed.Status, malformed.Code, malformed.Field));
+    }
+
+    /// <summary>O <c>field</c> é um nome da rota, nunca o que veio no pedido.</summary>
+    [Theory(Timeout = 60000)]
+    [Trait("Category", "e2e")]
+    [InlineData("""{"slug":"planner","name":"Planner"}""", "url")]
+    [InlineData("""{"slug":"planner","name":"Planner","url":"https://x.example.test","name":"SEGREDO"}""", "name")]
+    [InlineData("""{"slug":"SEGREDO","name":"","url":""}""", "slug")]
+    [InlineData("""{"slug":"planner","name":"SEGREDO\u0000","url":"https://x.example.test"}""", "name")]
+    [InlineData("""{"slug":"planner","name":"Planner","url":"https://x.example.test","SEGREDO":1}""", null)]
+    [InlineData("""["SEGREDO"]""", null)]
+    [InlineData("""{"SEGREDO""", null)]
+    public async Task T015_erro_de_validacao_diz_o_campo_e_nunca_o_valor(string json, string? field)
+    {
+        await using var factory = CreateFactory();
+        var (client, _) = await AdminAsync(factory);
+
+        var response = await SendAsync(client, HttpMethod.Post, Path, json);
+
+        Assert.Equal((HttpStatusCode.BadRequest, "ERR-VAL-001", field), (response.Status, response.Code, response.Field));
+        Assert.DoesNotContain("SEGREDO", response.Body.GetRawText());
+        // Sem campo a apontar, a chave não aparece: quem lê o contrato de antes recebe o mesmo de antes.
+        Assert.Equal(field != null, response.Body.TryGetProperty("field", out _));
     }
 
     [Fact(Timeout = 120000)]
@@ -339,7 +365,7 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
         Assert.Equal(1, results.Count(r => r.Status == HttpStatusCode.Created));
         Assert.Equal(3, results.Count(r => r is { Status: HttpStatusCode.Conflict, Code: "ERR-CTX-005" }));
         var again = await SendAsync(client, HttpMethod.Post, Path, Body("planner"));
-        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-005"), (again.Status, again.Code));
+        Assert.Equal((HttpStatusCode.Conflict, "ERR-CTX-005", (string?)null), (again.Status, again.Code, again.Field));
         Assert.Equal("1|1", await ScalarAsync(
             "SELECT (SELECT count(*) FROM project) || '|' || (SELECT count(*) FROM auth_audit_log WHERE event_type = 'PROJECT_CREATED')"));
     }
@@ -352,7 +378,9 @@ public class M04ProjetosTests(TestcontainersFixture fixture)
 
     private sealed record Response(HttpStatusCode Status, JsonElement Body, string? Location, bool NoStore)
     {
-        public string? Code => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty("code", out var c) ? c.GetString() : null;
+        public string? Code => Text("code");
+        public string? Field => Text("field");
+        private string? Text(string name) => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty(name, out var c) ? c.GetString() : null;
     }
 
     private static async Task<Response> SendAsync(HttpClient client, HttpMethod method, string path, string? json)

@@ -55,7 +55,7 @@ public static class RequestEmailChangeEndpoint
 
         // Corpo estrito → 400; formato inválido → 422 ERR-VAL-003 (AC-007.7).
         var body = await StrictJson.ReadObjectAsync(httpContext.Request, AllowedKeys, requiredKeys: ["new_email"]);
-        var newEmail = CredentialFormat.ValidateEmail(StrictJson.ReadString(body, "new_email")).ToLowerInvariant();
+        var newEmail = CredentialFormat.ValidateNewEmail(StrictJson.ReadString(body, "new_email")).ToLowerInvariant();
 
         // Envio desligado → 503, sem gravar nada (§4.6.6).
         if (!mail.SendingEnabled)

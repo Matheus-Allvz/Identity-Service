@@ -1,0 +1,58 @@
+@page "/admin/pessoas"
+@model AdminPessoasModel
+@{
+    ViewData["Title"] = Model.Erro == null ? "Pessoas" : "Erro em Pessoas";
+    var pessoas = Model.Mostradas.ToList();
+}
+<partial name="_Barra" model="Model.Sessao" />
+<main class="quadro">
+    <h1>Pessoas</h1>
+    <partial name="_ErroGeral" />
+    @if (Model.Erro == null && Model.Aviso != null)
+    {
+        <p class="aviso" role="status">@Model.Aviso</p>
+    }
+    <p>Quem tem conta no portal. Abra uma pessoa para liberar projetos, reenviar o convite ou cuidar da conta dela.</p>
+    <p><a class="botao" href="/admin/pessoas/nova">Convidar pessoa</a></p>
+    <p><a href="/admin/pessoas/excluidas">Contas excluídas</a></p>
+    <form method="post" role="search" class="busca">
+        <partial name="_Campo" model='Model.Campo("Busca", "Buscar por nome ou e-mail", "off", valor: Model.Busca) with { Obrigatorio = false, Maximo = 320 }' />
+        <button type="submit" class="segundo">Buscar</button>
+    </form>
+    @if (Model.Busca.Length > 0 && Model.Pessoas.Count > 0)
+    {
+        <p role="status">
+            @(pessoas.Count switch { 0 => "Ninguém encontrado", 1 => "1 pessoa encontrada", var n => $"{n} pessoas encontradas" }) para “<span class="valor">@Model.Busca</span>”.
+            <a href="/admin/pessoas">Ver todas</a>
+        </p>
+    }
+    @if (pessoas.Count > 0)
+    {
+        <ul class="projetos">
+            @foreach (var pessoa in pessoas)
+            {
+                <li>
+                    <a href="/admin/pessoas/@pessoa.Id">
+                        <span class="icone" aria-hidden="true">@IndexModel.Icone("", pessoa.Name)</span>
+                        <span class="nome">@pessoa.Name</span>
+                        <span class="endereco">@pessoa.Email<br><strong>@AdminPessoasModel.Situacao(pessoa)</strong> · @(pessoa.IsAdmin ? "Administra o portal" : "Conta comum") · @(pessoa.MfaEnabled ? "Com segundo fator" : "Sem segundo fator")</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Busca.Length == 0 && Model.Paginas > 1)
+    {
+        <nav class="paginas" aria-label="Páginas da lista">
+            @if (Model.Pagina > 1)
+            {
+                <a href="/admin/pessoas?pagina=@(Model.Pagina - 1)">Anterior</a>
+            }
+            <span>Página @Model.Pagina de @Model.Paginas</span>
+            @if (Model.Pagina < Model.Paginas)
+            {
+                <a href="/admin/pessoas?pagina=@(Model.Pagina + 1)">Próxima</a>
+            }
+        </nav>
+    }
+</main>

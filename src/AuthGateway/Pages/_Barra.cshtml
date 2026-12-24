@@ -1,12 +1,20 @@
-@model string
+@model GatewaySession
 @{
-    var conta = ViewContext.RouteData.Values["page"]?.ToString() == "/Conta";
+    // "page" é a própria tela; "true", uma tela abaixo dela.
+    var pagina = ViewContext.RouteData.Values["page"]?.ToString();
+    string? Atual(string tela) => pagina == tela ? "page" : null;
+    string? Abaixo(string tela) => pagina?.StartsWith(tela, StringComparison.Ordinal) == true ? "true" : null;
 }
 <header class="barra">
-    <p><a href="/" aria-current="@(conta ? null : "page")">@GatewaySettings.PortalName</a></p>
+    <p><a href="/" aria-current="@Atual("/Index")">@GatewaySettings.PortalName</a></p>
     <div>
-        <span>@Model</span>
-        <a href="/conta" aria-current="@(conta ? "page" : null)">Minha conta</a>
+        <span>@Model.Name</span>
+        @if (Model.IsAdmin)
+        {
+            <a href="/admin/projetos" aria-current="@(Atual("/AdminProjetos") ?? (pagina == "/AdminProjeto" ? "true" : null))">Projetos</a>
+            <a href="/admin/pessoas" aria-current="@(Atual("/AdminPessoas") ?? Abaixo("/AdminPessoa"))">Pessoas</a>
+        }
+        <a href="/conta" aria-current="@Atual("/Conta")">Minha conta</a>
         <form method="post" action="/sair" asp-antiforgery="true">
             <button type="submit">Sair</button>
         </form>

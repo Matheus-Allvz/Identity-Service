@@ -49,11 +49,11 @@ public static class CreateUserEndpoint
 
         if (rawRole is not (nameof(PlatformRole.NONE) or nameof(PlatformRole.PLATFORM_ADMIN)))
         {
-            throw new ApiErrorException("ERR-VAL-001", "Pedido inválido ou malformado");
+            throw StrictJson.Invalid("platform_role");
         }
 
-        // Mesma regra de formato do login (PRS-11): inválido é 422 ERR-VAL-003.
-        var email = CredentialFormat.ValidateEmail(rawEmail).ToLowerInvariant();
+        // A regra de formato do login (PRS-11) e a de e-mail novo: inválido é 422 ERR-VAL-003.
+        var email = CredentialFormat.ValidateNewEmail(rawEmail).ToLowerInvariant();
 
         // Só com a sessão aberta ninguém cria administrador, e a recusa vem antes de dizer se o e-mail existe.
         var attempt = await ownerPassword.VerifyIfAsync(rawRole == nameof(PlatformRole.PLATFORM_ADMIN), root, Place, cancellationToken);
