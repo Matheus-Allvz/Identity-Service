@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel já cadastra projetos, convida pessoas e libera os acessos; suspender e excluir contas, senha temporária e a implantação ainda vão ser feitos.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel cadastra projetos, convida pessoas, libera os acessos e cuida das contas. Falta a implantação.
 
 A configuração está em [`.env.example`](.env.example). Duas chaves são obrigatórias, e cada comando já imprime o valor em uma linha:
 
@@ -54,7 +54,7 @@ Quem administra faz tudo pelo portal: em `Projetos`, cadastra o projeto e copia 
 
 Com o envio de e-mails ligado, a pessoa recebe o convite. Sem ele, a conta nasce sem convite, e a tela avisa: na ficha da pessoa, use `Gerar senha temporária` e entregue a senha a ela, que a troca em `/trocar-senha`, no portal. A senha aparece uma vez só.
 
-A ficha também suspende, destrava, exclui e anonimiza a conta, zera o segundo fator, troca o e-mail, encerra sessões e mostra os logins que merecem atenção. Conta excluída volta por `Pessoas`, em `Contas excluídas`; anonimizada, não.
+A ficha também suspende, destrava, exclui e anonimiza a conta, zera o segundo fator, troca o e-mail, encerra sessões e mostra os logins que merecem atenção. Conta excluída volta por `Pessoas`, em `Contas excluídas`; anonimizada, não. Para anonimizar uma conta já excluída, use a API (`POST /api/v1/users/{user_id}/anonymize`), ou restaure-a e anonimize na ficha: nesse intervalo ela volta a funcionar com a senha de antes.
 
 ### Com o envio de e-mails desligado
 
@@ -62,7 +62,7 @@ Com `PASSWORD_RESET_ENABLED=false`, o portal continua abrindo os projetos, mas p
 
 - "Esqueci a senha" e a troca de uma senha comum, que usa o mesmo código por e-mail. A tela responde como sempre, e nenhum código chega. Quem administra o servidor resolve com `recuperar-conta --nova-senha`, abaixo;
 - o convite, inclusive o reenvio: use a senha temporária da ficha, que só vale para quem ainda não criou a própria senha;
-- a troca de e-mail da conta, em `Minha conta` ou na ficha, que responde "fora do ar";
+- a troca de e-mail da conta: `Minha conta` responde "fora do ar", e a ficha diz que o código não pôde ser enviado;
 - os avisos de senha e de e-mail alterados.
 
 ## Recuperar uma conta pelo servidor
