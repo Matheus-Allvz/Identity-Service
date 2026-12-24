@@ -80,7 +80,7 @@ services:
 
   postgres:
     <<: *comum
-    image: postgres:17.6
+    image: postgres:17.11
     container_name: ${COMPOSE_PROJECT_NAME}-postgres
     user: "999:999"
     mem_limit: 192m
@@ -102,7 +102,7 @@ services:
 
   redis:
     <<: *comum
-    image: redis:7.4.6
+    image: redis:7.4.9
     container_name: ${COMPOSE_PROJECT_NAME}-redis
     user: "999:999"
     mem_limit: 64m
