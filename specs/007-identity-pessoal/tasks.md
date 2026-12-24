@@ -361,11 +361,11 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: a imagem do gateway tem as bibliotecas ICU e não usa globalização invariante. Sem elas a busca de pessoas não ignora acento, e nada falha para avisar. Conferir que "jose" acha "José".
-- Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
+- Decidido: sem regra de limite na Cloudflare para `/entrar`. O gateway já limita cada origem.
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
 - Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
-- Requisito: alerta no Kuma ou no Grafana quando o Redis passar de 70% dos 64 MB. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
+- Requisito: alerta no Kuma quando os dados do Redis passarem de 28 MB, 70% dos 40 MB em que ele recusa gravação. O comando está no runbook. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
 - Requisito: repetir a rajada de logins no container real do Identity, com 384 MB e Linux: 280 logins de 14 origens, com o `/auth/me` em paralelo. Passa se o container não reinicia, se o `/auth/me` responde sempre em menos de 2 s, o prazo do gateway, e se todo login recebe a resposta certa ou `503`. As medições até aqui são no Windows, com o heap limitado a 288 MB. Se a fila de 48 passar dos 10 s que o gateway espera, diminuí-la (`HashLimit.Queue`), mas não abaixo de 36: com as 4 vagas, uma origem só consegue juntar 40.
 - Requisito: o certificado do Authenticated Origin Pulls é próprio da zona, não o compartilhado da Cloudflare, que serve para o tráfego de qualquer cliente dela. Conferir na documentação da Cloudflare antes.
 - Requisito: a imagem do gateway define `WORKDIR` na pasta publicada; fora dela, o `wwwroot` não é achado e as telas saem sem estilo. Conferir que `/site.css` responde `200`.

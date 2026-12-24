@@ -4,7 +4,7 @@ Login único dos projetos pessoais de uma VPS: a pessoa entra uma vez e abre só
 
 ## Estado atual
 
-A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel cadastra projetos, convida pessoas, libera os acessos e cuida das contas. Falta a implantação.
+A v2 está em obras e ainda não está no ar. Hoje existe o serviço de identidade em `src/IdentityService` (.NET 10, PostgreSQL e Redis): contas, login, sessões, segundo fator (TOTP), redefinição de senha por e-mail, projetos, acessos e auditoria. O gateway, em `src/AuthGateway`, tem o login com segundo fator, o cadastro do aparelho, a troca de senha temporária, a redefinição de senha, o convite, o portal, a tela da própria conta, a saída e o `/verificar`, que o Caddy chama antes de cada acesso. O painel cadastra projetos, convida pessoas, libera os acessos e cuida das contas. Os arquivos de publicação estão prontos e provados no Docker local; falta subir no servidor.
 
 A configuração está em [`.env.example`](.env.example). Duas chaves são obrigatórias, e cada comando já imprime o valor em uma linha:
 
@@ -74,6 +74,10 @@ dotnet IdentityService.dll recuperar-conta <email> [--nova-senha]
 ```
 
 O comando zera o segundo fator, destrava a conta e revoga as sessões dela. Com `--nova-senha`, também imprime, uma única vez, uma senha temporária: troque-a em `/trocar-senha`, no portal, e só então entre. Ele lê as variáveis de banco e Redis do serviço e dispensa a `MFA_ENCRYPTION_KEY`. Não reativa conta suspensa ou excluída. Sai com 0 se fez, 1 se o uso está errado ou a conta não existe, e 2 se falhou: a mensagem diz se o banco chegou a mudar, e basta rodar de novo.
+
+## Publicar
+
+`./deploy-pessoal.sh`, no servidor, publica o commit atual com o `compose.pessoal.yml` e volta à versão anterior se a nova não ficar saudável. `./backup-pessoal.sh` faz e restaura os backups. Tudo está em [`pessoal/RUNBOOK.md`](pessoal/RUNBOOK.md).
 
 ## Testes
 
