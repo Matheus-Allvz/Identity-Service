@@ -30,8 +30,8 @@ public class AdminPessoaSessoesModel(IAntiforgery antiforgery, GatewaySettings s
 
     public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Sessao"], async (form, change, print) =>
     {
-        // Fora da lista: já encerrada, por outra pessoa ou por um envio cuja resposta se perdeu. A resposta é a mesma.
-        if (Guid.TryParse(form["Sessao"], out var id) && Sessoes!.Any(s => s.Id == id))
+        // Não achada: já encerrada, por outra pessoa ou por um envio cuja resposta se perdeu, ou de outra conta. A resposta é a mesma.
+        if (Guid.TryParse(form["Sessao"], out var id))
         {
             var answer = await Identity.RevokePersonSessionsAsync(Sessao, Id, id, ClientIp);
             if (answer.Status != IdentityStatus.Ok && answer.Code != IdentityClient.NotFound)

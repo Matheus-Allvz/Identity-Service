@@ -121,6 +121,27 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         Assert.DoesNotContain("Nenhum nos últimos 30 dias", Secao(tela));
     }
 
+    /// <summary>O histórico do Identity traz também o que a pessoa fez em outras contas.</summary>
+    [Fact]
+    public async Task Evento_de_outra_conta_nao_aparece_na_ficha_de_quem_agiu()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        await CriarContaAsync(Guid.NewGuid(), "outra@example.test");
+        var outra = (await LerAsync("outra@example.test"))!.Id;
+        await using (var db = Fixture.CreateDbContext())
+        {
+            db.AuthAuditLogs.Add(new()
+            {
+                Id = Guid.NewGuid(), EventType = AuditEventType.LOGIN_FAILED, UserId = outra, ActorUserId = UserId, IpAddress = Ip,
+                CorrelationId = Guid.NewGuid(), Metadata = "{\"reason\":\"account_suspended\"}", CreatedAt = Relogio.GetUtcNow().AddMinutes(-1)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, Quantos(await navegador.GetAsync($"{Lista}/{outra}")));
+        Assert.Contains("Nenhum nos últimos 30 dias", Secao(await navegador.GetAsync($"{Lista}/{UserId}")));
+    }
+
     [Fact]
     public async Task Auditoria_fora_do_ar_nao_derruba_a_ficha_nem_diz_que_nao_houve_nada()
     {

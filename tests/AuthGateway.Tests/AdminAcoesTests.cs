@@ -5,6 +5,7 @@ using IdentityService.Modules.M11Esquema.Persistence.Entities;
 using IdentityService.Modules.M11Esquema.Persistence.Enums;
 using IdentityService.Tests.Fixtures;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AuthGateway.Tests;
@@ -346,8 +347,14 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         var aba = OutraAba(navegador);
         var senha = Senha_(await EnviarAsync(navegador, url, tela));
         Assert.NotEqual("", senha);
+        var cookie = navegador.Cookies[Navegador.Sessao];
+        AccountChange? NaMemoria() => Gateway.Services.GetRequiredService<AccountChanges>().Find(cookie, AccountSubject.TemporaryPassword);
+        Assert.NotNull(NaMemoria());
         if (como == "saiu")
+        {
             Assert.Equal(302, (await navegador.SairAsync()).Status);
+            Assert.Null(NaMemoria()); // nem espera o prazo
+        }
         else if (como == "caiu")
             await RevogarTudoAsync();
         else
@@ -853,6 +860,30 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         }
 
         Assert.Equal(antes, await FeitasAsync());
+    }
+
+    /// <summary>O formulário vencido volta com a conta de agora na tela, mas não diz o que mudou: quem envia de novo ainda não viu.</summary>
+    [Fact]
+    public async Task Conta_que_mudou_com_o_formulario_vencido_ainda_pede_outra_confirmacao()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        Task<Pagina> VencerAsync(string url, Pagina tela) => navegador.PostAsync(url, Escondidos(tela).ToDictionary(c => c.Item1, c => c.Item2));
+
+        var pessoa = await CriarPessoaAsync();
+        var suspender = pessoa + "/suspender";
+        var tela = await navegador.GetAsync(suspender);
+        await PapelDaContaAsync(pessoa, PlatformRole.PLATFORM_ADMIN);
+        var vencida = await VencerAsync(suspender, tela);
+        Assert.Equal(400, vencida.Status);
+        var mudou = await EnviarAsync(navegador, suspender, vencida);
+        Assert.Equal((409, 0), (mudou.Status, await EventosAsync(AuditEventType.USER_STATUS_CHANGED)));
+        Assert.Contains("agora administra o portal", Erro(mudou));
+
+        // Já havia uma senha temporária quando a tela abriu: o formulário vencido não a faz parecer nova.
+        var gerar = await CriarPessoaAsync("bia@example.test", ajuste: Convidada) + "/senha-temporaria";
+        Assert.Equal(200, (await EnviarAsync(navegador, gerar, await navegador.GetAsync(gerar))).Status);
+        vencida = await VencerAsync(gerar, await navegador.GetAsync(gerar));
+        Assert.Equal((400, 200), (vencida.Status, (await EnviarAsync(navegador, gerar, vencida)).Status));
     }
 
     [Fact]
