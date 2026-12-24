@@ -680,7 +680,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
 
         // Uma, mesmo sem dar para listar; repetir, ou encerrar a que já caiu, dá a mesma resposta. E encerrar não conta como olhar.
         var id = Sessao("198.51.100.72");
-        var olhadas = await EventosAsync(AuditEventType.SESSIONS_LISTED);
+        Ponte.Pedidos.Clear();
         Ponte.Resposta = rota => rota == $"{Api}/{UserId}/sessions" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         for (var i = 0; i < 2; i++)
         {
@@ -688,9 +688,10 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
             Relogio.Advance(TimeSpan.FromSeconds(61));
         }
 
+        Assert.Equal(2, Ponte.Chamadas($"/sessions/{id}"));
+        Assert.Equal(0, Ponte.Chamadas($"/{UserId}/sessions"));
         Assert.Equal(503, (await navegador.GetAsync(url)).Status);
         Ponte.Resposta = _ => null;
-        Assert.Equal(olhadas, await EventosAsync(AuditEventType.SESSIONS_LISTED));
         var agora = await navegador.GetAsync(url + "?aviso=encerrada");
         Assert.Contains("encerrada", Aviso(agora));
         Assert.DoesNotContain("198.51.100.72", agora.Texto);
