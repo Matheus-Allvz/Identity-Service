@@ -13,10 +13,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' -H 'X-Real-IP: 127.0.0.1' http://127.0
 free -m; df -h; timedatectl | grep synchronized
 ```
 
+Se a `PESSOAL_PORTA` do `segredos.env` não é 8100, troque o número no `curl`.
+
 | O que aparece | O que fazer |
 |---|---|
 | Algum `Exited` | `./deploy-pessoal.sh` com o clone na versão que estava no ar, ou `docker start <nome>`. O que alguém parou com `docker stop` não volta sozinho, nem com reboot |
-| `Restarting`, ou reinícios em `docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' <nome>` | O motivo está em `docker logs <nome>`. `true` é falta de memória do contêiner |
+| `Restarting`, ou reinícios em `docker inspect -f '{{.RestartCount}} {{.State.OOMKilled}}' <nome>` | O motivo está em `docker logs <nome>`. `true` é falta de memória do contêiner. `PANIC` no Postgres, com espaço em disco: "Volume do Postgres corrompido", abaixo |
 | `pessoal-identity` como `unhealthy` | O log diz `Prontidão: database` ou `redis`: veja o log do que faltou |
 | `200` no `curl`, e o portal não abre de fora | O problema está no Caddy, no certificado ou no DNS: `sudo journalctl -u caddy -n 50`. Erro 520, 525 ou 526 da Cloudflare é a conexão dela com o Caddy |
 | `400` do portal | O pedido chegou sem `CF-Connecting-IP`: não veio pela Cloudflare, ou o bloco do Caddy mudou |
@@ -55,7 +57,7 @@ Enquanto isso, os outros sistemas abrem por túnel SSH (abaixo).
 
 5. **Guardar os segredos:** `./backup-pessoal.sh config`, e leve o arquivo para fora do servidor.
 6. **Caddy:** o bloco do portal, abaixo. Nenhum projeto muda ainda.
-7. **Conferir de fora:** o portal abre o login; `/site.css` responde `200` e `/verificar`, `404`; `curl -k --resolve portal.<domínio>:443:<IP do servidor> https://portal.<domínio>/` falha no TLS. Erre um login mandando `X-Real-IP: 1.2.3.4` e confira que o IP gravado é o seu:
+7. **Conferir de fora:** o portal abre o login; `/site.css` responde `200` e `/verificar`, `404`; `curl -k --resolve portal.<domínio>:443:<IP do servidor> https://portal.<domínio>/` falha no TLS. Erre um login no navegador e confira que o IP gravado é o seu, e não um da Cloudflare:
 
    ```
    docker exec pessoal-postgres psql -U postgres identity -c 'SELECT event_type, ip_address FROM auth_audit_log ORDER BY created_at DESC LIMIT 5'
@@ -118,7 +120,14 @@ Ficam os 14 últimos diários e, contados à parte, os 14 últimos feitos pelo d
 
 Para ser avisado quando ele falha ou não roda, crie no Kuma um monitor do tipo Push com intervalo de 25 horas e ponha o endereço dele em `BACKUP_PUSH_URL`, no `segredos.env`.
 
-**Nada leva as cópias para fora do servidor sozinho.** Da sua máquina: `scp '<servidor>:identity-pessoal/backups/*' <pasta>`. Os dumps têm nomes, e-mails e hashes de senha.
+**Nada leva as cópias para fora do servidor sozinho.** Da sua máquina, em dois comandos e para duas pastas que não fiquem juntas:
+
+```
+scp '<servidor>:identity-pessoal/backups/identity-*.dump' <pasta dos dumps>
+scp '<servidor>:identity-pessoal/backups/config-*.cifrado' <outra pasta, em outro lugar>
+```
+
+Os dumps têm nomes, e-mails e hashes de senha.
 
 A `MFA_ENCRYPTION_KEY` e a chave de assinatura só estão no backup de configuração. Repita-o a cada troca de segredo e guarde-o **longe** do dump: quem tem os dois lê o segundo fator de todos. Sem ele, um servidor novo restaura as contas, mas ninguém passa pelo segundo fator.
 
@@ -136,7 +145,40 @@ docker exec pessoal-postgres psql -U postgres -c 'DROP DATABASE identity_antes_<
 
 Mudanças feitas depois do backup se perdem, inclusive cortes: confira pessoas suspensas e acessos removidos.
 
+### Volume do Postgres corrompido
+
+É raro: o Postgres se recupera sozinho de uma queda de energia, e disco cheio se resolve liberando espaço. Só siga daqui se ele não sobe, com `PANIC` no `docker logs pessoal-postgres`, e há um dump bom.
+
+**A cópia do volume vem antes de tudo.** O que mudou depois do dump só existe nele, e o `docker volume rm` não tem volta. Rode um comando por vez, e só passe do segundo se ele terminar sem erro:
+
+```
+docker stop pessoal-gateway pessoal-identity pessoal-postgres
+docker run --rm -v pessoal-postgres:/de:ro -v pessoal-postgres-corrompido:/para postgres:17.11 sh -c 'cp -a /de/. /para/ && diff -r /de /para && echo COPIA IGUAL'
+```
+
+Só com `COPIA IGUAL` na tela:
+
+```
+docker rm pessoal-postgres && docker volume rm pessoal-postgres
+./backup-pessoal.sh restaurar ~/identity-pessoal/backups/<dump>
+docker start pessoal-gateway
+```
+
+A restauração cria o volume de novo. Guarde o `pessoal-postgres-corrompido` até ter certeza de que nada faz falta.
+
 ## Servidor novo, do começo ao fim
+
+**Se o servidor velho ainda responde,** a ordem é outra: faça antes os passos 1 a 3 aqui, com o portal no ar no velho. A versão do passo 2 é a da primeira linha do `compose.em-uso.yml` dele. Só então, no velho:
+
+```
+cd ~/identity-pessoal/codigo
+docker stop pessoal-gateway pessoal-identity
+./backup-pessoal.sh banco
+```
+
+Leve esse dump, e não o da madrugada: o que mudasse depois dele se perderia, inclusive suspensões e acessos removidos. **Do `docker stop` até o DNS virar, no passo 6, o portal e os projetos que passam por ele ficam fora do ar.** Não rode o deploy no velho nesse intervalo: ele religaria os dois.
+
+Para desistir, pare o gateway e o Identity do servidor novo, aponte o DNS de volta, se já mudou, e rode no velho `docker start pessoal-identity pessoal-gateway`. O que tiver mudado no novo não volta com ele.
 
 Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópia do Caddy (`Caddyfile` e `origem-ca.crt`).
 
@@ -155,9 +197,12 @@ Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópi
    (umask 077; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in <config>.env.cifrado -out ~/identity-pessoal/segredos.env)
    ```
 
+   Se o passo 1 mostrou a rede ou a porta ocupada, mude `PESSOAL_REDE` ou `PESSOAL_PORTA` nesse arquivo. Exportar a variável não tem efeito aqui: vale o que está nele.
 4. Suba e restaure: `./deploy-pessoal.sh` e `./backup-pessoal.sh restaurar <dump>`.
 5. Ponha o `Caddyfile` e o `origem-ca.crt` em `/etc/caddy`, valide e recarregue, como abaixo.
 6. Na Cloudflare, aponte o registro `portal` e os dos projetos para o IP novo. O certificado de cliente é da zona e não muda.
+
+   O Caddy também precisa do certificado dele, e o pediu no passo 5, com o DNS ainda no velho. As tentativas que falham ficam cada vez mais espaçadas, e até a próxima a Cloudflare mostra 525 ou 526. Virado o DNS, `sudo systemctl restart caddy` recomeça as tentativas, e `sudo journalctl -u caddy -f` mostra o resultado. O `restart` derruba por instantes todos os sites do servidor.
 7. Entre com o aparelho de sempre. Refaça as linhas do cron e desligue o servidor velho, para não haver dois bancos.
 
 ## Caddy e o certificado da Cloudflare
@@ -167,8 +212,8 @@ O Caddy só aceita, nesses endereços, quem apresenta um certificado de cliente 
 **Criar, na sua máquina** (Git Bash ou Linux). As duas chaves não vão para o servidor:
 
 ```
-export MSYS_NO_PATHCONV=1   # só importa no Git Bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 1825 -subj /CN=origem-ca -keyout origem-ca.key -out origem-ca.crt
+export MSYS_NO_PATHCONV=1; unset OPENSSL_CONF   # Git Bash: sem trocar /CN, e sem a configuração de outro OpenSSL instalado
+openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -subj /CN=origem-ca -keyout origem-ca.key -out origem-ca.crt
 openssl req -newkey rsa:2048 -nodes -subj /CN=cloudflare -keyout cliente.key -out cliente.csr
 echo basicConstraints=CA:FALSE > cliente.ext
 openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcreateserial -days 1825 -extfile cliente.ext -out cliente.crt
@@ -178,7 +223,7 @@ openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcrea
 
 1. Na Cloudflare, SSL/TLS em Full ou acima. Em Origin Server > Authenticated Origin Pulls > Zone-level, envie `cliente.crt` e `cliente.key` (a CA é recusada) e ligue. Os sites que não pedem certificado não mudam.
 2. Copie `origem-ca.crt` para `/etc/caddy/`, legível para o usuário do Caddy.
-3. No `Caddyfile`, depois de guardar uma cópia dele, acrescente:
+3. No `Caddyfile`, depois de guardar uma cópia dele, acrescente o que segue. Se a `PESSOAL_PORTA` não é 8100, troque o número: com ele errado, os logins iriam para o programa que usa a 8100.
 
    ```
    (cloudflare) {
@@ -200,12 +245,19 @@ openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcrea
    }
    ```
 
-   O `(login)`, para cada projeto que passar a exigir o portal, está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md).
+   O `(login)`, para cada projeto que passar a exigir o portal, está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md). Vale a mesma troca de porta, e o `(cloudflare)` é o daqui, com a nossa CA.
 4. `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. Se der errado, a cópia guardada e outro `reload` desfazem.
 
-**Validade:** 5 anos. Vencido, ninguém entra. Crie na Cloudflare o aviso de vencimento e anote a data (`openssl x509 -enddate -noout -in cliente.crt`). Para trocar, assine outro `cliente.crt` com a mesma CA e envie: o servidor não muda.
+**Validade:** 5 anos o certificado de cliente, 20 anos a CA. Com qualquer um dos dois vencido, ninguém entra. Anote as **duas** datas e crie na Cloudflare o aviso de vencimento, que só cobre o de cliente:
 
-**Cópia:** guarde fora do servidor o `Caddyfile` e `origem-ca.crt`, a cada mudança. As duas chaves ficam com o backup de configuração.
+```
+openssl x509 -enddate -noout -in cliente.crt
+openssl x509 -enddate -noout -in origem-ca.crt
+```
+
+**Renovar o de cliente,** na pasta onde estão `origem-ca.key` e `origem-ca.crt`: repita os comandos de "Criar", **menos** o `openssl req -x509`, que faria outra CA. Confira com `openssl verify -CAfile origem-ca.crt cliente.crt` e envie o novo à Cloudflare. O servidor não muda enquanto a CA vale. Faça-o com ela ainda longe do fim: o certificado não vale mais que a CA que o assinou. Trocar a CA mexe no servidor, e é refazer esta seção inteira.
+
+**Cópia:** guarde fora do servidor o `Caddyfile` e `origem-ca.crt`, a cada mudança. `origem-ca.key` e `cliente.key` ficam com o backup de configuração: sem a primeira, renovar vira trocar a CA.
 
 ## Recuperar uma conta
 
