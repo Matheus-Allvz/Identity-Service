@@ -608,7 +608,8 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         }
 
         var excluida = await CriarPessoaAsync("excluida@example.test", ajuste: Excluida);
-        Assert.Contains("convite ou uma troca de e-mail que estava pendente", (await navegador.GetAsync(excluida + "/restaurar")).Texto);
+        foreach (var url in new[] { excluida + "/restaurar", $"{Lista}/{UserId}/excluir" }) // quem apaga os códigos é a exclusão
+            Assert.Contains("convite ou uma troca de e-mail que estava pendente", (await navegador.GetAsync(url)).Texto);
 
         var pessoa = $"{Lista}/{UserId}";
         await EnviarAsync(navegador, pessoa + "/email", await navegador.GetAsync(pessoa + "/email"), ("Email", Novo));

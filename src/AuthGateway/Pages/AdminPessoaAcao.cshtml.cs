@@ -31,7 +31,7 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
     /// <summary>O Identity invalida o código da troca ao encerrar todas as sessões da conta.</summary>
     private const string CancelsEmailChange = " Uma troca de e-mail ainda não confirmada é cancelada: peça de novo depois.";
 
-    /// <summary>A exclusão apagou os códigos. A conta comum volta direto da lista, sem a tela que confirma: a lista e o aviso final também dizem.</summary>
+    /// <summary>A exclusão apaga os códigos, e a tela dela avisa. A conta comum volta direto da lista, sem a tela que confirma: a lista e o aviso final também dizem.</summary>
     public const string PendingIsLost = " Um convite ou uma troca de e-mail que estava pendente também não volta: peça de novo.";
 
     // Na ordem da ficha, da que ajuda a pessoa à que não tem volta.
@@ -62,7 +62,7 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             "A pessoa sai do portal e dos projetos em todos os aparelhos, em até um minuto, e pode entrar de novo com a senha." + CancelsEmailChange,
             false, false, "Sessões encerradas. A pessoa sai de tudo em até um minuto e pode entrar de novo.", _ => true),
         [Delete] = new("Excluir a conta?", "Excluir", "Dá para restaurar depois, sem os acessos aos projetos.",
-            "A pessoa sai de tudo em até um minuto e perde os acessos aos projetos. A conta vai para as excluídas, e dá para restaurá-la, sem esses acessos.",
+            "A pessoa sai de tudo em até um minuto e perde os acessos aos projetos. A conta vai para as excluídas, e dá para restaurá-la, sem esses acessos." + PendingIsLost,
             false, false, "Conta excluída. Ela fica nesta lista até alguém restaurar.", _ => true),
         [Anonymize] = new("Anonimizar a conta?", "Anonimizar", "Apaga o nome e o e-mail para sempre.",
             "Isto não tem volta. O nome e o e-mail são apagados, a pessoa perde a conta e os acessos, e ninguém consegue restaurá-los.",
