@@ -15,6 +15,10 @@ cd ~/identity-pessoal/codigo
 
 Na primeira vez, o script pergunta o endereço do portal, o domínio em comum com os projetos, o e-mail e a senha do primeiro administrador, e gera os segredos. Em seguida, faça a cópia cifrada deles (abaixo). As próximas versões são `git pull` e `./deploy-pessoal.sh`. Se a versão não mudou, nada muda.
 
+Depois do primeiro login, deixe vazias (`''`) as duas `PLATFORM_ADMIN_BOOTSTRAP_*` do `segredos.env` e rode o script de novo: elas só servem enquanto não há administrador.
+
+Depois de um reboot, os quatro voltam sozinhos, em qualquer ordem, se o Docker sobe com o servidor (`systemctl is-enabled docker`). A exceção é o que alguém parou com `docker stop`: continua parado. `./deploy-pessoal.sh` o traz de volta.
+
 O build usa cerca de 1 GB de disco e bastante memória. Se faltar, construa em outra máquina de mesma arquitetura, com o mesmo commit, e traga as imagens: o script usa as que já existirem.
 
 ```
