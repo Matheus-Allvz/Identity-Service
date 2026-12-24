@@ -1,4 +1,10 @@
-(password|passwd|senha|secret|_pass|_token|_key|_pem|_hash)(["']?[[:space:]]*:[[:space:]]+|["'][[:space:]]*:|["']?[[:space:]]*=[[:space:]]*)["']?([^][:space:]"'$#{}[]|\$\$[^{(])
-\$\{[a-z0-9_]*(password|passwd|senha|secret|_pass|_token|_key|_pem|_hash):?-[^}]
+(password|passwd|pwd|senha|secret|_pass|_token|_pem|_hash)(["']?[[:space:]]*:[[:space:]]+|["'][[:space:]]*:|["']?[[:space:]]*=[[:space:]]*)["']?([^][:space:]"'$#{}[]|\$\$[^{(])
+(_key|api-?key)(["']?[[:space:]]*:[[:space:]]+|["'][[:space:]]*:|["']?[[:space:]]*=[[:space:]]*)["']?([^][:space:]"'$#{}[]{8}|\$\$[^{(])
+\$\{[a-z0-9_]*(password|passwd|pwd|senha|secret|_pass|_token|_key|api-?key|_pem|_hash):?-[^}]
 ://[^/[:space:]:@$]*:[^@/[:space:]$]+@
 AKIA[0-9A-Z]{16}
+gh[pousr]_[a-z0-9]{20}
+github_pat_[a-z0-9_]{20}
+glpat-[a-z0-9_-]{20}
+xox[abprs]-[a-z0-9-]{10}
+eyJ[a-z0-9_-]{10,}\.eyJ[a-z0-9_-]{10}

@@ -15,8 +15,15 @@ POSTGRES_PASSWORD: valor
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD-valor}
   DB_CONNECTION_STRING: Host=x;Password=valor
   JWT_RSA_PRIVATE_KEY_PEM: |
-  MFA_ENCRYPTION_KEY: 123=
-  RESEND_API_KEY: re_valor
+  MFA_ENCRYPTION_KEY: MTIzNDU2Nzg=
+  token: ghp_ExemploExemploExemploExemploExemplo12
+  GH: "github_pat_ExemploExemploExemplo_ExemploExemplo"
+  apikey: valor-longo
+  "api-key": "valor-longo"
+  MYSQL_PWD: valor
+  CONEXAO: Host=x;Pwd=valor
+  autorizacao: Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJleGVtcGxvIn0.
+  RESEND_API_KEY: re_valorlongo
   PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH: $$argon2id$$v=19
   DATABASE_URL: postgres://usuario:valor@host/banco
   REDIS_URL: redis://:valor@host:6379
@@ -36,6 +43,12 @@ done <<'PASSA'
   PASSWORD_RESET_ENABLED: "true"
   IDENTITY_URL: http://identity:8080
   id-token: write
+  token: ${{ github.token }}
+  primary_key: id
+  cache_key: v1
+  api-key: ${API_KEY}
+  MYSQL_PWD: ${MYSQL_PWD:?}
+  working-directory: ./src
   token: ${{ secrets.GITHUB_TOKEN }}
 PASSA
 
