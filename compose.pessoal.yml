@@ -50,13 +50,16 @@ services:
     image: identity-pessoal/identity:${VERSAO:?rode o deploy-pessoal.sh}
     pull_policy: never
     container_name: ${COMPOSE_PROJECT_NAME}-identity
-    mem_limit: 384m
-    memswap_limit: 384m
+    # O heap do .NET fica preso em 288 MB, abaixo: o limite maior é folga para a memória fora dele, que cresce na rajada de logins.
+    mem_limit: 512m
+    memswap_limit: 512m
     # Metade do peso padrão: uma rajada de logins cede a CPU aos outros projetos do servidor. Com ela livre, não muda nada.
     cpu_shares: 512
     tmpfs: ["/tmp:size=16m"]
     environment:
       DOTNET_EnableDiagnostics: "0"
+      # 288 MB, em hexadecimal. Sem isto, o heap acompanharia o limite do contêiner: 75% dele.
+      DOTNET_GCHeapHardLimit: "0x12000000"
       # 20 conexões cabem nas 40 do Postgres, com folga para o backup e os comandos de linha. Sem GSS, que a imagem não tem.
       DB_CONNECTION_STRING: Host=postgres;Database=identity;Username=identity;Password=${DB_PASSWORD:?};Maximum Pool Size=20;GSS Encryption Mode=Disable
       REDIS_CONNECTION_STRING: redis:6379
