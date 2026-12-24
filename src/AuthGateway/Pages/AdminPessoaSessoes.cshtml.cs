@@ -1,6 +1,8 @@
 using AuthGateway.Verificacao;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace AuthGateway.Pages;
 
@@ -23,10 +25,22 @@ public class AdminPessoaSessoesModel(IAntiforgery antiforgery, GatewaySettings s
     protected override async Task<IActionResult?> EnterAsync() => await base.EnterAsync()
         ?? (Id == Sessao.UserId ? Redirect("/conta") : null)
         ?? await LoadPeopleAsync()
-        ?? ((Pessoa = Pessoas.FirstOrDefault(p => p.Id == Id)) == null ? NotFound() : null)
-        ?? await LoadSessionsAsync();
+        ?? ((Pessoa = Pessoas.FirstOrDefault(p => p.Id == Id)) == null ? NotFound() : null);
 
-    public async Task<IActionResult> OnGetAsync() => await EnterAsync() ?? Page();
+    public async Task<IActionResult> OnGetAsync() => await EnterAsync()
+        ?? (await LoadSessionsAsync() is var status && Sessoes == null ? await WithoutListAsync(status) : Page());
+
+    /// <summary>
+    /// O envio encerra sem listar antes: sem a lista, ainda dá para tirar alguém, e só quem abre a tela a olhou. A do erro a mostra, se
+    /// der.
+    /// </summary>
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        if ((await next()).Result is PageResult && Pessoa != null && Sessoes == null)
+        {
+            await LoadSessionsAsync();
+        }
+    }
 
     public Task<IActionResult> OnPostAsync() => SubmitAsync(AccountSubject.Panel, ["Sessao"], async (form, change, print) =>
     {
@@ -43,10 +57,10 @@ public class AdminPessoaSessoesModel(IAntiforgery antiforgery, GatewaySettings s
         return Accept(change, print, new($"{People}/{Id:D}/sessoes?aviso=encerrada"));
     });
 
-    private async Task<IActionResult?> LoadSessionsAsync()
+    private async Task<IdentityStatus> LoadSessionsAsync()
     {
         var answer = await Identity.GetPersonSessionsAsync(Sessao, Id, ClientIp, HttpContext.RequestAborted);
         Sessoes = answer.Value == null ? null : [.. answer.Value.OrderByDescending(s => s.LastUsedAt)];
-        return answer.Value == null ? await WithoutListAsync(answer.Status) : null;
+        return answer.Status;
     }
 }
