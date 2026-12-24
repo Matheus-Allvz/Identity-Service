@@ -738,6 +738,8 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         Assert.DoesNotContain("anonimizado", tela.Texto);
         Assert.DoesNotContain(Email, tela.Texto);
         Assert.Equal(2, Regex.Count(tela.Html, "<li>"));
+        const string pendentes = "convite ou uma troca de e-mail que estava pendente"; // a comum volta sem tela de confirmação
+        Assert.Contains(pendentes, tela.Texto);
 
         // A comum, no botão; a de administrador, na tela que pede a senha.
         Assert.Equal(["(restaurar)"], Oferecidas(tela, ana));
@@ -745,7 +747,9 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         var versao = WebUtility.HtmlDecode(Regex.Match(tela.Html, "name=\"Conta\" value=\"([^\"]+)\"").Groups[1].Value);
         var restaurada = await navegador.PreencherAsync(ana + "/restaurar", tela, ("Conta", versao));
         Assert.Equal((302, ana + "?aviso=restaurada"), StatusEDestino(restaurada));
-        Assert.Contains("não voltam", Aviso(await navegador.GetAsync(restaurada.Destino!)));
+        var aviso = Aviso(await navegador.GetAsync(restaurada.Destino!));
+        Assert.Contains("não voltam", aviso);
+        Assert.Contains(pendentes, aviso);
         Assert.DoesNotContain(Ana, (await navegador.GetAsync(Excluidas)).Texto);
         Assert.Contains(Ana, (await navegador.GetAsync(Lista)).Texto);
     }

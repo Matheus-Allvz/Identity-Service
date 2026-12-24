@@ -31,6 +31,9 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
     /// <summary>O Identity invalida o código da troca ao encerrar todas as sessões da conta.</summary>
     private const string CancelsEmailChange = " Uma troca de e-mail ainda não confirmada é cancelada: peça de novo depois.";
 
+    /// <summary>A exclusão apagou os códigos. A conta comum volta direto da lista, sem a tela que confirma: a lista e o aviso final também dizem.</summary>
+    public const string PendingIsLost = " Um convite ou uma troca de e-mail que estava pendente também não volta: peça de novo.";
+
     // Na ordem da ficha, da que ajuda a pessoa à que não tem volta.
     private static readonly OrderedDictionary<string, AcaoDaConta> Acoes = new()
     {
@@ -65,8 +68,8 @@ public class AdminPessoaAcaoModel(IAntiforgery antiforgery, GatewaySettings sett
             "Isto não tem volta. O nome e o e-mail são apagados, a pessoa perde a conta e os acessos, e ninguém consegue restaurá-los.",
             true, false, "", _ => true),
         [Restore] = new("Restaurar a conta?", "Restaurar", "",
-            "A conta volta para a lista de pessoas como estava antes da exclusão, com a mesma senha. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir. Um convite ou uma troca de e-mail que estava pendente também não volta: peça de novo.",
-            true, true, "Conta restaurada. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir.", _ => false)
+            "A conta volta para a lista de pessoas como estava antes da exclusão, com a mesma senha. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir." + PendingIsLost,
+            true, true, "Conta restaurada. Os acessos aos projetos não voltam: libere de novo os que ela deve abrir." + PendingIsLost, _ => false)
     };
 
     private static readonly Dictionary<string, string> Avisos = new()
