@@ -82,17 +82,24 @@ restaurar() {
 
   sql postgres -c 'DROP DATABASE IF EXISTS identity_novo' -c 'CREATE DATABASE identity_novo OWNER identity'
   no_ar exec -T postgres pg_restore -U postgres -d identity_novo --exit-on-error --single-transaction <"$1"
-  ESTADO="o Identity ficou parado, com um banco inteiro: o do backup, se já existir o $antes, ou o de sempre."
+  ESTADO="o Identity pode ter ficado parado, com um banco inteiro: o do backup, se já existir o $antes, ou o de sempre."
   ESTADO+=$'\n'"Para religar: docker start $PROJETO-identity"
-  no_ar stop identity
+  no_ar stop identity || erro "não deu para parar o Identity. Nenhum banco trocou de nome, e o de sempre segue em uso."
   sql postgres --single-transaction -c "ALTER DATABASE identity RENAME TO $antes" -c 'ALTER DATABASE identity_novo RENAME TO identity' ||
-    { no_ar start identity; erro "a troca falhou, e o banco de antes segue em uso."; }
+    { no_ar start identity || true; erro "a troca falhou, e o banco de antes segue em uso. Se o Identity não voltou: docker start $PROJETO-identity"; }
   if no_ar up -d --wait --wait-timeout 180 identity; then
     echo "Restaurado. Conferido tudo, apague o banco de antes: o runbook tem o comando para $antes."
     return
   fi
-  no_ar stop identity
-  sql postgres --single-transaction -c 'ALTER DATABASE identity RENAME TO identity_novo' -c "ALTER DATABASE $antes RENAME TO identity"
+  # Religar aqui voltaria com o banco que acabou de não servir. O comando repete a volta inteira, e não muda nada se ela já ocorreu.
+  ESTADO="o Identity não subiu com o banco restaurado, e a volta ao de antes não terminou. Os dois bancos estão inteiros.
+Com o Postgres no ar e nenhum psql aberto no banco identity:
+  docker stop $PROJETO-identity; docker exec $PROJETO-postgres psql -v ON_ERROR_STOP=1 -1 -U postgres \\
+    -c 'ALTER DATABASE identity RENAME TO identity_novo' -c 'ALTER DATABASE $antes RENAME TO identity'
+  docker start $PROJETO-identity"
+  no_ar stop identity || true # se seguir no ar, a troca falha e a mensagem é a mesma
+  sql postgres --single-transaction -c 'ALTER DATABASE identity RENAME TO identity_novo' -c "ALTER DATABASE $antes RENAME TO identity" ||
+    erro "$ESTADO"
   no_ar up -d --wait --wait-timeout 180 identity || true
   erro "o Identity não subiu com o banco restaurado. O de antes voltou."
 }
