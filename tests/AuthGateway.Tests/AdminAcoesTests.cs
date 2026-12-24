@@ -556,6 +556,15 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         var restaurar = await navegador.GetAsync(excluida + "/restaurar");
         await MudarAsync(excluida, s => s.SetProperty(u => u.AnonymizedAt, Relogio.GetUtcNow()));
         Assert.Equal(404, (await EnviarAsync(navegador, excluida + "/restaurar", restaurar)).Status);
+
+        // Também depois da última leitura: o Identity recusa com o mesmo código do último administrador, e a tela não os confunde.
+        var ultima = await CriarPessoaAsync("ultima@example.test", ajuste: Excluida);
+        restaurar = await navegador.GetAsync(ultima + "/restaurar");
+        Ponte.Depois = rota => UltimaLeitura("restaurar", ultima, rota) ? MudarAsync(ultima, s => s.SetProperty(u => u.AnonymizedAt, Relogio.GetUtcNow())) : Task.CompletedTask;
+        var anonimizada = await EnviarAsync(navegador, ultima + "/restaurar", restaurar);
+        Ponte.Depois = _ => Task.CompletedTask;
+        Assert.Equal(404, anonimizada.Status);
+        Assert.Contains("excluída ou anonimizada", Erro(anonimizada));
     }
 
     [Fact]
