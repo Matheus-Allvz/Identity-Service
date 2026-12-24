@@ -374,6 +374,7 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
 - Parte local feita em 2026-12-24, provada no Docker desta máquina: compose, imagens, `deploy-pessoal.sh`, `backup-pessoal.sh`, runbook, `secret-scan.yml`, hook, recusa de `DB_SCHEMA` e `DATABASE_URL`, e a busca por "jose" achando "José" na imagem do gateway.
 - Rajada medida em 2026-12-24, duas vezes, com 4 CPUs e 384 MB: 280 logins, 60 e 57 atendidos, o resto `503`, nenhuma resposta errada; `/auth/me` em até 320 ms; nenhum reinício. O pico do Identity foi 370 dos 384 MB (ADR-27 §2.9).
+- Decidido pelo coordenador em 2026-12-24, por causa dessa folga: o Identity passa a 512 MB, com o heap do .NET preso em 288 MB. Rajada repetida duas vezes: mesmo critério atendido, pico de 387 MB, folga de 125.
 - Falta a parte da VPS: DNS, certificado da zona, Caddy, conferência do IP pela Cloudflare, memória após 1 h, reboot, NTP, monitores e cron do backup.
 - Gate: padrão; conferência manual.
 - Status: em andamento
