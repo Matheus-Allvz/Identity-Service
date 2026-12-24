@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Confere o senha-em-yaml.regex, que o hook e o secret-scan.yml usam. Os valores são inventados.
+# Confere o senha-em-yaml.regex, que o hook e o secret-scan.yml usam, e o hook em um commit grande. Os valores são inventados.
 set -euo pipefail
 cd "$(dirname "$0")"
 falhou=0
@@ -52,5 +52,18 @@ done <<'PASSA'
   token: ${{ secrets.GITHUB_TOKEN }}
 PASSA
 
-[ "$falhou" = 0 ] && echo "senha-em-yaml.regex: ok"
+# A chave vem antes de centenas de KB: o hook tem de ler tudo e barrar. Montada aqui, para este arquivo não ser barrado.
+hook="$PWD/pre-commit"
+repo="$(mktemp -d)"
+cd "$repo"
+git init -q .
+seq 60000 >b.txt
+git -c core.safecrlf=false add b.txt
+bash "$hook" >/dev/null || { echo "o hook barrou um commit grande sem chave"; falhou=1; }
+printf -- '-----BEGIN %s KEY-----\n' 'RSA PRIVATE' >a.txt
+git -c core.safecrlf=false add a.txt
+! bash "$hook" >/dev/null || { echo "o hook deixou passar uma chave em um commit grande"; falhou=1; }
+cd / && rm -rf -- "${repo:?}"
+
+[ "$falhou" = 0 ] && echo "senha-em-yaml.regex e hook: ok"
 exit "$falhou"

@@ -11,7 +11,9 @@ if [ -n "$FORBIDDEN_FILES" ]; then
 fi
 
 # Bloqueia chaves privadas PEM literais no conteúdo em stage (exceto em tests/)
-if git diff --cached --no-renames --diff-filter=ACM -- ':!tests/' ':!.githooks/' | grep -E '^\+' | grep -qE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'; then
+# Sem grep -q: ele sai no primeiro achado, o git morre no pipe se ainda houver muito a escrever, e o pipefail daria "não achou".
+STAGED_KEYS=$(git diff --cached --no-renames --diff-filter=ACM -- ':!tests/' ':!.githooks/' | grep -E '^\+.*BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' || true)
+if [ -n "$STAGED_KEYS" ]; then
   echo "❌ BLOQUEADO: chave privada literal detectada no diff em stage!"
   echo "Use variáveis de ambiente (.env ignorado pelo Git) ou Secrets Manager."
   exit 1
