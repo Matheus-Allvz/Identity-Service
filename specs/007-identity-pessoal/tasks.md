@@ -372,8 +372,10 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito: o runbook diz o que acontece com o Redis apagado: todos saem e entram de novo, os convites e códigos pendentes se perdem, a contagem de códigos errados zera e, para guardar de novo as chaves dos formulários, o gateway precisa reiniciar.
 - Requisito: o runbook diz o que acontece com o relógio do servidor adiantado: os códigos do aplicativo falham, e os de recuperação não. Depois de corrigido, a pessoa pode ser recusada até a hora alcançar o último código aceito e o corte de sessões, gravados no futuro. Conferir que o servidor sincroniza por NTP.
 - Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
+- Parte local feita em 2026-12-24, provada no Docker desta máquina: compose, imagens, `deploy-pessoal.sh`, `backup-pessoal.sh`, runbook, `secret-scan.yml`, hook, recusa de `DB_SCHEMA` e `DATABASE_URL`, e a busca por "jose" achando "José" na imagem do gateway.
+- Falta medir a rajada: a máquina não ficou livre. Falta a parte da VPS: DNS, certificado da zona, Caddy, conferência do IP pela Cloudflare, memória após 1 h, reboot, NTP, monitores e cron do backup.
 - Gate: padrão; conferência manual.
-- Status: todo
+- Status: em andamento
 
 ### T-018 — Caddy e Planner
 - What: snippet `(login)` testado da ADR-27 §2.8 e remoção do cookie em **todos** os `reverse_proxy`. Migrar só o Planner. `caddy validate`, cópia do arquivo atual e `reload`.
