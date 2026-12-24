@@ -36,10 +36,11 @@ public static class LoginHighlights
     private static readonly TimeSpan MfaDeadline = TimeSpan.FromMinutes(5);
 
     /// <param name="events">Os registros da conta, em qualquer ordem, com a hora em segundos inteiros.</param>
-    public static IReadOnlyList<LoginHighlight> Find(IReadOnlyList<AccountEvent> events, DateTimeOffset now) =>
-        [.. from e in events let problem = ProblemOf(e, events, now) where problem != null orderby e.At descending select new LoginHighlight(problem.Value, e.At, e.Ip)];
+    /// <param name="missingUntil">Até esta hora, inclusive, pode faltar um registro de <see cref="Types"/>.</param>
+    public static IReadOnlyList<LoginHighlight> Find(IReadOnlyList<AccountEvent> events, DateTimeOffset now, DateTimeOffset? missingUntil = null) =>
+        [.. from e in events let problem = ProblemOf(e, events, now, missingUntil) where problem != null orderby e.At descending select new LoginHighlight(problem.Value, e.At, e.Ip)];
 
-    private static LoginProblem? ProblemOf(AccountEvent e, IReadOnlyList<AccountEvent> events, DateTimeOffset now)
+    private static LoginProblem? ProblemOf(AccountEvent e, IReadOnlyList<AccountEvent> events, DateTimeOffset now, DateTimeOffset? missingUntil)
     {
         var deadline = e.At + MfaDeadline;
         return (e.Type, e.Reason) switch
@@ -49,7 +50,8 @@ public static class LoginHighlights
                 && !events.Any(s => s.Type == Success && s.Ip == e.Ip && s.At >= e.At && s.At <= deadline) => LoginProblem.StoppedAtSecondFactor,
             (Failure, "account_suspended") => LoginProblem.SuspendedAccount,
             (Failure, "temporary_password_expired") => LoginProblem.ExpiredTemporaryPassword,
-            (Failure, "temporary_password") when !events.Any(p => p.Type is PasswordChanged or InviteAccepted && p.At >= e.At) => LoginProblem.UnusedTemporaryPassword,
+            // Se falta registro dessa época, a senha definitiva pode ter sido criada sem que se veja.
+            (Failure, "temporary_password") when !(e.At <= missingUntil) && !events.Any(p => p.Type is PasswordChanged or InviteAccepted && p.At >= e.At) => LoginProblem.UnusedTemporaryPassword,
             // Senha errada não tem motivo.
             _ => null
         };

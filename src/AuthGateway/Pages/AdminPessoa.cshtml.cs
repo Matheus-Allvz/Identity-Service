@@ -86,7 +86,8 @@ public class AdminPessoaModel(IAntiforgery antiforgery, GatewaySettings settings
         // Sem uma das respostas, a ficha abre assim mesmo e diz que não deu para conferir.
         if (await ReadAsync(LoginHighlights.Types) is { } others && await ReadAsync(LoginHighlights.Failure) is { } failures)
         {
-            Destaques = LoginHighlights.Find([.. others.Events, .. failures.Events], now);
+            DateTimeOffset? missingUntil = others.Complete ? null : others.Events.Select(e => e.At).DefaultIfEmpty(now).Min();
+            Destaques = LoginHighlights.Find([.. others.Events, .. failures.Events], now, missingUntil);
             FaltamAntigos = !others.Complete || !failures.Complete;
         }
     }
