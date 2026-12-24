@@ -52,6 +52,8 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME}-identity
     mem_limit: 384m
     memswap_limit: 384m
+    # Metade do peso padrão: uma rajada de logins cede a CPU aos outros projetos do servidor. Com ela livre, não muda nada.
+    cpu_shares: 512
     tmpfs: ["/tmp:size=16m"]
     environment:
       DOTNET_EnableDiagnostics: "0"

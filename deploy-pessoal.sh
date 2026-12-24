@@ -13,13 +13,39 @@ docker compose version >/dev/null 2>&1 || erro "falta o plugin compose do Docker
 [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] ||
   echo "AVISO: não deu para confirmar o relógio sincronizado por NTP. Adiantado, ele recusa os códigos do aplicativo." >&2
 
+# O Compose junta tudo pelo nome do projeto: o "up" daqui recriaria os contêineres de outro com o mesmo nome.
+alheios="$(docker ps -a --filter "label=com.docker.compose.project=$PROJETO" \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}|{{.Names}}' | awk -v aqui="$PWD|" 'index($0, aqui) != 1')"
+[ -z "$alheios" ] || erro "já existe um projeto compose \"$PROJETO\" de outra pasta, e nada foi mexido:
+$alheios
+Se é este mesmo clone, que mudou de lugar, apague só esses contêineres (docker rm -f): os dados ficam nos volumes."
+
 (umask 077 && mkdir -p "$BASE")
 travar
+existe_volume() { docker volume inspect "$PROJETO-postgres" >/dev/null 2>&1; }
+PRIMEIRA="$BASE/primeira-subida" # existe enquanto nenhuma versão ficou no ar
+if [ -z "$VERSAO_NO_AR" ] && [ ! -e "$PRIMEIRA" ]; then
+  # Seguir como se fosse a primeira vez deixaria a troca sem backup e sem volta.
+  ! existe_volume || [ ! -e "$SEGREDOS" ] || erro "o banco já existe, mas $EM_USO não diz a versão no ar. O runbook mostra como refazê-lo."
+fi
 VERSAO="$(git rev-parse --short=12 HEAD)"
 
 # ---- imagens: uma por commit, então a que já existe serve ----
+# Medido na T-017: um publish chega a 0,8 GB de memória, contado o cache de arquivo. O resto é folga para os outros projetos
+# do servidor. Do zero, as imagens (SDK, Postgres, Redis e as duas daqui) e o cache do build ocupam uns 3 GB de disco.
+MEMORIA_MB=2048
+DISCO_MB=5120
+cabe_o_build() {
+  local memoria disco
+  memoria="$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)"
+  # O disco do Docker e o dos backups. O que não existir aqui fica de fora.
+  disco="$({ df -Pm "$(docker info -f '{{.DockerRootDir}}')" "$BASE" 2>/dev/null || true; } | awk 'NR > 1 && (m == "" || $4 < m) {m = $4} END {print m}')"
+  [ "$memoria" -ge "$MEMORIA_MB" ] && [ "$disco" -ge "$DISCO_MB" ] ||
+    erro "o build pede $MEMORIA_MB MB de memória e $DISCO_MB MB de disco livres, e há $memoria e $disco. Nada mudou. O runbook mostra como construir em outra máquina."
+}
 construir() { # <nome> <Dockerfile>
   docker image inspect "identity-pessoal/$1:$VERSAO" >/dev/null 2>&1 || {
+    cabe_o_build
     echo "Construindo $1 $VERSAO..."
     docker build -q -t "identity-pessoal/$1:$VERSAO" -f "$2" . >/dev/null
   }
@@ -27,10 +53,17 @@ construir() { # <nome> <Dockerfile>
 construir identity Dockerfile
 construir gateway src/AuthGateway/Dockerfile
 
+# Ficam a que entrou e a que saiu do ar. Só mexe nas imagens deste projeto com nome de commit, e nunca nas que estão em uso.
+limpar_imagens() {
+  [ "$VERSAO" != "$VERSAO_NO_AR" ] || return 0
+  docker images 'identity-pessoal/*' --format '{{.Repository}}:{{.Tag}}' | grep -E ':[0-9a-f]{12}$' |
+    grep -vE ":($VERSAO|${VERSAO_NO_AR:-$VERSAO})\$" | xargs -r docker rmi >/dev/null || true
+}
+
 # ---- segredos: só na primeira vez ----
 perguntar() { # <variável> <texto> <formato> [-s: sem eco]
   local valor
-  read -r ${4:-} -p "$2: " valor || erro "faltou responder: $2."
+  IFS= read -r ${4:-} -p "$2: " valor || erro "faltou responder: $2."
   [ -z "${4:-}" ] || [ ! -t 0 ] || echo >&2
   [[ "$valor" =~ $3 ]] || erro "valor inválido: $2."
   printf -v "$1" %s "$valor"
@@ -38,7 +71,7 @@ perguntar() { # <variável> <texto> <formato> [-s: sem eco]
 
 criar_segredos() {
   # Um banco sem os segredos dele não abre, e com uma MFA_ENCRYPTION_KEY nova ninguém passa pelo segundo fator.
-  ! docker volume inspect "$PROJETO-postgres" >/dev/null 2>&1 ||
+  ! existe_volume ||
     erro "o volume $PROJETO-postgres existe, mas $SEGREDOS não. Traga o arquivo do backup de configuração."
 
   local portal dominio email senha repetida hash chave
@@ -74,6 +107,8 @@ PLATFORM_ADMIN_BOOTSTRAP_PASSWORD_HASH='$hash'
 PASSWORD_RESET_ENABLED='false'
 RESEND_API_KEY=''
 PASSWORD_RESET_EMAIL_FROM=''
+# Endereço de um monitor Push do Uptime Kuma, avisado a cada backup diário. Vazio, ninguém é avisado.
+BACKUP_PUSH_URL=''
 FIM
   mv -n "$novo" "$SEGREDOS"
 }
@@ -81,7 +116,7 @@ FIM
 chmod 600 "$SEGREDOS"
 
 # ---- subir ----
-porta="$(sed -n "s/^PESSOAL_PORTA='\{0,1\}\([0-9]*\).*/\1/p" "$SEGREDOS")"
+porta="$(valor_de PESSOAL_PORTA)"
 if [ -z "$(docker ps -q -f "name=^$PROJETO-gateway\$")" ] && (exec 3<>"/dev/tcp/127.0.0.1/${porta:-8100}") 2>/dev/null; then
   erro "a porta ${porta:-8100} já é de outro programa. Mude a PESSOAL_PORTA em $SEGREDOS."
 fi
@@ -89,11 +124,12 @@ chmod a+rx pessoal/criar-banco.sh # o Postgres o lê com o usuário dele
 
 # A versão nova pode migrar o banco, e voltar a imagem não desfaz a migração.
 if [ -n "$VERSAO_NO_AR" ] && [ "$VERSAO_NO_AR" != "$VERSAO" ]; then
-  ./backup-pessoal.sh banco || erro "sem backup do banco, a versão no ar não muda."
+  subir_postgres # parado ou caído, ele não daria o backup
+  ./backup-pessoal.sh banco deploy || erro "sem backup do banco, a versão no ar não muda."
 fi
 
 subir() { # <versão> <compose>
-  compose "$1" "$2" up -d --remove-orphans --wait --wait-timeout 180 || return 1
+  compose "$1" "$2" up -d --wait --wait-timeout 180 || return 1
   # A tela e o estilo, como o Caddy os pede: prova também que o TRUSTED_PROXY é o endereço de onde o servidor chega.
   local caminho
   for caminho in /entrar /site.css; do
@@ -101,10 +137,35 @@ subir() { # <versão> <compose>
   done
 }
 
+registrar() { { echo "$MARCA$VERSAO" && cat compose.pessoal.yml; } >"$EM_USO.novo" && mv "$EM_USO.novo" "$EM_USO" && rm -f "$PRIMEIRA"; }
+
+# O código da versão está no ar. O banco pode ter ficado à frente dela: o serviço sobe, fica saudável e falha ao usar.
+banco_acompanha() { # <versão>
+  local a_mais dump porque="O BANCO NÃO VOLTOU. Ele tem migração que essa versão não conhece:"
+  a_mais="$(banco_a_frente "$1")" || { porque="NÃO DEU PARA CONFERIR O BANCO."; a_mais="Trate como se ele tivesse migração que essa versão não conhece."; }
+  [ -n "$a_mais" ] || return 0
+  dump="$(dump_de "$1")"
+  dump="${dump:-<não há backup feito com a $1; veja $BASE/backups>}"
+  cat >&2 <<FIM
+ATENÇÃO: o código é o da $1, mas $porque
+$a_mais
+O login e o resto podem falhar, mesmo com os quatro saudáveis. Nada foi restaurado. Escolha:
+  a) publicar uma versão corrigida, que conheça a migração; ou
+  b) voltar o banco também. Isso apaga o que entrou depois do backup, inclusive cortes de acesso:
+     ./backup-pessoal.sh restaurar '$dump'
+FIM
+  return 1
+}
+
+[ -n "$VERSAO_NO_AR" ] || touch "$PRIMEIRA"
+ESTADO="a troca para a $VERSAO ficou pela metade. Para concluir: ./deploy-pessoal.sh"
+[ -z "$VERSAO_NO_AR" ] || [ "$VERSAO_NO_AR" = "$VERSAO" ] ||
+  ESTADO+=$'\n'"Para voltar: git checkout $VERSAO_NO_AR && ./deploy-pessoal.sh"
 if subir "$VERSAO" compose.pessoal.yml; then
-  cp compose.pessoal.yml "$EM_USO"
-  echo "$VERSAO" >"$BASE/versao"
+  registrar || erro "a $VERSAO está no ar e saudável, mas não deu para gravar isso em $BASE. Libere espaço e rode de novo."
+  limpar_imagens
   echo "No ar: $VERSAO"
+  banco_acompanha "$VERSAO" || true
   exit 0
 fi
 
@@ -116,7 +177,7 @@ if [ -z "$VERSAO_NO_AR" ]; then
   erro "não há versão anterior para voltar. Os contêineres pararam; os dados e os segredos ficaram."
 elif [ "$VERSAO_NO_AR" = "$VERSAO" ]; then
   erro "esta já era a versão no ar: confira o que mudou em $SEGREDOS ou no servidor."
-elif subir "$VERSAO_NO_AR" "$EM_USO"; then
-  erro "$VERSAO falhou, e a $VERSAO_NO_AR voltou ao ar."
 fi
-erro "$VERSAO falhou, e a $VERSAO_NO_AR também não ficou saudável. Se a nova migrou o banco, restaure o backup feito agora há pouco."
+if subir "$VERSAO_NO_AR" "$EM_USO"; then voltou="está de volta e saudável"; else voltou="voltou, mas também não ficou saudável"; fi
+if banco_acompanha "$VERSAO_NO_AR"; then erro "$VERSAO falhou. A $VERSAO_NO_AR $voltou, e o banco não tinha mudado."; fi
+erro "$VERSAO falhou. Só o código da $VERSAO_NO_AR $voltou: falta o banco, como dito acima."
