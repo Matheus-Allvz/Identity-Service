@@ -77,7 +77,7 @@ O comando zera o segundo fator, destrava a conta e revoga as sessões dela. Com 
 
 ## Publicar
 
-`./deploy-pessoal.sh`, no servidor, publica o commit atual com o `compose.pessoal.yml` e volta à versão anterior se a nova não ficar saudável. `./backup-pessoal.sh` faz e restaura os backups. Tudo está em [`pessoal/RUNBOOK.md`](pessoal/RUNBOOK.md).
+`./deploy-pessoal.sh`, no servidor, publica o commit atual com o `compose.pessoal.yml`. Se a versão nova não ficar saudável, ele volta ao código da anterior. O banco não volta: se ele mudou, o script avisa e mostra o backup a restaurar. Na primeira publicação não há versão anterior, e os contêineres param. `./backup-pessoal.sh` faz e restaura os backups. Tudo está em [`pessoal/RUNBOOK.md`](pessoal/RUNBOOK.md).
 
 ## Testes
 
