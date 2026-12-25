@@ -608,7 +608,8 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         }
 
         var excluida = await CriarPessoaAsync("excluida@example.test", ajuste: Excluida);
-        Assert.Contains("convite ou uma troca de e-mail que estava pendente", (await navegador.GetAsync(excluida + "/restaurar")).Texto);
+        foreach (var url in new[] { excluida + "/restaurar", $"{Lista}/{UserId}/excluir" }) // quem apaga os códigos é a exclusão
+            Assert.Contains("convite ou uma troca de e-mail que estava pendente", (await navegador.GetAsync(url)).Texto);
 
         var pessoa = $"{Lista}/{UserId}";
         await EnviarAsync(navegador, pessoa + "/email", await navegador.GetAsync(pessoa + "/email"), ("Email", Novo));
@@ -680,7 +681,7 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
 
         // Uma, mesmo sem dar para listar; repetir, ou encerrar a que já caiu, dá a mesma resposta. E encerrar não conta como olhar.
         var id = Sessao("198.51.100.72");
-        var olhadas = await EventosAsync(AuditEventType.SESSIONS_LISTED);
+        Ponte.Pedidos.Clear();
         Ponte.Resposta = rota => rota == $"{Api}/{UserId}/sessions" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         for (var i = 0; i < 2; i++)
         {
@@ -688,9 +689,10 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
             Relogio.Advance(TimeSpan.FromSeconds(61));
         }
 
+        Assert.Equal(2, Ponte.Chamadas($"/sessions/{id}"));
+        Assert.Equal(0, Ponte.Chamadas($"/{UserId}/sessions"));
         Assert.Equal(503, (await navegador.GetAsync(url)).Status);
         Ponte.Resposta = _ => null;
-        Assert.Equal(olhadas, await EventosAsync(AuditEventType.SESSIONS_LISTED));
         var agora = await navegador.GetAsync(url + "?aviso=encerrada");
         Assert.Contains("encerrada", Aviso(agora));
         Assert.DoesNotContain("198.51.100.72", agora.Texto);
@@ -737,6 +739,8 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         Assert.DoesNotContain("anonimizado", tela.Texto);
         Assert.DoesNotContain(Email, tela.Texto);
         Assert.Equal(2, Regex.Count(tela.Html, "<li>"));
+        const string pendentes = "convite ou uma troca de e-mail que estava pendente"; // a comum volta sem tela de confirmação
+        Assert.Contains(pendentes, tela.Texto);
 
         // A comum, no botão; a de administrador, na tela que pede a senha.
         Assert.Equal(["(restaurar)"], Oferecidas(tela, ana));
@@ -744,7 +748,9 @@ public class AdminAcoesTests(TestcontainersFixture fixture) : PessoasTests(fixtu
         var versao = WebUtility.HtmlDecode(Regex.Match(tela.Html, "name=\"Conta\" value=\"([^\"]+)\"").Groups[1].Value);
         var restaurada = await navegador.PreencherAsync(ana + "/restaurar", tela, ("Conta", versao));
         Assert.Equal((302, ana + "?aviso=restaurada"), StatusEDestino(restaurada));
-        Assert.Contains("não voltam", Aviso(await navegador.GetAsync(restaurada.Destino!)));
+        var aviso = Aviso(await navegador.GetAsync(restaurada.Destino!));
+        Assert.Contains("não voltam", aviso);
+        Assert.Contains(pendentes, aviso);
         Assert.DoesNotContain(Ana, (await navegador.GetAsync(Excluidas)).Texto);
         Assert.Contains(Ana, (await navegador.GetAsync(Lista)).Texto);
     }

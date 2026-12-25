@@ -502,7 +502,7 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         Assert.Equal("USER", await PapelAsync(pessoa, projeto));
         tela = await navegador.GetAsync(liberado.Destino!);
         Assert.Contains("Acesso salvo", Aviso(tela));
-        Assert.Contains("Entra como Usuário", Item(tela, nome));
+        Assert.Contains("Papel: Usuário", Item(tela, nome));
         Assert.Contains($"href=\"{alvo}\"", tela.Html);
         Assert.DoesNotContain(Opcoes(tela, "alvo"), o => o.StartsWith(nome));
         Assert.Contains("Ana Ação", (await navegador.GetAsync(projeto)).Texto);
@@ -610,7 +610,7 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         var conflito = await navegador.PreencherAsync(pessoa, tela, [("Acao", "papel"), ("Alvo", Id(projeto)), ("Papel", "ADMIN"), ("Visto", "OUTRO")]);
         Assert.Equal((409, "ADMIN"), (conflito.Status, Escolhido(conflito, "papel-0")));
         Assert.Contains(("Visto", "USER"), Trocar(conflito, projeto, ""));
-        Assert.Contains("Entra como Usuário", Item(conflito, "Planner"));
+        Assert.Contains("Papel: Usuário", Item(conflito, "Planner"));
         Assert.Equal("USER", await PapelAsync(pessoa, projeto));
     }
 
@@ -682,7 +682,7 @@ public class AdminPessoasTests(TestcontainersFixture fixture) : PessoasTests(fix
         Assert.DoesNotContain("entra em", Aviso(tela)); // suspensa, ou sem senha criada, não entra
         Assert.Contains("Papel guardado: Usuário", Item(tela, nome));
         Assert.Contains(semEfeito, Item(tela, nome));
-        Assert.DoesNotContain("Entra como", Item(tela, nome));
+        Assert.DoesNotContain("Papel: ", Item(tela, nome));
         Assert.Contains(semEfeito, Aviso(await navegador.GetAsync((await navegador.PreencherAsync(url, tela, Trocar(tela, alvo, "ADMIN"))).Destino!)));
 
         var remover = Remover(pessoa, projeto) + (peloProjeto ? "?de=projeto" : "");

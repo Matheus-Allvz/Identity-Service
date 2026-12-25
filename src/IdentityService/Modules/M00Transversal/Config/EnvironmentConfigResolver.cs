@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace IdentityService.Modules.M00Transversal.Config;
@@ -41,7 +42,7 @@ public static class EnvironmentConfigResolver
 
             if (!string.IsNullOrWhiteSpace(schema))
             {
-                builder.SearchPath = $"{schema.Trim()},public";
+                builder.SearchPath = SearchPathFor(schema);
             }
 
             return builder.ConnectionString;
@@ -157,6 +158,18 @@ public static class EnvironmentConfigResolver
         return int.TryParse(rawPort, out port) && port is > 0 and <= 65535;
     }
 
+    /// <summary>
+    /// O nome vai sem aspas no search_path: maiúscula viraria minúscula, hífen seria erro de sintaxe e o que passa de 63
+    /// caracteres seria cortado. Recusar aqui evita procurar as tabelas em outro schema.
+    /// </summary>
+    private static string SearchPathFor(string schema)
+    {
+        var name = schema.Trim();
+        return Regex.IsMatch(name, @"\A[a-z_][a-z0-9_]{0,62}\z")
+            ? $"{name},public"
+            : throw new FormatException("DB_SCHEMA inválida: use de 1 a 63 letras minúsculas sem acento, dígitos e _, sem começar por dígito.");
+    }
+
     private static SslMode ParseSslMode(string value)
     {
         // Aceita os nomes do libpq (disable, allow, prefer, require, verify-ca, verify-full) e os do Npgsql.
@@ -205,16 +218,28 @@ public static class EnvironmentConfigResolver
                 var key = Uri.UnescapeDataString(kv[0]);
                 var val = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : string.Empty;
 
-                if (key.Equals("sslmode", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
+                if (key.Equals("sslmode", StringComparison.OrdinalIgnoreCase))
                 {
-                    builder.SslMode = ParseSslMode(val.Trim());
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        builder.SslMode = ParseSslMode(val.Trim());
+                    }
+                }
+                else if (key.Equals("application_name", StringComparison.OrdinalIgnoreCase))
+                {
+                    builder.ApplicationName = val;
+                }
+                else
+                {
+                    // Sem citar o nome: numa senha com "?" sem escape, ele seria um pedaço dela.
+                    throw new FormatException("DATABASE_URL com parâmetro desconhecido: só sslmode e application_name são aceitos.");
                 }
             }
         }
 
         if (!string.IsNullOrWhiteSpace(schema))
         {
-            builder.SearchPath = $"{schema.Trim()},public";
+            builder.SearchPath = SearchPathFor(schema);
         }
 
         return builder.ConnectionString;

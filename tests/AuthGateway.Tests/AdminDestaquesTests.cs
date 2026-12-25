@@ -120,6 +120,31 @@ public class AdminDestaquesTests(TestcontainersFixture fixture) : PessoasTests(f
         Assert.Contains("ficaram de fora", Secao(tela));
     }
 
+    /// <summary>A senha definitiva foi criada, mas o registro dela ficou de fora da leitura: a ficha não afirma o contrário.</summary>
+    [Fact]
+    public async Task Leitura_incompleta_nao_diz_que_a_senha_temporaria_ficou_sem_troca()
+    {
+        var navegador = await EntrarComoAdminAsync();
+        await GravarAsync([(AuditEventType.LOGIN_FAILED, "temporary_password", Ip, TimeSpan.FromDays(29)),
+            (AuditEventType.PASSWORD_CHANGED, "", Ip, TimeSpan.FromDays(29) - TimeSpan.FromMinutes(1)),
+            .. Enumerable.Range(0, 1001).Select(i => (AuditEventType.LOGIN_SUCCESS, "", Outro, TimeSpan.FromSeconds(i)))]);
+        var ficha = $"{Lista}/{UserId}";
+        var tela = await navegador.GetAsync(ficha);
+        Assert.Equal(0, Quantos(tela));
+        Assert.Contains("ficaram de fora", Secao(tela));
+
+        // A leitura para no registro de 999 s atrás. No mesmo segundo dele, a troca também pode ter ficado de fora.
+        await GravarAsync((AuditEventType.LOGIN_FAILED, "temporary_password", Ip, TimeSpan.FromSeconds(999)));
+        Assert.Equal(0, Quantos(await navegador.GetAsync(ficha)));
+
+        // Daí em diante, nada falta; e os outros destaques não dependem de um registro mais novo.
+        await GravarAsync((AuditEventType.LOGIN_FAILED, "temporary_password", Ip, TimeSpan.FromSeconds(998)), (AuditEventType.LOGIN_FAILED, "account_suspended", Ip, TimeSpan.FromDays(28)));
+        tela = await navegador.GetAsync(ficha);
+        Assert.Equal(2, Quantos(tela));
+        Assert.Contains("não criou a definitiva", Secao(tela));
+        Assert.Contains("com a conta suspensa", Secao(tela));
+    }
+
     [Fact]
     public async Task Destaques_vao_ate_30_dias_e_dizem_quando_a_busca_nao_foi_completa()
     {

@@ -358,22 +358,26 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
   - o acesso direto ao servidor, sem o certificado de cliente da Cloudflare, falha no TLS;
   - uma conexão aberta para outro host, que não pede certificado de cliente, com o `Host` do portal, é recusada;
   - um cliente bloqueado não barra outro.
-- Requisito: `TRUSTED_PROXY` é a rede de onde o Caddy chega ao container, a da bridge do Docker.
+- Requisito: `TRUSTED_PROXY` é só o endereço de onde o Caddy chega ao container, o da bridge do Docker (`/32`), e não a rede dela: os outros containers não valem como Caddy.
 - Requisito: as imagens rodam com usuário sem root.
 - Requisito: a imagem do gateway tem as bibliotecas ICU e não usa globalização invariante. Sem elas a busca de pessoas não ignora acento, e nada falha para avisar. Conferir que "jose" acha "José".
-- Requisito: avaliar uma regra de limite na Cloudflare para `/entrar`, por causa do limite global de logins (ADR-27 §4).
+- Decidido: sem regra de limite na Cloudflare para `/entrar`. O gateway limita cada origem, mas isso não protege o limite global: cerca de 15 redes juntas ainda param os envios do portal. O risco fica aceito (ADR-27 §4, "Limite global de logins").
 - Requisito: `MFA_ENCRYPTION_KEY` entra na configuração do servidor e no backup, guardada à parte do banco; perdê-la obriga a zerar o segundo fator de todos.
-- Requisito: o runbook pede `CREATEROLE` para o dono do banco, porque a primeira migração cria o papel `identity_app`.
+- Requisito: o dono do banco não precisa de `CREATEROLE`: o `pessoal/criar-banco.sh` cria o papel `identity_app` antes da primeira migração. O runbook só o pede para um Postgres preparado de outro jeito.
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
-- Requisito: alerta no Kuma ou no Grafana quando o Redis passar de 70% dos 64 MB. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
-- Requisito: repetir a rajada de logins no container real do Identity, com 384 MB e Linux: 280 logins de 14 origens, com o `/auth/me` em paralelo. Passa se o container não reinicia, se o `/auth/me` responde sempre em menos de 2 s, o prazo do gateway, e se todo login recebe a resposta certa ou `503`. As medições até aqui são no Windows, com o heap limitado a 288 MB. Se a fila de 48 passar dos 10 s que o gateway espera, diminuí-la (`HashLimit.Queue`), mas não abaixo de 36: com as 4 vagas, uma origem só consegue juntar 40.
+- Requisito: alerta no Kuma quando os dados do Redis passarem de 28 MB, 70% dos 40 MB em que ele recusa gravação. O comando está no runbook. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
+- Requisito: repetir a rajada de logins no container real do Identity, com 512 MB (heap de 288 MB) e Linux: 280 logins de 14 origens, com o `/auth/me` em paralelo. Passa se o container não reinicia, se o `/auth/me` responde sempre em menos de 2 s, o prazo do gateway, e se todo login recebe a resposta certa ou `503`. As medições até aqui são no Windows, com o heap limitado a 288 MB. Se a fila de 48 passar dos 10 s que o gateway espera, diminuí-la (`HashLimit.Queue`), mas não abaixo de 36: com as 4 vagas, uma origem só consegue juntar 40.
 - Requisito: o certificado do Authenticated Origin Pulls é próprio da zona, não o compartilhado da Cloudflare, que serve para o tráfego de qualquer cliente dela. Conferir na documentação da Cloudflare antes.
 - Requisito: a imagem do gateway define `WORKDIR` na pasta publicada; fora dela, o `wwwroot` não é achado e as telas saem sem estilo. Conferir que `/site.css` responde `200`.
 - Requisito: o runbook diz o que acontece com o Redis apagado: todos saem e entram de novo, os convites e códigos pendentes se perdem, a contagem de códigos errados zera e, para guardar de novo as chaves dos formulários, o gateway precisa reiniciar.
 - Requisito: o runbook diz o que acontece com o relógio do servidor adiantado: os códigos do aplicativo falham, e os de recuperação não. Depois de corrigido, a pessoa pode ser recusada até a hora alcançar o último código aceito e o corte de sessões, gravados no futuro. Conferir que o servidor sincroniza por NTP.
 - Requisito: a subida recusa `DB_SCHEMA` com nome que o banco não usaria igual (maiúscula, hífen) e parâmetro desconhecido em `DATABASE_URL`.
+- Parte local feita em 2026-12-24, provada no Docker desta máquina: compose, imagens, `deploy-pessoal.sh`, `backup-pessoal.sh`, runbook, `secret-scan.yml`, hook, recusa de `DB_SCHEMA` e `DATABASE_URL`, e a busca por "jose" achando "José" na imagem do gateway.
+- Rajada medida em 2026-12-24, duas vezes, com 4 CPUs e 384 MB: 280 logins, 60 e 57 atendidos, o resto `503`, nenhuma resposta errada; `/auth/me` em até 320 ms; nenhum reinício. O pico do Identity foi 370 dos 384 MB (ADR-27 §2.9).
+- Decidido pelo coordenador em 2026-12-24, por causa dessa folga: o Identity passa a 512 MB, com o heap do .NET preso em 288 MB. Rajada repetida duas vezes: mesmo critério atendido, pico de 387 MB, folga de 125.
+- Falta a parte da VPS: DNS, certificado da zona, Caddy, conferência do IP pela Cloudflare, memória após 1 h, reboot, NTP, monitores e cron do backup.
 - Gate: padrão; conferência manual.
-- Status: todo
+- Status: em andamento
 
 ### T-018 — Caddy e Planner
 - What: snippet `(login)` testado da ADR-27 §2.8 e remoção do cookie em **todos** os `reverse_proxy`. Migrar só o Planner. `caddy validate`, cópia do arquivo atual e `reload`.

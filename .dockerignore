@@ -1,4 +1,7 @@
-bin/
-obj/
+# Só o que o build lê entra no contexto: nem segredo, nem o histórico do Git, nem a documentação.
+*
+!src/
+!Directory.Build.props
+!global.json
 **/bin/
 **/obj/

@@ -43,7 +43,19 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var isTesting = builder.Environment.IsEnvironment("Testing") || args.Contains("--testing");
-var dbConnectionString = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(builder.Configuration);
+string? dbConnectionString;
+try
+{
+    dbConnectionString = EnvironmentConfigResolver.ResolveRuntimePostgresConnectionString(builder.Configuration);
+}
+catch (FormatException ex) when (!isTesting)
+{
+    // DB_SCHEMA, DATABASE_URL e afins: a mensagem cita só o nome da variável.
+    StartupLog.Fatal(builder.Configuration, "IdentityService.Startup", ex.Message);
+    Environment.Exit(1);
+    return;
+}
+
 var redisConnectionString = EnvironmentConfigResolver.ResolveRedisConnectionString(builder.Configuration);
 
 // D-25: Validação das variáveis de ambiente obrigatórias
