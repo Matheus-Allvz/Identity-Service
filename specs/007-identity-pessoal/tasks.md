@@ -391,7 +391,8 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito: nenhum `trusted_proxies` no Caddy, porque com ele o `X-Forwarded-Host` do cliente entra na conferência do `Origin` (ADR-27 §2.8). Conferir com um `POST` que mande `X-Forwarded-Host` e `Origin` de outro endereço: `403`.
 - Requisito: no Planner, conferir que nenhum `GET` muda dado, porque o `/verificar` só barra envio e WebSocket vindos de outro subdomínio (ADR-27 §4), e que nenhuma resposta libera outra origem por CORS. Toda página dele responde com `frame-ancestors 'self'`, posto pelo projeto ou pelo Caddy, para outro subdomínio não a abrir dentro da sua e induzir um clique. Conferir também, com o Caddy de verdade: salvar pelo navegador funciona, e um `POST` com `Origin` de outro subdomínio dá `403`.
 - Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. É o que diz a tabela da ADR-27 §2.8.
-- Status: todo
+- Feito em 2026-12-25: aplicado, desfeito e aplicado de novo na VPS, com os demais sites respondendo como antes. O Planner abre e salva pelo portal; identificador forjado, acesso direto e `Host` trocado são recusados; as respostas dele não ficam em cache; um cookie marcado, enviado a 15 sites, só chegou ao portal. O `400` ao `Connection` que cita `X-Auth-` foi medido só no ensaio local, com a mesma versão do Caddy: pela Cloudflare, o pedido sem sessão deu `401`.
+- Status: done
 
 ### T-019 — Grafana, Kuma e Forca
 - What: um por vez, com um dia entre eles. Grafana com `auth.proxy` restrito à rede do Caddy e leitor por padrão; promover o dono à mão. Kuma com as rotas públicas atuais intactas. Forca só em `/ops*` e `/api/admin/*`, com `/logout` apontando para o novo. `stream_timeout 1h` nos três.
