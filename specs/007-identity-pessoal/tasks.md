@@ -367,7 +367,7 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito, antes de versionar o `compose.pessoal.yml`: `secret-scan.yml` também reconhece senha literal em YAML, como `POSTGRES_PASSWORD: valor`, e o hook de pre-commit confere arquivo renomeado (`--diff-filter=ACMR`).
 - Requisito: alerta no Kuma quando os dados do Redis passarem de 28 MB, 70% dos 40 MB em que ele recusa gravação. O comando está no runbook. As sessões não têm teto por conta, e, cheio, ele recusa gravação e tudo responde `503` (ADR-27 §4).
 - Requisito: repetir a rajada de logins no container real do Identity, com 512 MB (heap de 288 MB) e Linux: 280 logins de 14 origens, com o `/auth/me` em paralelo. Passa se o container não reinicia, se o `/auth/me` responde sempre em menos de 2 s, o prazo do gateway, e se todo login recebe a resposta certa ou `503`. As medições até aqui são no Windows, com o heap limitado a 288 MB. Se a fila de 48 passar dos 10 s que o gateway espera, diminuí-la (`HashLimit.Queue`), mas não abaixo de 36: com as 4 vagas, uma origem só consegue juntar 40.
-- Requisito: o certificado do Authenticated Origin Pulls é próprio da zona, não o compartilhado da Cloudflare, que serve para o tráfego de qualquer cliente dela. Conferir na documentação da Cloudflare antes.
+- Requisito: o certificado do Authenticated Origin Pulls é o compartilhado da Cloudflare, que os outros sites do servidor já exigem (ADR-27 §2.8, revista em 2026-12-25). Nenhum certificado é enviado à Cloudflare, nem por zona nem por endereço.
 - Requisito: a imagem do gateway define `WORKDIR` na pasta publicada; fora dela, o `wwwroot` não é achado e as telas saem sem estilo. Conferir que `/site.css` responde `200`.
 - Requisito: o runbook diz o que acontece com o Redis apagado: todos saem e entram de novo, os convites e códigos pendentes se perdem, a contagem de códigos errados zera e, para guardar de novo as chaves dos formulários, o gateway precisa reiniciar.
 - Requisito: o runbook diz o que acontece com o relógio do servidor adiantado: os códigos do aplicativo falham, e os de recuperação não. Depois de corrigido, a pessoa pode ser recusada até a hora alcançar o último código aceito e o corte de sessões, gravados no futuro. Conferir que o servidor sincroniza por NTP.
@@ -375,7 +375,7 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Parte local feita em 2026-12-24, provada no Docker desta máquina: compose, imagens, `deploy-pessoal.sh`, `backup-pessoal.sh`, runbook, `secret-scan.yml`, hook, recusa de `DB_SCHEMA` e `DATABASE_URL`, e a busca por "jose" achando "José" na imagem do gateway.
 - Rajada medida em 2026-12-24, duas vezes, com 4 CPUs e 384 MB: 280 logins, 60 e 57 atendidos, o resto `503`, nenhuma resposta errada; `/auth/me` em até 320 ms; nenhum reinício. O pico do Identity foi 370 dos 384 MB (ADR-27 §2.9).
 - Decidido pelo coordenador em 2026-12-24, por causa dessa folga: o Identity passa a 512 MB, com o heap do .NET preso em 288 MB. Rajada repetida duas vezes: mesmo critério atendido, pico de 387 MB, folga de 125.
-- Falta a parte da VPS: DNS, certificado da zona, Caddy, conferência do IP pela Cloudflare, memória após 1 h, reboot, NTP, monitores e cron do backup.
+- Falta a parte da VPS: certificado por endereço, Caddy, conferência do IP pela Cloudflare, memória após 1 h, reboot, NTP, monitores e cron do backup.
 - Gate: padrão; conferência manual.
 - Status: em andamento
 
@@ -391,7 +391,8 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Requisito: nenhum `trusted_proxies` no Caddy, porque com ele o `X-Forwarded-Host` do cliente entra na conferência do `Origin` (ADR-27 §2.8). Conferir com um `POST` que mande `X-Forwarded-Host` e `Origin` de outro endereço: `403`.
 - Requisito: no Planner, conferir que nenhum `GET` muda dado, porque o `/verificar` só barra envio e WebSocket vindos de outro subdomínio (ADR-27 §4), e que nenhuma resposta libera outra origem por CORS. Toda página dele responde com `frame-ancestors 'self'`, posto pelo projeto ou pelo Caddy, para outro subdomínio não a abrir dentro da sua e induzir um clique. Conferir também, com o Caddy de verdade: salvar pelo navegador funciona, e um `POST` com `Origin` de outro subdomínio dá `403`.
 - Requisito: o Planner, e qualquer projeto que reconheça o dono pelo `X-Auth-Email`, passa a comparar o `X-Auth-UserId`, o identificador da conta, que não muda: um e-mail pode trocar de dono, por troca ou por anonimização seguida de conta nova. O `X-Auth-User` não serve, porque leva o nome da pessoa. É o que diz a tabela da ADR-27 §2.8.
-- Status: todo
+- Feito em 2026-12-25: aplicado, desfeito e aplicado de novo na VPS, com os demais sites respondendo como antes. O Planner abre e salva pelo portal; identificador forjado, acesso direto e `Host` trocado são recusados; as respostas dele não ficam em cache; um cookie marcado, enviado a 15 sites, só chegou ao portal. O `400` ao `Connection` que cita `X-Auth-` foi medido só no ensaio local, com a mesma versão do Caddy: pela Cloudflare, o pedido sem sessão deu `401`.
+- Status: done
 
 ### T-019 — Grafana, Kuma e Forca
 - What: um por vez, com um dia entre eles. Grafana com `auth.proxy` restrito à rede do Caddy e leitor por padrão; promover o dono à mão. Kuma com as rotas públicas atuais intactas. Forca só em `/ops*` e `/api/admin/*`, com `/logout` apontando para o novo. `stream_timeout 1h` nos três.

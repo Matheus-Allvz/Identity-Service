@@ -180,7 +180,7 @@ Leve esse dump, e não o da madrugada: o que mudasse depois dele se perderia, in
 
 Para desistir, pare o gateway e o Identity do servidor novo, aponte o DNS de volta, se já mudou, e rode no velho `docker start pessoal-identity pessoal-gateway`. O que tiver mudado no novo não volta com ele.
 
-Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópia do Caddy (`Caddyfile` e `origem-ca.crt`).
+Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópia do Caddy (`Caddyfile` e `cloudflare-origin-pull-ca.pem`).
 
 1. Faça o passo 1 da primeira publicação e instale o que faltar.
 2. Clone e volte o código para a versão que está no nome do dump:
@@ -199,38 +199,28 @@ Leve: o último dump, o último `config-*.env.cifrado` e a senha dele, e a cópi
 
    Se o passo 1 mostrou a rede ou a porta ocupada, mude `PESSOAL_REDE` ou `PESSOAL_PORTA` nesse arquivo. Exportar a variável não tem efeito aqui: vale o que está nele.
 4. Suba e restaure: `./deploy-pessoal.sh` e `./backup-pessoal.sh restaurar <dump>`.
-5. Ponha o `Caddyfile` e o `origem-ca.crt` em `/etc/caddy`, valide e recarregue, como abaixo.
-6. Na Cloudflare, aponte o registro `portal` e os dos projetos para o IP novo. O certificado de cliente é da zona e não muda.
+5. Ponha o `Caddyfile` e o `cloudflare-origin-pull-ca.pem` em `/etc/caddy`, valide e recarregue, como abaixo.
+6. Na Cloudflare, aponte o registro `portal` e os dos projetos para o IP novo. O certificado de cliente é da Cloudflare e não muda.
 
    O Caddy também precisa do certificado dele, e o pediu no passo 5, com o DNS ainda no velho. As tentativas que falham ficam cada vez mais espaçadas, e até a próxima a Cloudflare mostra 525 ou 526. Virado o DNS, `sudo systemctl restart caddy` recomeça as tentativas, e `sudo journalctl -u caddy -f` mostra o resultado. O `restart` derruba por instantes todos os sites do servidor.
 7. Entre com o aparelho de sempre. Refaça as linhas do cron e desligue o servidor velho, para não haver dois bancos.
 
 ## Caddy e o certificado da Cloudflare
 
-O Caddy só aceita, nesses endereços, quem apresenta um certificado de cliente assinado por uma CA nossa. A Cloudflare apresenta; quem descobrir o IP do servidor, não. Sem isso, qualquer um escreveria o próprio `CF-Connecting-IP`.
+O Caddy só aceita, nesses endereços, quem apresenta o certificado de cliente da Cloudflare (Authenticated Origin Pulls). A Cloudflare o apresenta; quem descobrir o IP do servidor, não. Sem isso, qualquer um escreveria o próprio `CF-Connecting-IP`.
 
-**Criar, na sua máquina** (Git Bash ou Linux). As duas chaves não vão para o servidor:
+É o certificado compartilhado dela, e não um próprio: outra conta da Cloudflare também passaria nele, mas o `CF-Connecting-IP` continua escrito pela Cloudflare. O motivo está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md).
 
-```
-export MSYS_NO_PATHCONV=1; unset OPENSSL_CONF   # Git Bash: sem trocar /CN, e sem a configuração de outro OpenSSL instalado
-openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -subj /CN=origem-ca -keyout origem-ca.key -out origem-ca.crt
-openssl req -newkey rsa:2048 -nodes -subj /CN=cloudflare -keyout cliente.key -out cliente.csr
-echo basicConstraints=CA:FALSE > cliente.ext
-openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcreateserial -days 1825 -extfile cliente.ext -out cliente.crt
-```
-
-**Ligar, nesta ordem:**
-
-1. Na Cloudflare, SSL/TLS em Full ou acima. Em Origin Server > Authenticated Origin Pulls > Zone-level, envie `cliente.crt` e `cliente.key` (a CA é recusada) e ligue. Os sites que não pedem certificado não mudam.
-2. Copie `origem-ca.crt` para `/etc/caddy/`, legível para o usuário do Caddy.
-3. No `Caddyfile`, depois de guardar uma cópia dele, acrescente o que segue. Se a `PESSOAL_PORTA` não é 8100, troque o número: com ele errado, os logins iriam para o programa que usa a 8100.
+1. Na Cloudflare, SSL/TLS em Full ou acima, e Origin Server > Authenticated Origin Pulls ligado no modo global. **Não envie certificado em Zone-level nem em Per-hostname:** o enviado toma o lugar do compartilhado, e os sites que exigem este param de abrir.
+2. Guarde a [CA da Cloudflare](https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem) em `/etc/caddy/cloudflare-origin-pull-ca.pem`, legível para o usuário do Caddy.
+3. No `Caddyfile`, depois de guardar uma cópia dele, acrescente o que segue. Se o servidor já tem um bloco com essa regra e outro nome, basta `(cloudflare) { import <nome> }`. Se a `PESSOAL_PORTA` não é 8100, troque o número: com ele errado, os logins iriam para o programa que usa a 8100.
 
    ```
    (cloudflare) {
    	tls {
    		client_auth {
    			mode require_and_verify
-   			trust_pool file /etc/caddy/origem-ca.crt
+   			trust_pool file /etc/caddy/cloudflare-origin-pull-ca.pem
    		}
    	}
    }
@@ -245,19 +235,13 @@ openssl x509 -req -in cliente.csr -CA origem-ca.crt -CAkey origem-ca.key -CAcrea
    }
    ```
 
-   O `(login)`, para cada projeto que passar a exigir o portal, está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md). Vale a mesma troca de porta, e o `(cloudflare)` é o daqui, com a nossa CA.
+   O `(login)`, para cada projeto que passar a exigir o portal, está na [ADR-27 §2.8](../.tekumi/spec/007-identity-pessoal/adr-027.md). Vale a mesma troca de porta.
 4. `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. Se der errado, a cópia guardada e outro `reload` desfazem.
+5. De fora, o portal abre pela Cloudflare, e o acesso direto falha no TLS: `curl -k --resolve portal.<domínio>:443:<IP do servidor> https://portal.<domínio>/entrar`.
 
-**Validade:** 5 anos o certificado de cliente, 20 anos a CA. Com qualquer um dos dois vencido, ninguém entra. Anote as **duas** datas e crie na Cloudflare o aviso de vencimento, que só cobre o de cliente:
+**Validade:** com a CA vencida, ninguém entra. Anote a data: `openssl x509 -enddate -noout -in /etc/caddy/cloudflare-origin-pull-ca.pem`.
 
-```
-openssl x509 -enddate -noout -in cliente.crt
-openssl x509 -enddate -noout -in origem-ca.crt
-```
-
-**Renovar o de cliente,** na pasta onde estão `origem-ca.key` e `origem-ca.crt`: repita os comandos de "Criar", **menos** o `openssl req -x509`, que faria outra CA. Confira com `openssl verify -CAfile origem-ca.crt cliente.crt` e envie o novo à Cloudflare. O servidor não muda enquanto a CA vale. Faça-o com ela ainda longe do fim: o certificado não vale mais que a CA que o assinou. Trocar a CA mexe no servidor, e é refazer esta seção inteira.
-
-**Cópia:** guarde fora do servidor o `Caddyfile` e `origem-ca.crt`, a cada mudança. `origem-ca.key` e `cliente.key` ficam com o backup de configuração: sem a primeira, renovar vira trocar a CA.
+**Cópia:** guarde fora do servidor o `Caddyfile` e a CA, a cada mudança.
 
 ## Recuperar uma conta
 
