@@ -65,6 +65,8 @@ perguntar() { # <variável> <texto> <formato> [-s: sem eco]
   local valor
   IFS= read -r ${4:-} -p "$2: " valor || erro "faltou responder: $2."
   [ -z "${4:-}" ] || [ ! -t 0 ] || echo >&2
+  # Alguns terminais embrulham o texto colado em códigos invisíveis, e a senha gravada seria outra.
+  [[ "$valor" != *[[:cntrl:]]* ]] || erro "veio um caractere invisível, comum ao colar. Digite: $2."
   [[ "$valor" =~ $3 ]] || erro "valor inválido: $2."
   printf -v "$1" %s "$valor"
 }
