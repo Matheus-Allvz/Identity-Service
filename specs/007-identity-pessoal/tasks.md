@@ -401,7 +401,7 @@ F6: T-014c, T-016b → T-017 → T-018 → T-019 → T-020
 - Done when: a lista de rotas públicas, medida antes e depois, é igual; o Grafana não pede segundo login; o jogo segue aberto ao público.
 - Requisito: como na T-018, o Grafana e a Forca reconhecem a pessoa pelo `X-Auth-UserId`, nunca pelo `X-Auth-Email` nem pelo `X-Auth-User`. No Grafana, ele é o usuário do `auth.proxy`; conferir que trocar o e-mail da conta não cria outra e que uma conta nova com o e-mail antigo não entra na de antes.
 - Requisito, em cada um: conferir que nenhum `GET` muda dado e que nenhuma resposta libera outra origem por CORS, como na T-018. Isso inclui o `/logout`. O `frame-ancestors 'self'` da T-018 também vale aqui. No Kuma e no Grafana, conferir que o WebSocket abre pelo navegador e que, com `Origin` de outro subdomínio, dá `403`. Na Forca, o mesmo em `/ops*` e `/api/admin/*`; se a página do jogo, em outro endereço, chamar essas rotas, a chamada para de funcionar.
-- Status: todo
+- Status: done
 
 ### T-020 — Aposentar o antigo
 - What: depois de 7 dias sem voltar atrás, desligar o login próprio do Kuma, redirecionar `auth.` para `portal.`, parar o gateway antigo com backup final e atualizar runbook, README desta branch e `STATE.md`.
